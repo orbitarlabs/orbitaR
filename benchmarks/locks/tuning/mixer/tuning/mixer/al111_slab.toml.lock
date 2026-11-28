@@ -1,0 +1,3 @@
+sha256 = "46c1a4d740c9ff8c41253cb0369ecc17d79cb9531f7fd8d8640759a4986b2e78"
+reviewer = "captain-after-codex-review3-43"
+reason = "tuning-tooling round 1: a tuning input never holds a timed claim input (parsed, so a byte edit does not hide it); the held-out check compares parsed inputs beside raw bytes; every tuning input parses through the engine's own read_spec (tests/io/spec.rs) and layout keeps its structure and [case] checks; slab.py --check compares bytes"
