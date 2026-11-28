@@ -1,4 +1,5 @@
 use crate::{Findings, commits};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 use std::path::Path;
 
 const MARKS: [&str; 5] = [
@@ -61,39 +62,65 @@ fn lines(what: &str, text: &str) -> Findings {
         .collect()
 }
 
-fn without_comments(mut line: &str, in_comment: &mut bool) -> String {
-    let mut visible = String::new();
-    loop {
-        let delimiter = if *in_comment { "-->" } else { "<!--" };
-        let Some((before, after)) = line.split_once(delimiter) else {
-            if !*in_comment {
-                visible.push_str(line);
+#[derive(Clone, Copy)]
+enum MarkdownLine {
+    Prose,
+    Heading,
+    Item,
+    Code,
+    ExcessDiff,
+}
+
+fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let line_at = |at| starts.partition_point(|&start| start <= at) - 1;
+    let mut kinds = vec![MarkdownLine::Prose; starts.len()];
+    let mut visible = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut events = Parser::new(text).into_offset_iter();
+    while let Some((event, span)) = events.next() {
+        let index = line_at(span.start);
+        match event {
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H1 | HeadingLevel::H2,
+                ..
+            }) if text[starts[index]..span.start].trim().is_empty() => {
+                kinds[index] = MarkdownLine::Heading;
             }
-            return visible;
-        };
-        if !*in_comment {
-            visible.push_str(before);
+            Event::Start(Tag::Item) => kinds[index] = MarkdownLine::Item,
+            Event::Start(Tag::CodeBlock(kind)) => {
+                kinds[index..=line_at(span.end - 1)].fill(MarkdownLine::Code);
+                let excess = index + MAX_KEY_LINES + 1;
+                if let CodeBlockKind::Fenced(info) = kind
+                    && info.split_whitespace().next() == Some("diff")
+                    && let Some(&at) = starts.get(excess)
+                    && events
+                        .by_ref()
+                        .take_while(|(event, _)| *event != Event::End(TagEnd::CodeBlock))
+                        .any(|(_, payload)| payload.end > at)
+                {
+                    kinds[excess] = MarkdownLine::ExcessDiff;
+                }
+            }
+            Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                let mut start = span.start;
+                for part in text[span].split_inclusive("-->") {
+                    if !part.trim_start().starts_with("<!--") {
+                        break;
+                    }
+                    visible.push_str(&text[copied..start]);
+                    visible.extend(part.chars().filter(|&ch| ch == '\n'));
+                    start += part.len();
+                    copied = start;
+                }
+            }
+            _ => {}
         }
-        *in_comment = !*in_comment;
-        line = after;
     }
-}
-
-fn fence(raw: &str) -> Option<(char, usize, &str)> {
-    let line = raw.trim_start_matches(' ');
-    let marker = line.chars().next()?;
-    if raw.len() - line.len() > 3 || !matches!(marker, '`' | '~') {
-        return None;
-    }
-    let rest = line.trim_start_matches(marker);
-    let width = line.len() - rest.len();
-    (width >= 3).then_some((marker, width, rest.trim()))
-}
-
-struct Fence {
-    marker: char,
-    width: usize,
-    key_lines: Option<usize>,
+    visible.push_str(&text[copied..]);
+    (kinds, visible)
 }
 
 #[derive(PartialEq)]
@@ -109,73 +136,50 @@ fn bullet(line: &str) -> Option<&str> {
 }
 
 fn body_format(text: &str) -> Findings {
+    let (kinds, visible) = markdown(text);
     let mut findings = Vec::new();
     let mut headings = [(TESTING, false), (REVIEWERS, false)];
     let mut bullets = [("Thresholds changed:", false), ("Reviews:", false)];
     let mut first = true;
-    let mut in_comment = false;
     let mut section = Section::Other;
     let mut prose_lines = 0;
-    let mut fenced: Option<Fence> = None;
-    for (index, raw) in text.lines().enumerate() {
+    for (index, (raw, kind)) in visible.lines().zip(kinds).enumerate() {
         let number = index + 1;
-        if let Some(block) = &mut fenced {
-            if let Some((marker, width, "")) = fence(raw)
-                && marker == block.marker
-                && width >= block.width
-            {
-                fenced = None;
-            } else if let Some(count) = &mut block.key_lines {
-                *count += 1;
-                if *count == MAX_KEY_LINES + 1 {
-                    findings.push(format!(
-                        "pr-text: PR body:{number}: Key change: more than {MAX_KEY_LINES} lines in the diff block"
-                    ));
-                }
-            }
-            continue;
+        if matches!(kind, MarkdownLine::ExcessDiff) && section == Section::KeyChange {
+            findings.push(format!(
+                "pr-text: PR body:{number}: Key change: more than {MAX_KEY_LINES} lines in the diff block"
+            ));
         }
-
-        let visible = without_comments(raw, &mut in_comment);
-        let line = visible.trim();
+        let line = raw.trim();
         if line.is_empty() {
             continue;
         }
-        if first && line != SUMMARY {
+        if first && (!matches!(kind, MarkdownLine::Heading) || line != SUMMARY) {
             findings.push(format!(
                 "pr-text: PR body:{number}: first non-empty line must be {SUMMARY}"
             ));
         }
         first = false;
-        if let Some((marker, width, info)) = fence(&visible)
-            && (marker != '`' || !info.contains('`'))
-        {
-            fenced = Some(Fence {
-                marker,
-                width,
-                key_lines: (section == Section::KeyChange
-                    && info.split_whitespace().next() == Some("diff"))
-                .then_some(0),
-            });
-            in_comment = false;
-            continue;
-        }
-        let heading = line.strip_prefix("##").or_else(|| line.strip_prefix('#'));
-        if heading.is_some_and(|text| text.is_empty() || text.starts_with([' ', '\t'])) {
-            section = match line {
-                "## Key change" => Section::KeyChange,
-                REVIEWERS => Section::Reviewers,
-                _ => Section::Other,
-            };
-            for (heading, found) in &mut headings {
-                *found |= line == *heading;
+        match kind {
+            MarkdownLine::Code | MarkdownLine::ExcessDiff => continue,
+            MarkdownLine::Heading => {
+                section = match line {
+                    "## Key change" => Section::KeyChange,
+                    REVIEWERS => Section::Reviewers,
+                    _ => Section::Other,
+                };
+                for (heading, found) in &mut headings {
+                    *found |= line == *heading;
+                }
             }
-        } else if section == Section::Reviewers
-            && let Some(text) = bullet(line)
-        {
-            for (label, found) in &mut bullets {
-                *found |= text.starts_with(*label);
+            MarkdownLine::Item if section == Section::Reviewers => {
+                if let Some(text) = bullet(line) {
+                    for (label, found) in &mut bullets {
+                        *found |= text.starts_with(*label);
+                    }
+                }
             }
+            _ => {}
         }
         prose_lines += 1;
         if prose_lines == MAX_PROSE_LINES + 1 {
