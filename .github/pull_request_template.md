@@ -1,31 +1,27 @@
-<!-- Give one sentence. Skip per-file lists, diff summaries, and emoji. -->
-Intent: [what result changes and why]
+## Summary
 
-<!-- Include only for engine or public-number changes. -->
-Owner reads: [file:fn] -> [file:fn]
+<!-- Explain what changes and why in one or two sentences. -->
+[what changes and why]
 
-<!-- Use at most 5 lines in the paper's symbols or pseudocode. Omit if unchanged, or for refactors, tools, docs, or diffs under 50 lines. -->
-Core change:
+## Key change
 
+<!-- Omit unless an equation, rule, or loop order changes. Use at most five lines. -->
 ```diff
 - [previous equation, rule, or loop order]
 + [new equation, rule, or loop order]
 ```
 
-<!-- Give measured evidence. Skip claims such as "robust" or "fully compatible". -->
-Proof: [command] -> [metric] [old] -> [new] ([bound])
+## Testing
 
-<!-- Say which checks you could not run, or write "nothing". -->
-Not tested: [checks or nothing]
+<!-- Give measured results and limits. List skipped checks or write none. -->
+- [command] -> [metric] [old] -> [new] ([limit])
+- Not run: [checks or none]
 
-<!-- Name the file and values for each changed bound, or write "none". -->
-Bars moved: [none or file: old -> new]
+## Notes for reviewers
 
-<!-- Omit unless you want feedback on a specific decision. Name just one. -->
-Feedback wanted: [decision you are least sure of]
-
-<!-- Record the review rounds, verdict and commit SHA, and LOCK verdict. -->
-Review: [rounds, verdict at sha, LOCK AGREE/DISAGREE]
-
-<!-- Give the commit SHA and any other steps needed to undo the change. -->
-Rollback: [revert sha and anything else to undo]
+<!-- Omit Start at and Open question when unneeded. Ask at most one question. -->
+- Start at: [file:fn -> file:fn]
+- Open question: [decision you are least sure of]
+- Thresholds changed: [none or file: old -> new]
+- Reviews: [rounds, verdict at sha, LOCK AGREE/DISAGREE]
+- Revert: [commit SHA and other steps]

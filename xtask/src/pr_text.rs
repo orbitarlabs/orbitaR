@@ -12,7 +12,10 @@ const TOOLS: [&str; 6] = ["Claude", "Codex", "ChatGPT", "OpenAI", "GPT", "AI"];
 const GENERATED: [&str; 2] = ["Generated ", "generated "];
 const CO_AUTHOR: &str = "co-authored-by:";
 const MAX_PROSE_LINES: usize = 30;
-const MAX_CORE_LINES: usize = 8;
+const MAX_KEY_LINES: usize = 8;
+const SUMMARY: &str = "## Summary";
+const TESTING: &str = "## Testing";
+const REVIEWERS: &str = "## Notes for reviewers";
 
 fn generated(rest: &str) -> bool {
     let Some(rest) = GENERATED.iter().find_map(|g| rest.strip_prefix(g)) else {
@@ -90,15 +93,28 @@ fn fence(raw: &str) -> Option<(char, usize, &str)> {
 struct Fence {
     marker: char,
     width: usize,
-    core_lines: Option<usize>,
+    key_lines: Option<usize>,
+}
+
+#[derive(PartialEq)]
+enum Section {
+    Other,
+    KeyChange,
+    Reviewers,
+}
+
+fn bullet(line: &str) -> Option<&str> {
+    let text = line.strip_prefix(['-', '*', '+'])?;
+    text.starts_with([' ', '\t']).then(|| text.trim_start())
 }
 
 fn body_format(text: &str) -> Findings {
     let mut findings = Vec::new();
-    let mut required = ["Proof:", "Bars moved:", "Review:"].map(|label| (label, false));
+    let mut headings = [(TESTING, false), (REVIEWERS, false)];
+    let mut bullets = [("Thresholds changed:", false), ("Reviews:", false)];
     let mut first = true;
     let mut in_comment = false;
-    let mut after_core_label = false;
+    let mut section = Section::Other;
     let mut prose_lines = 0;
     let mut fenced: Option<Fence> = None;
     for (index, raw) in text.lines().enumerate() {
@@ -109,11 +125,11 @@ fn body_format(text: &str) -> Findings {
                 && width >= block.width
             {
                 fenced = None;
-            } else if let Some(count) = &mut block.core_lines {
+            } else if let Some(count) = &mut block.key_lines {
                 *count += 1;
-                if *count == MAX_CORE_LINES + 1 {
+                if *count == MAX_KEY_LINES + 1 {
                     findings.push(format!(
-                        "pr-text: PR body:{number}: Core change: more than {MAX_CORE_LINES} lines in the diff block"
+                        "pr-text: PR body:{number}: Key change: more than {MAX_KEY_LINES} lines in the diff block"
                     ));
                 }
             }
@@ -125,9 +141,9 @@ fn body_format(text: &str) -> Findings {
         if line.is_empty() {
             continue;
         }
-        if first && !line.starts_with("Intent:") {
+        if first && line != SUMMARY {
             findings.push(format!(
-                "pr-text: PR body:{number}: first non-empty line must start with Intent:"
+                "pr-text: PR body:{number}: first non-empty line must be {SUMMARY}"
             ));
         }
         first = false;
@@ -137,16 +153,29 @@ fn body_format(text: &str) -> Findings {
             fenced = Some(Fence {
                 marker,
                 width,
-                core_lines: (after_core_label && info.split_whitespace().next() == Some("diff"))
-                    .then_some(0),
+                key_lines: (section == Section::KeyChange
+                    && info.split_whitespace().next() == Some("diff"))
+                .then_some(0),
             });
             in_comment = false;
-            after_core_label = false;
             continue;
         }
-        after_core_label = line.starts_with("Core change:");
-        for (label, found) in &mut required {
-            *found |= line.starts_with(*label);
+        let heading = line.strip_prefix("##").or_else(|| line.strip_prefix('#'));
+        if heading.is_some_and(|text| text.is_empty() || text.starts_with([' ', '\t'])) {
+            section = match line {
+                "## Key change" => Section::KeyChange,
+                REVIEWERS => Section::Reviewers,
+                _ => Section::Other,
+            };
+            for (heading, found) in &mut headings {
+                *found |= line == *heading;
+            }
+        } else if section == Section::Reviewers
+            && let Some(text) = bullet(line)
+        {
+            for (label, found) in &mut bullets {
+                *found |= text.starts_with(*label);
+            }
         }
         prose_lines += 1;
         if prose_lines == MAX_PROSE_LINES + 1 {
@@ -156,11 +185,20 @@ fn body_format(text: &str) -> Findings {
         }
     }
     if first {
-        findings.push("pr-text: PR body: missing Intent: on the first non-empty line".into());
+        findings.push(format!(
+            "pr-text: PR body: missing {SUMMARY} as the first non-empty line"
+        ));
     }
-    for (label, found) in required {
+    for (heading, found) in headings {
         if !found {
-            findings.push(format!("pr-text: PR body: missing {label} line"));
+            findings.push(format!("pr-text: PR body: missing {heading} heading"));
+        }
+    }
+    for (label, found) in bullets {
+        if !found {
+            findings.push(format!(
+                "pr-text: PR body: missing {label} bullet under {REVIEWERS}"
+            ));
         }
     }
     findings
