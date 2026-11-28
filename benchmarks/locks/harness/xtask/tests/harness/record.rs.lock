@@ -1,3 +1,3 @@
 sha256 = "a3096d94392c3ac1942a0123ea7b83283b933494cb668b2ced306887f891e31d"
-reviewer = "PENDING"
-reason = "Merge of main b77c083 changed the locked file or its lock membership from both parents."
+reviewer = "captain-after-merge-check-fd596b1"
+reason = "Merge main b77c083 into claim-libm: the file equals git's automatic merge of 9085aec and b77c083 (each side reviewed)"
