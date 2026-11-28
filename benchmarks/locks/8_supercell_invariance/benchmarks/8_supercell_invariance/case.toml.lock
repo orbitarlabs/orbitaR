@@ -1,3 +1,3 @@
-sha256 = "a8f193d68982b457c70041fbab1b9b7237769e9ab91b890f455ef91c82664dfe"
-reviewer = "codex-review-pr6"
-reason = "no comments first, the rest: case comments into the validated [why] table that each record carries; reference scripts without comments or docstrings, their outputs byte-identical; reasons into reference/SOURCE.toml; no bound, input, or reference value changed"
+sha256 = "d4f8013130232afe031c7460becfcb43726f7fc45b588a15f158c9a70b921e1b"
+reviewer = "PENDING"
+reason = "Check the folded MgO and antiferromagnetic Cr pairs under the existing bounds"

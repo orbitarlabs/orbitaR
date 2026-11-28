@@ -1,6 +1,11 @@
 use xtask::harness::{Evidence, Metrics};
 
-const PAIRS: [(&str, &str, bool); 2] = [("input", "si-double", false), ("fe", "fe-double", true)];
+const PAIRS: [(&str, &str, bool); 4] = [
+    ("input", "si-double", false),
+    ("fe", "fe-double", true),
+    ("mgo", "mgo-double", false),
+    ("cr-afm", "cr-afm-double", true),
+];
 
 pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
     let (mut term, mut fermi, mut moment) = (0.0_f64, 0.0_f64, 0.0_f64);

@@ -1,0 +1,29 @@
+schema = 1
+
+[structure]
+cell_bohr = [[0.0, 7.956, 7.956],
+             [3.978, 0.0, 3.978],
+             [3.978, 3.978, 0.0]]
+species = ["Mg", "O", "Mg", "O"]
+positions_fractional = [
+  [0.0, 0.0, 0.0],
+  [0.25, 0.5, 0.5],
+  [0.5, 0.0, 0.0],
+  [0.75, 0.5, 0.5]
+]
+
+[basis]
+cutoff_ha = 10.0
+density_cutoff_ha = 20.0
+
+[kpoints]
+mesh = [1, 2, 2]
+symmetry = false
+
+[occupations]
+smearing = "fermi-dirac"
+width_ha = 0.01
+
+[scf]
+energy_tolerance_ha = 1e-10
+max_iterations = 240
