@@ -1,4 +1,4 @@
-# harness reviewer=captain after the 3522ef2 review reason=PR #32 CI mutants shard 3: a publish test pins that an empty inner path segment in a project URL loses the repository exemption and one trailing slash keeps it (kills the guard-true mutant of normalized); no code, bound, or reference changed
+# harness reviewer=PENDING reason=test trees: tree() gives each call its own directory (a per-process counter in the path), so two tests that name one tree no longer share a temp directory; layout and bench tests that collided now pass in parallel
 66ca4eb7aa7f15fed061f4717cd560faf69139719c8922f9204a3586b3f17468  xtask/Cargo.toml
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  xtask/clippy.toml
 645cc2c814e83c0db6695f4f4e669b87180153fb57c755552e06f825a88dae35  xtask/src/atompaw.rs
@@ -60,7 +60,7 @@ fe41e1794efbb1194f3d93833d764a4cd441ff037d27686a380aee5f794ab74c  xtask/tests/ha
 164a2198a3f120433365858b1c3a6d291e7c89919c818ed73444cd9e8c409898  xtask/tests/harness/speed.rs
 33467b75f6e238946868cd25d6d62922bbb10c6d99ee156bab47117d798cbae5  xtask/tests/layers.rs
 749f8ec5618c7c1d46dda9faec5dc7fc4a987489d187a4c5b57f1654439a58dc  xtask/tests/layout.rs
-933c6330d7d6ff1bf6d6ab6c39ae0ac94039b853ddfa6736edf39a8179891d26  xtask/tests/lib.rs
+518406799d2087116a1b8cdc00d98df81f7dbc0bcc4be5aaddfca8e763a5708a  xtask/tests/lib.rs
 78cc662c6553e99274fece32b948b3b677d47050d6d2c420816b515e248d4274  xtask/tests/lock.rs
 0861973ee38c653fad11c1fc4616d892e83660b4a72b38b77ac224a0083176c4  xtask/tests/main.rs
 3c8ed3ae61bb2ef2aa2617da2d978b114e58861988bce0d9bf22d5530be9e050  xtask/tests/manifest.rs

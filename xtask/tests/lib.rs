@@ -34,6 +34,7 @@ use std::{
     ops::Deref,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use xtask::Env;
 
@@ -70,7 +71,9 @@ pub const WHY_EXAMPLE: [&str; 2] = [
 ];
 
 pub fn tree(name: &str, files: &[(&str, &str)]) -> Tree {
-    let root = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
+    static TREES: AtomicUsize = AtomicUsize::new(0);
+    let n = TREES.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("xtask-{name}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     for (path, body) in files {
@@ -134,6 +137,15 @@ pub fn git(root: &Path, args: &[&str]) {
         .status
         .success();
     assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn two_trees_of_one_name_are_two_directories() {
+    let first = tree("lib-one-name", &[("file", "first")]);
+    let second = tree("lib-one-name", &[("file", "second")]);
+    assert_ne!(&*first, &*second);
+    assert_eq!(fs::read_to_string(first.join("file")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(second.join("file")).unwrap(), "second");
 }
 
 #[test]
