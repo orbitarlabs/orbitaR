@@ -11,12 +11,12 @@ positions_fractional = [
 ]
 
 [basis]
-cutoff_ha = 9.0
-density_cutoff_ha = 18.0
+cutoff_ha = 4.0
+density_cutoff_ha = 8.0
 
 [kpoints]
 mesh = [2, 2, 2]
-symmetry = false
+symmetry = true
 
 [spin]
 moments = [2.0, -2.0]
@@ -27,4 +27,3 @@ width_ha = 0.006
 
 [scf]
 energy_tolerance_ha = 1e-10
-max_iterations = 480

@@ -13,8 +13,8 @@ magnetization_difference_bohr_magneton_max = 5e-10
 inputs = """\
 doubling a1 doubles both FFT grids along it, and the 2×4×4 mesh folds onto the cell's 4×4×4, so both runs hold the \
 same plane waves. The Fe inputs run at energy_tolerance_ha 1e-10: at 1e-9, a rotated rerun moved an Fe output past \
-the harness's 1e-10 bound. Rocksalt MgO and expanded bcc Cr with opposite spin seeds use 2×2×2 and 1×2×2 without \
-symmetry. At 6 Bohr the Cr pair converges to an antiferromagnetic state with lower free energy than the zero-seed \
+the harness's 1e-10 bound. Rocksalt MgO folds 2×1×1 to Γ. Expanded bcc Cr with opposite spin seeds folds 2×2×2 to \
+1×2×2 and reduces each mesh by symmetry. At 6 Bohr and a 4 Ha cutoff the Cr pair converges below the zero-seed \
 state. Both FFT grids double along a1 for MgO and Cr"""
 tolerance = "terms and magnetization: no derived bound; a margin over the records"
 fermi_level_difference_ha_max = """\

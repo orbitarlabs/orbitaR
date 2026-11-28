@@ -11,11 +11,11 @@ positions_fractional = [
 ]
 
 [basis]
-cutoff_ha = 10.0
-density_cutoff_ha = 20.0
+cutoff_ha = 7.0
+density_cutoff_ha = 14.0
 
 [kpoints]
-mesh = [2, 2, 2]
+mesh = [2, 1, 1]
 symmetry = false
 
 [occupations]
@@ -24,4 +24,3 @@ width_ha = 0.01
 
 [scf]
 energy_tolerance_ha = 1e-10
-max_iterations = 240
