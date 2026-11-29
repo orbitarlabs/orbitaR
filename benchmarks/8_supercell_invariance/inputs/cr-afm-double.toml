@@ -14,11 +14,9 @@ positions_fractional = [
 
 [basis]
 cutoff_ha = 4.0
-density_cutoff_ha = 8.0
 
 [kpoints]
 mesh = [1, 2, 2]
-symmetry = true
 
 [spin]
 moments = [2.0, -2.0, 2.0, -2.0]

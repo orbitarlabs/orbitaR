@@ -14,11 +14,9 @@ positions_fractional = [
 
 [basis]
 cutoff_ha = 7.0
-density_cutoff_ha = 14.0
 
 [kpoints]
 mesh = [1, 1, 1]
-symmetry = false
 
 [occupations]
 smearing = "fermi-dirac"
