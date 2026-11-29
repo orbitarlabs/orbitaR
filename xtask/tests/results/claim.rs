@@ -612,11 +612,22 @@ fn a_carried_forward_row_whose_pinned_record_reuses_a_rival_block_stops_collect_
         );
         std::fs::remove_file(root.join(RECORD)).unwrap();
         push_records(&root, &head);
-        let why = "pins a record that no row may keep: 5_e holds rival blocks reused";
         let found = lever(&["results", "collect", "--tier", "push"], &root);
-        assert!(has(&found, why), "{outcome}: {found:?}");
+        assert!(
+            has(
+                &found,
+                "its kept record in benchmarks/RECORDS.jsonl is refused: 5_e holds rival blocks reused"
+            ),
+            "collect {outcome}: {found:?}"
+        );
         let found = lever(&["results", "render"], &root);
-        assert!(has(&found, why), "{outcome}: {found:?}");
+        assert!(
+            has(
+                &found,
+                "pins a record that no row may keep: 5_e holds rival blocks reused"
+            ),
+            "render {outcome}: {found:?}"
+        );
     }
 }
 
