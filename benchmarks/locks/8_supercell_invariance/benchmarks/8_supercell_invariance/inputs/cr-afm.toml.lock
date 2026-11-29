@@ -1,0 +1,3 @@
+sha256 = "ca16547b475f312d5160da61e60b757ba09a7f5b455e6e56ec7ff28e591cd77f"
+reviewer = "claude-review3-50-2be612b"
+reason = "Check the folded MgO and antiferromagnetic Cr pairs under the existing bounds"

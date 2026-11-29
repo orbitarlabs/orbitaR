@@ -98,6 +98,10 @@ enum Cli {
     /// Prove It Works: build the release engine, run the push cases, check their records
     Smoke,
     /// bench <tier> [case]: the same for one tier, or for one case of it; `cargo xtask help` lists the tiers
+    ///
+    /// A pilot (ORBITAR_PILOT=1) with ORBITAR_RIVAL_RECORDS=<dir of earlier pilot records> reuses each rival block whose
+    /// key matches exactly (harness/reuse.rs `Key`), after a drift check re-times the smallest reused cell of each
+    /// rival; a claim refuses it and times every rival fresh.
     Bench { tier: String, case: Option<String> },
     /// new-case <slug> <reference>: scaffold the next <N>_<slug>; regenerate the case table
     NewCase { slug: String, reference: String },
@@ -133,7 +137,8 @@ enum Cli {
     Layers,
     /// Exact pins in every dependency table, members, no build script, one version per tool
     Manifest,
-    /// Prose files, symlinks, line kinds and length, sentences, voice, terms, paths, commands, README proofs, a linked private method
+    /// Prose files, symlinks, line kinds and length, sentences, voice, terms, paths, commands, README proofs, a linked private method,
+    /// the quickstart notebook byte for byte as `cargo xtask notebook --write` writes it
     /// With --base <rev>, also check added code comments
     Docs {
         #[arg(long)]
@@ -165,8 +170,15 @@ enum Cli {
         #[arg(long, default_value = "HEAD")]
         head: String,
     },
+    /// notebook [--write]: write notebooks/quickstart.ipynb from README.md's `## ASE` python block; without
+    /// --write, check the committed file byte for byte
+    Notebook {
+        #[arg(long)]
+        write: bool,
+    },
     /// Cargo.toml's version equals origin/main's or its patch + 1; xtask/version-steps.toml names any other step;
-    /// CITATION.cff cites Cargo.toml's version and license
+    /// CITATION.cff cites Cargo.toml's version and license; CITATION.cff and both pyproject files name release.rs's
+    /// project links alone; both pyproject files name the collective author alone and no maintainer
     Version,
     /// A local manifest names a provider, proof, and the options tried for every dependency and code file
     Native,
@@ -388,6 +400,7 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
         Cli::Science { base } => science::check(root, base.as_deref()),
         Cli::Native => native::check(root),
         Cli::Version => version::check(root),
+        Cli::Notebook { write } => docs::notebook_lever(root, write),
         Cli::Publish { base, head } => publish::check(root, &base, &head),
         Cli::PrText { body, base, head } => pr_text::check(root, body.as_deref(), &base, &head),
         Cli::Same {
