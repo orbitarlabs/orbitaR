@@ -21,6 +21,7 @@ jobs:
           fetch-depth: 0
       - name: Install the pinned toolchain
         run: rustup show active-toolchain
+      - run: cargo xtask lock-review
       - name: The pull request text and each commit of the branch hold no generated-by line
         env:
           BODY: ${{ github.event.pull_request.body }}

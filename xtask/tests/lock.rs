@@ -5,6 +5,76 @@ use std::fs;
 const CASE: &str = "[case]\ntier = \"push\"\nstatus = \"planned\"\nclaims = [\"correctness\"]\nreference = \"analytic\"\n";
 
 #[test]
+fn lock_review_names_every_pending_lock_written_by_lock() {
+    let root = tree(
+        "lock-review-pending",
+        &[
+            ("benchmarks/.keep", ""),
+            ("xtask/src/a.rs", ""),
+            ("xtask/src/b.rs", ""),
+        ],
+    );
+    let f = lever(
+        &[
+            "lock",
+            "--reviewer",
+            "PENDING",
+            "--reason",
+            "awaiting review",
+        ],
+        &root,
+    );
+    assert!(f.is_empty(), "{f:?}");
+    assert_eq!(
+        lever(&["lock-review"], &root),
+        [
+            "lock-review: benchmarks/locks/harness/xtask/src/a.rs.lock has reviewer PENDING",
+            "lock-review: benchmarks/locks/harness/xtask/src/b.rs.lock has reviewer PENDING",
+        ],
+    );
+}
+
+#[test]
+fn lock_review_accepts_a_named_reviewer() {
+    let root = tree(
+        "lock-review-named",
+        &[
+            (
+                "benchmarks/locks/harness/xtask/src/a.rs.lock",
+                "sha256 = \"removed\"\nreviewer = \"first\"\nreason = \"retired\"\n",
+            ),
+            ("benchmarks/locks/stray.txt", "reviewer = \"PENDING\"\n"),
+        ],
+    );
+    let f = lever(&["lock-review"], &root);
+    assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
+fn lock_review_names_every_lock_with_an_empty_reviewer() {
+    let root = tree(
+        "lock-review-empty",
+        &[
+            (
+                "benchmarks/locks/harness/xtask/src/a.rs.lock",
+                "sha256 = \"removed\"\nreviewer = \"\"\nreason = \"retired\"\n",
+            ),
+            (
+                "benchmarks/locks/harness/xtask/src/b.rs.lock",
+                "sha256 = \"removed\"\nreviewer = \"  \"\nreason = \"retired\"\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        lever(&["lock-review"], &root),
+        [
+            "lock-review: benchmarks/locks/harness/xtask/src/a.rs.lock needs a reviewer and a reason",
+            "lock-review: benchmarks/locks/harness/xtask/src/b.rs.lock needs a reviewer and a reason",
+        ],
+    );
+}
+
+#[test]
 fn lock_covers_every_case_file_and_the_harness() {
     let root = tree(
         "lock",

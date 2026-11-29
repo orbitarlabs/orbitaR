@@ -20,14 +20,14 @@ pub(crate) fn faults(root: &Path, under: &str) -> Vec<String> {
 }
 
 #[derive(Default)]
-struct Listing {
-    regular_files: Vec<String>,
-    symlinks: Vec<String>,
-    special_entries: Vec<String>,
-    faults: Vec<String>,
+pub(crate) struct Listing {
+    pub(crate) regular_files: Vec<String>,
+    pub(crate) symlinks: Vec<String>,
+    pub(crate) special_entries: Vec<String>,
+    pub(crate) faults: Vec<String>,
 }
 
-fn list(root: &Path, under: &str) -> Listing {
+pub(crate) fn list(root: &Path, under: &str) -> Listing {
     let start = if under == "." {
         root.to_path_buf()
     } else {

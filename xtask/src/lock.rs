@@ -60,7 +60,8 @@ impl Entry {
         (plain(&self.reviewer), plain(&self.reason))
     }
 
-    fn parse(stored: &str, text: &str) -> Result<Self, String> {
+    fn parse(stored: &str, bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{stored}: {e}"))?;
         let entry: Self = toml::from_str(text).map_err(|e| format!("{stored}: {e}"))?;
         let hex = entry.sha256.len() == 64
             && (entry.sha256.bytes()).all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
@@ -123,8 +124,7 @@ fn parse(stored: impl IntoIterator<Item = (String, Vec<u8>)>) -> Result<Lock, St
     let mut lock = Lock::new();
     for (path, bytes) in stored {
         let (block, file) = place(&path)?;
-        let text = String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))?;
-        let entry = Entry::parse(&path, &text)?;
+        let entry = Entry::parse(&path, &bytes)?;
         lock.entry(block).or_default().insert(file, entry);
     }
     Ok(lock)
@@ -174,16 +174,21 @@ fn on_disk(root: &Path) -> Result<Lock, String> {
 }
 
 fn read_dir(root: &Path, dir: &str) -> Result<Lock, String> {
-    if let Some(fault) = walk::faults(root, dir).into_iter().next() {
+    let listing = walk::list(root, dir);
+    if let Some(fault) = listing.faults.into_iter().next() {
         return Err(fault);
     }
-    if let Some(odd) = (walk::links(root, dir).into_iter())
-        .chain(walk::others(root, dir))
+    if let Some(odd) = listing
+        .symlinks
+        .into_iter()
+        .chain(listing.special_entries)
         .next()
     {
         return Err(format!("{odd} is no regular file"));
     }
-    let files = (walk::files(root, dir).into_iter())
+    let files = listing
+        .regular_files
+        .into_iter()
         .map(|path| Ok((path.replacen(dir, DIR, 1), regular_in(root, &path)?)))
         .collect::<Result<Vec<_>, String>>()?;
     parse(files)
@@ -196,6 +201,31 @@ pub(crate) fn read(root: &Path) -> Result<Lock, String> {
         ));
     }
     on_disk(root)
+}
+
+pub(crate) fn reviews(root: &Path) -> Findings {
+    let listing = walk::list(root, DIR);
+    let mut findings = listing.faults;
+    for path in listing.symlinks.into_iter().chain(listing.special_entries) {
+        findings.push(format!("{path} is no regular file"));
+    }
+    for path in listing
+        .regular_files
+        .into_iter()
+        .filter(|path| path.ends_with(SUFFIX))
+    {
+        match regular_in(root, &path).and_then(|bytes| Entry::parse(&path, &bytes)) {
+            Ok(entry) if entry.reviewer.trim() == "PENDING" => {
+                findings.push(format!("{path} has reviewer PENDING"));
+            }
+            Ok(_) => {}
+            Err(e) => findings.push(e),
+        }
+    }
+    findings
+        .into_iter()
+        .map(|e| format!("lock-review: {e}"))
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
