@@ -586,6 +586,27 @@ fn sixteen_tall_row_tiles_keep_the_columns_whole_and_fifteen_split_them_in_sixty
 }
 
 #[test]
+fn fewer_than_two_column_tiles_keep_short_row_tiles() {
+    let rows: Vec<_> = (0..15).map(|i| (8 * i, 8)).collect();
+    assert_eq!(product_tiles(120, 127, 8), [rows, vec![(0, 127)]]);
+    assert_eq!(
+        product_tiles(120, 128, 8),
+        [vec![(0, 120)], vec![(0, 64), (64, 64)]]
+    );
+}
+
+#[test]
+fn square_tiles_need_room_for_two_full_row_tiles() {
+    let columns: Vec<_> = (0..16).map(|i| (64 * i, 64)).collect();
+    let short_rows: Vec<_> = (0..14).map(|i| (8 * i, 8)).chain([(112, 15)]).collect();
+    assert_eq!(product_tiles(127, 1024, 9), [short_rows, columns.clone()]);
+    assert_eq!(
+        product_tiles(128, 1024, 9),
+        [vec![(0, 64), (64, 64)], columns]
+    );
+}
+
+#[test]
 fn a_target_too_thin_for_row_tiles_splits_its_columns_at_the_first_multiple_of_sixty_four_past_sixteen_cubed()
  {
     let past_64: Vec<(usize, usize)> = (0..6).map(|i| (128 * i, 128)).chain([(768, 232)]).collect();
