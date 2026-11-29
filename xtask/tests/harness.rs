@@ -1690,6 +1690,42 @@ fn a_held_out_variant_with_the_bytes_of_a_case_input_or_a_tuning_cell_is_refused
 }
 
 #[test]
+fn committed_setting_and_other_case_inputs_cannot_pass_as_held_out() {
+    use rival::{ABINIT, INPUT, PW, TUNED, rivals_tree};
+    let slab = INPUT.replace("cutoff_ha = 1.0", "cutoff_ha = 3.5");
+    let other = INPUT.replace("cutoff_ha = 1.0", "cutoff_ha = 4.5");
+    let new = INPUT.replace("cutoff_ha = 1.0", "cutoff_ha = 5.5");
+    let root = rivals_tree("held-out-committed-copy", INPUT, TUNED, PW, ABINIT);
+    crate::write(&root, "tuning/mixer/slab.toml", &slab);
+    crate::write(&root, "benchmarks/6_y/inputs/al.toml", &other);
+    crate::write(&root, "benchmarks/1_a/reference/input.json", "{}");
+
+    for (variant, reason) in [
+        (slab.clone(), "the same bytes as tuning/mixer/slab.toml"),
+        (
+            format!("{slab}\n"),
+            "the same input as tuning/mixer/slab.toml once parsed",
+        ),
+        (
+            format!("{INPUT}\n"),
+            "the same input as benchmarks/1_a/input.toml once parsed",
+        ),
+        (other, "the same bytes as benchmarks/6_y/inputs/al.toml"),
+    ] {
+        let held = tree("held-out-setting-copy", &[("1_a/input.toml", &variant)]);
+        let (outcome, _) = claim_with_variants(&root, "1_a", &held);
+        assert!(
+            matches!(&outcome, Outcome::Fail(why) if why.contains(&format!("input.toml: {reason}; a held-out variant is new"))),
+            "{reason}: {outcome:?}"
+        );
+    }
+
+    let held = tree("held-out-new", &[("1_a/input.toml", &new)]);
+    let (_, record) = claim_with_variants(&root, "1_a", &held);
+    assert_eq!(record["held_out"][0]["base"], "input", "{record}");
+}
+
+#[test]
 fn held_out_variants_stay_outside_the_repository_and_hold_at_least_one_input() {
     let (inside, _) = held_out("held-out-inside", Some(Path::new("benchmarks")));
     assert!(

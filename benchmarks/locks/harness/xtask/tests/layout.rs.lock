@@ -1,3 +1,3 @@
-sha256 = "749f8ec5618c7c1d46dda9faec5dc7fc4a987489d187a4c5b57f1654439a58dc"
-reviewer = "captain-after-codex-review3-28-mutants-and-15ab6a8"
-reason = "PR 28 on integration-2, merged with main at cf0ae67: a run's guarded peak is the larger of wait4's RSS high-water mark and the Pss samples; the memory scope runs systemd-run and prlimit by name from a one-tool directory first on PATH; card.rs and log_log_slope keep their reviewed arithmetic and rendering; tests catch the mutants that CI's full mutants runs missed, one is gone with the reviewed skip-list rewrite, one carries a reasoned .cargo/mutants.toml entry, and past_guard judges a measured peak through past_the_guard, whose test pins the guard boundary"
+sha256 = "094a861268e69aa7ad64d305a0f503f2d29caa17cdd7f9c1a17ca0ff36c821ae"
+reviewer = "claude-review-merge-43-1406df0"
+reason = "Cover the refusal of a tuning input with empty species and positions (b7a2f66); read and agreed in the merge review of 1406df0"
