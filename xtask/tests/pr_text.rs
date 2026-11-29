@@ -9,7 +9,7 @@ Show the result.
 - Not run: none
 ## Notes for reviewers
 - Thresholds changed: none
-- Reviews: pending
+- Reviews: PASS
 ";
 
 fn commit(root: &Path, message: &str) -> String {
@@ -105,13 +105,13 @@ fn each_required_line_must_be_visible_outside_a_fence() {
             &["missing Thresholds changed: bullet under ## Notes for reviewers"],
         ),
         (
-            "- Reviews: pending",
+            "- Reviews: PASS",
             &["missing Reviews: bullet under ## Notes for reviewers"],
         ),
     ];
     for (index, &(required, expected)) in cases.iter().enumerate() {
         let body = BODY.replace(required, &format!("<!--\n{required}\n-->"));
-        let body = format!("{body}\n```text\n{required}\n```\n");
+        let body = format!("{body}\n```markdown\n{required}\n```\n");
         let found = pr_text(&repository(&format!("required-{index}"), &body));
         assert_eq!(found.len(), expected.len(), "{found:?}");
         for message in expected {
@@ -190,7 +190,7 @@ fn the_template_sections_follow_their_order() {
 A change.
 ## Notes for reviewers
 - Thresholds changed: none
-- Reviews: pending
+- Reviews: PASS
 ## Key change
 An equation.
 ## Testing
@@ -212,8 +212,8 @@ An equation.
 #[test]
 fn an_indented_code_block_cannot_supply_the_reviewer_bullets() {
     let body = BODY.replace(
-        "- Thresholds changed: none\n- Reviews: pending",
-        "\n    - Thresholds changed: none\n    - Reviews: pending",
+        "- Thresholds changed: none\n- Reviews: PASS",
+        "\n    - Thresholds changed: none\n    - Reviews: PASS",
     );
     assert_eq!(
         pr_text(&repository("indented-reviewers", &body)),
@@ -252,9 +252,9 @@ fn only_bullets_within_notes_for_reviewers_satisfy_the_review_requirements() {
         .enumerate()
     {
         let body = format!(
-            "## Summary\nA change.\n## Testing\n- Thresholds changed: none\n- Reviews: pending\n\
-             ## Notes for reviewers\nThresholds changed: none\nReviews: pending\n\
-             {next_heading}\n- Thresholds changed: none\n- Reviews: pending\n"
+            "## Summary\nA change.\n## Testing\n- Thresholds changed: none\n- Reviews: PASS\n\
+             ## Notes for reviewers\nThresholds changed: none\nReviews: PASS\n\
+             {next_heading}\n- Thresholds changed: none\n- Reviews: PASS\n"
         );
         let found = pr_text(&repository(&format!("misplaced-bullets-{index}"), &body));
         assert_eq!(
@@ -270,10 +270,56 @@ fn only_bullets_within_notes_for_reviewers_satisfy_the_review_requirements() {
 #[test]
 fn reviewer_bullets_can_use_other_unordered_markers_under_a_subheading() {
     let body = BODY.replace(
-        "## Notes for reviewers\n- Thresholds changed: none\n- Reviews: pending",
-        "## Notes for reviewers\n### Details\n* Thresholds changed: none\n+ Reviews: pending",
+        "## Notes for reviewers\n- Thresholds changed: none\n- Reviews: PASS",
+        "## Notes for reviewers\n### Details\n* Thresholds changed: none\n+ Reviews: PASS",
     );
     assert!(pr_text(&repository("reviewer-markers", &body)).is_empty());
+}
+
+#[test]
+fn each_recorded_review_verdict_passes() {
+    for (name, review) in [
+        ("pass", "**PASS** at abcdef0"),
+        ("captain-reviewed", "captain-reviewed at abcdef0"),
+        ("captain-checked", "round two\n  captain-checked at abcdef0"),
+    ] {
+        let body = BODY.replace("Reviews: PASS", &format!("Reviews: {review}"));
+        let found = pr_text(&repository(name, &body));
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+#[test]
+fn the_verdict_reads_only_the_reviews_bullet() {
+    let body = format!("{BODY}- Revert: pending tag\n");
+    let found = pr_text(&repository("verdict-item", &body));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn reviews_without_a_verdict_or_containing_pending_or_no_verdict_are_refused() {
+    for (name, review) in [
+        ("missing-verdict", "round one"),
+        ("partial-word", "BYPASS"),
+        ("no-verdict", "No verdict"),
+        (
+            "no-verdict-after-pass",
+            "PASS at abcdef0. nO\n  VERDICT on the current head",
+        ),
+        ("pending", "PENDING"),
+        (
+            "pending-after-pass",
+            "PASS at abcdef0. PeNdInG on the current head",
+        ),
+    ] {
+        let body = BODY.replace("Reviews: PASS", &format!("Reviews: {review}"));
+        assert_eq!(
+            pr_text(&repository(name, &body)),
+            [
+                "pr-text: PR body:8: Reviews: needs PASS, captain-reviewed, or captain-checked, with neither No verdict nor PENDING"
+            ]
+        );
+    }
 }
 
 #[test]
@@ -332,8 +378,130 @@ fn a_diff_nested_in_a_key_change_list_names_its_sixth_line() {
 fn thirty_prose_lines_can_include_a_fence_nested_in_a_list() {
     let notes = "A note.\n".repeat(30 - BODY.lines().count() - 2);
     let body =
-        format!("{BODY}\n## Details\n\n- Example\n\n    ```text\n    payload\n    ```\n\n{notes}");
+        format!("{BODY}\n## Details\n\n- Example\n\n    ```toml\n    payload\n    ```\n\n{notes}");
     assert!(pr_text(&repository("thirty-nested", &body)).is_empty());
+}
+
+#[test]
+fn a_twelve_line_picture_fits_under_summary_or_key_change_at_the_prose_limit() {
+    for (name, heading, picture) in [
+        ("text", "", "one box -> another\n".repeat(12)),
+        (
+            "mermaid",
+            "## Key change\n\n",
+            format!("flowchart TD\n{}", "A --> B\n".repeat(11)),
+        ),
+    ] {
+        let extra_heading = usize::from(!heading.is_empty());
+        let notes = "A note.\n".repeat(30 - BODY.lines().count() - extra_heading);
+        let body = BODY.replace(
+            "## Testing",
+            &format!("\n{heading}```{name}\n{picture}```\n\n## Testing"),
+        );
+        let found = pr_text(&repository(name, &format!("{body}\n{notes}")));
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+#[test]
+fn a_picture_names_its_thirteenth_line_even_if_that_line_is_blank() {
+    for (language, picture) in [
+        ("text", format!("{}\n", "one box -> another\n".repeat(12))),
+        (
+            "mermaid",
+            format!("flowchart TD\n{}", "A --> B\n".repeat(12)),
+        ),
+    ] {
+        let body = BODY.replace(
+            "## Testing",
+            &format!("\n```{language}\n{picture}```\n\n## Testing"),
+        );
+        assert_eq!(
+            pr_text(&repository(&format!("overlong-{language}"), &body)),
+            ["pr-text: PR body:17: more than 12 lines in the picture"]
+        );
+    }
+}
+
+#[test]
+fn every_summary_fence_counts_as_a_picture() {
+    let picture = "a -> b\n".repeat(12);
+    for (index, info) in ["text", "txt", "mermaid", "Mermaid", "", "diff"]
+        .into_iter()
+        .enumerate()
+    {
+        let body = |extra| {
+            BODY.replace(
+                "## Testing",
+                &format!("\n```{info}\n{picture}{extra}```\n\n## Testing"),
+            )
+        };
+        let found = pr_text(&repository(&format!("summary-fence-{index}"), &body("")));
+        assert!(found.is_empty(), "{info}: {found:?}");
+
+        assert_eq!(
+            pr_text(&repository(
+                &format!("summary-overlong-{index}"),
+                &body("\n")
+            )),
+            ["pr-text: PR body:17: more than 12 lines in the picture"],
+            "{info}"
+        );
+    }
+}
+
+#[test]
+fn a_second_picture_is_refused_even_in_a_different_section() {
+    let body = BODY.replace(
+        "## Testing",
+        "\n```\na -> b\n```\n\n## Key change\n\n~~~mermaid\nflowchart TD\nB --> C\n~~~\n\n## Testing",
+    );
+    assert_eq!(
+        pr_text(&repository("second-picture", &body)),
+        ["pr-text: PR body:10: more than one picture"]
+    );
+}
+
+#[test]
+fn testing_accepts_code_blocks_up_to_twelve_lines_each() {
+    let setup = BODY.replace(
+        "## Testing\n",
+        "\n```txt\na -> b\n```\n\n## Testing\n\n```text\ncommand output\n```\n\n",
+    );
+    for (index, (opening, line, closing, overlong)) in [
+        ("```text\n", "ok\n", "```\n", 27),
+        ("```console\n", "ok\n", "```\n", 27),
+        ("```diff\n", "+ok\n", "```\n", 27),
+        ("", "    ok\n", "", 26),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = |lines: usize| {
+            setup.replace(
+                "- Run the test.",
+                &format!("{opening}{}{closing}\n- Run the test.", line.repeat(lines)),
+            )
+        };
+        let found = pr_text(&repository(&format!("testing-block-{index}"), &body(12)));
+        assert!(found.is_empty(), "{opening:?}: {found:?}");
+        assert_eq!(
+            pr_text(&repository(&format!("testing-overlong-{index}"), &body(13))),
+            [format!(
+                "pr-text: PR body:{overlong}: more than 12 lines in the Testing code block"
+            )],
+            "{opening:?}"
+        );
+    }
+}
+
+#[test]
+fn a_picture_is_refused_under_notes_for_reviewers() {
+    let body = format!("{BODY}\n```text\na -> b\n```\n");
+    assert_eq!(
+        pr_text(&repository("picture-under-reviewers", &body)),
+        ["pr-text: PR body:10: a picture must be under ## Summary or ## Key change"]
+    );
 }
 
 #[test]
@@ -357,6 +525,7 @@ fn the_filled_template_passes_with_all_of_its_comments() {
             "[what changes and why in one or two sentences]",
             "Use the cell's volume to normalize charge.",
         ),
+        ("[optional picture]", "charge -> charge / volume"),
         (
             "[file:fn -> file:fn]",
             "grid.rs:volume -> density.rs:normalize",
@@ -370,10 +539,6 @@ fn the_filled_template_passes_with_all_of_its_comments() {
         ("[checks or none]", "none"),
         ("[none or file: old -> new]", "none"),
         ("[open decision]", "Where should normalization happen?"),
-        (
-            "[rounds, verdict at sha, LOCK AGREE/DISAGREE]",
-            "1 round, AGREE at abcdef0, LOCK AGREE",
-        ),
         ("[commit SHA and other steps]", "abcdef0"),
     ] {
         assert!(
@@ -382,6 +547,14 @@ fn the_filled_template_passes_with_all_of_its_comments() {
         );
         body = body.replace(placeholder, filled);
     }
+    let found = pr_text(&repository("template-under-review", &body));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(has(&found, "Reviews: needs PASS"), "{found:?}");
+
+    let body = body.replace(
+        "[PENDING until review records PASS, captain-reviewed, or captain-checked, with the SHA and LOCK verdict]",
+        "1 round, PASS at abcdef0, LOCK AGREE",
+    );
     assert!(pr_text(&repository("template", &body)).is_empty());
 }
 
