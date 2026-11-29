@@ -1,6 +1,7 @@
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
+use orbitar::model::{Cell, Draft, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -832,10 +833,7 @@ fn the_eigensolver_tolerance_that_follows_the_density_change_costs_at_most_one_s
     }
 }
 
-#[test]
-fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
-    use orbitar::model::{Cell, Smearing, Spec};
-
+fn long_gapped_cell(width: f64) -> (Draft, Dataset) {
     let mut draft = synthetic_draft();
     draft.core_electrons = 4.0;
     draft.valence_electrons = 2.0;
@@ -850,26 +848,77 @@ fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
     smeared.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 24.0]]).unwrap();
     smeared.bands = Some(8);
     smeared.max_iterations = 240;
-    smeared.width_ha = Some(0.00025);
-    let mut fixed = smeared.clone();
-    fixed.smearing = Some(Smearing::Fixed);
-    fixed.width_ha = None;
-    let solve = |draft| {
-        run(
-            &Spec::try_from(draft).unwrap(),
-            |_| Ok(dataset.clone()),
-            |_, _| {},
-        )
-        .unwrap()
-    };
-    let (smeared, fixed) = (solve(smeared), solve(fixed));
-    let (smeared, fixed) = (smeared.scf().unwrap(), fixed.scf().unwrap());
-    assert!(
-        smeared.steps < fixed.steps,
-        "{} vs {}",
-        smeared.steps,
-        fixed.steps
-    );
-    let gap = (smeared.energies.free_ha() - fixed.energies.free_ha()).abs();
+    smeared.width_ha = Some(width);
+    smeared.step_energies = true;
+    (smeared, dataset)
+}
+
+fn solve_long_gapped_cell(width: f64) -> (Outcome, Vec<f64>) {
+    let (draft, dataset) = long_gapped_cell(width);
+    let mut trace = Vec::new();
+    let outcome = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, free_ha| trace.push(free_ha),
+    )
+    .unwrap();
+    (outcome, trace)
+}
+
+#[test]
+fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
+    let (outcome, _) = solve_long_gapped_cell(0.00025);
+    let scf = outcome.scf().unwrap();
+    let kerker_steps = 46;
+    let kerker_energy = -15.308_108_741_959_63;
+    assert!(scf.steps < kerker_steps, "{}", scf.steps);
+    let gap = (scf.energies.free_ha() - kerker_energy).abs();
     assert!(gap < 1e-9, "free energy difference {gap:e}");
+}
+
+#[test]
+fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
+    let (outcome, trace) = solve_long_gapped_cell(0.003);
+    let expected = [-25.827_529_402_664_254, -15.358_541_276_961_47];
+    for (actual, expected) in trace[..expected.len()].iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+    assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
+    let width = 0.015;
+    let (mut first, dataset) = long_gapped_cell(width);
+    first.solver = Solver::Dense;
+    first.energy_tolerance_ha = 1e4;
+    let first = run(
+        &Spec::try_from(first).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(first.scf().unwrap().steps, 1);
+    let gap = |outcome: &Outcome| {
+        let bands = &outcome.eigenvalues_ha()[0];
+        let empty = bands.iter().map(|k| k[1]).fold(f64::INFINITY, f64::min);
+        let filled = bands.iter().map(|k| k[0]).fold(f64::NEG_INFINITY, f64::max);
+        empty - filled
+    };
+    let (cold, trace) = solve_long_gapped_cell(width);
+    assert!(gap(&first) < 6.0 * width && gap(&cold) > 6.0 * width);
+    let kerker = [
+        -25.839_218_570_981_295,
+        -22.984_941_525_802_512,
+        -20.069_651_376_736_303,
+        -17.531_619_517_573_3,
+        -16.519_179_591_355_268,
+        -16.518_208_808_423_07,
+    ];
+    for (actual, expected) in trace[..kerker.len()].iter().zip(kerker) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+    assert!(cold.ldos_fallback_steps().is_empty());
+    let json: serde_json::Value = serde_json::from_str(&to_json(&cold)).unwrap();
+    assert!(json.get("ldos_fallback_steps").is_none());
 }
