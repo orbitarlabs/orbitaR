@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     thread,
@@ -12,7 +13,7 @@ use std::{
 
 const READS_PER_WINDOW: usize = 5;
 const READ_PERIOD: Duration = Duration::from_millis(200);
-const WINDOWS_BEFORE_A_REFUSAL: usize = 3;
+const QUIET_WAIT_BUDGET: Duration = Duration::from_secs(60);
 const THE_READER_ITSELF: u32 = 1;
 const USER_HZ: f64 = 100.0;
 
@@ -98,21 +99,36 @@ impl Gate {
     }
 
     pub(crate) fn before(&self, at: &str, speed: &Speed) -> Result<(Reading, Start), Failure> {
-        let mut reading = Reading::Unread("no window read".to_owned());
-        for _ in 0..WINDOWS_BEFORE_A_REFUSAL {
-            reading = match &self.node_cpus {
+        let deadline = Instant::now() + QUIET_WAIT_BUDGET;
+        let (reading, culprits) = loop {
+            let (reading, culprits) = match &self.node_cpus {
                 Ok(cpus) => read(&self.proc, *cpus, speed.cv_max),
-                Err(e) => Reading::Unread(e.clone()),
+                Err(e) => (Reading::Unread(e.clone()), BTreeSet::new()),
             };
-            self.log
-                .borrow_mut()
-                .push(json!({ "at": at, "before": reading }));
-            if reading.quiet() || matches!(reading, Reading::Unread(_)) {
-                break;
+            let mut entry = json!({ "at": at, "before": reading });
+            if !culprits.is_empty() {
+                entry["culprits"] = json!(culprits);
             }
-        }
+            self.log.borrow_mut().push(entry);
+            if !matches!(reading, Reading::Loaded { .. }) || !(..deadline).contains(&Instant::now())
+            {
+                break (reading, culprits);
+            }
+        };
         if let Reading::Loaded { why, .. } | Reading::Unread(why) = &reading {
-            self.refused(at, why)?;
+            let why = if culprits.is_empty() {
+                why.clone()
+            } else {
+                let names: Vec<_> = culprits
+                    .iter()
+                    .map(|task| format!("{:?} (pid {}, ppid {})", task.comm, task.pid, task.ppid))
+                    .collect();
+                format!(
+                    "{why}. Observed runnable processes were {}",
+                    names.join(", ")
+                )
+            };
+            self.refused(at, &why)?;
         }
         let start = Start {
             at: Instant::now(),
@@ -164,19 +180,27 @@ impl Gate {
     }
 }
 
-fn window(proc: &Path) -> Result<Vec<Read>, String> {
-    let mut reads = vec![once(proc)?];
+fn window(proc: &Path) -> Result<(Vec<Read>, BTreeSet<RunnableTask>), String> {
+    let mut culprits = BTreeSet::new();
+    let mut take = || {
+        let reading = once(proc)?;
+        if !matches!(reading.runnable, 0 | THE_READER_ITSELF) {
+            culprits.extend(runnable_tasks(proc));
+        }
+        Ok::<_, String>(reading)
+    };
+    let mut reads = vec![take()?];
     for _ in 1..READS_PER_WINDOW {
         thread::sleep(READ_PERIOD);
-        reads.push(once(proc)?);
+        reads.push(take()?);
     }
-    Ok(reads)
+    Ok((reads, culprits))
 }
 
-fn read(proc: &Path, node_cpus: usize, share_max: f64) -> Reading {
-    let reads = match window(proc) {
-        Ok(reads) => reads,
-        Err(e) => return Reading::Unread(e),
+fn read(proc: &Path, node_cpus: usize, share_max: f64) -> (Reading, BTreeSet<RunnableTask>) {
+    let (reads, mut culprits) = match window(proc) {
+        Ok(window) => window,
+        Err(e) => return (Reading::Unread(e), BTreeSet::new()),
     };
     let (first, last) = (&reads[0], &reads[READS_PER_WINDOW - 1]);
     let micros = last.at.duration_since(first.at).as_micros() as f64;
@@ -202,9 +226,74 @@ fn read(proc: &Path, node_cpus: usize, share_max: f64) -> Reading {
         None
     };
     match why {
-        Some(why) => Reading::Loaded { sample, why },
-        None => Reading::Quiet(sample),
+        Some(why) => {
+            if culprits.is_empty() {
+                culprits = runnable_tasks(proc);
+            }
+            (Reading::Loaded { sample, why }, culprits)
+        }
+        None => (Reading::Quiet(sample), BTreeSet::new()),
     }
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+struct RunnableTask {
+    pid: u32,
+    comm: String,
+    ppid: u32,
+}
+
+fn process(stat: &[u8]) -> Option<(RunnableTask, bool)> {
+    let stat = String::from_utf8_lossy(stat);
+    let (pid, rest) = stat.split_once(" (")?;
+    let (comm, fields) = rest.rsplit_once(')')?;
+    let mut fields = fields.split_whitespace();
+    let running = fields.next()? == "R";
+    let task = RunnableTask {
+        pid: pid.parse().ok()?,
+        comm: comm.to_owned(),
+        ppid: fields.next()?.parse().ok()?,
+    };
+    Some((task, running))
+}
+
+fn in_tree(tasks: &BTreeMap<u32, (RunnableTask, bool)>, mut pid: u32, own: u32) -> bool {
+    let mut seen = BTreeSet::new();
+    while seen.insert(pid) {
+        if pid == own {
+            return true;
+        }
+        let Some((task, _)) = tasks.get(&pid) else {
+            break;
+        };
+        pid = task.ppid;
+    }
+    false
+}
+
+fn runnable_tasks(proc: &Path) -> BTreeSet<RunnableTask> {
+    let Some((own, _)) = fs::read(proc.join("self/stat"))
+        .ok()
+        .and_then(|stat| process(&stat))
+    else {
+        return BTreeSet::new();
+    };
+    let tasks: BTreeMap<_, _> = fs::read_dir(proc)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let stat = fs::read(entry.path().join("stat")).ok()?;
+            let (task, running) = process(&stat)?;
+            Some((task.pid, (task, running)))
+        })
+        .collect();
+    tasks
+        .iter()
+        .filter(|(pid, (_, running))| *running && !in_tree(&tasks, **pid, own.pid))
+        .map(|(_, (task, _))| task.clone())
+        .collect()
 }
 
 struct Read {

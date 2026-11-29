@@ -28,7 +28,7 @@ No claim-tier row: these results make no speed or memory claim.
 | 6 `abinit_jth` | PAW SCF vs ABINIT, same datasets | `free_energy_error_ha` | 1.7e-10 | ≤ 5e-10 | Ha | pass | 631c179 |
 | 7 `symmetry` | symmetry-reduced vs full k mesh | `term_difference_ha` | 5.3e-11 | ≤ 5e-10 | Ha | pass | 631c179 |
 | 8 `supercell_invariance` | supercell vs primitive cell | `term_difference_ha` | 2.9e-11 | ≤ 1e-9 | Ha | pass | 631c179 |
-| 9 `thread_invariance` | 1 vs 4 threads, bit for bit | `term_difference_ha` | 0 | ≤ 0 |  | pass | 631c179 |
+| 9 `thread_invariance` | 1 vs 4 threads | `term_difference_ha` | 0 | ≤ 0 |  | pass | 631c179 |
 | 13 `forces_derivative` | forces vs finite differences of F | `fe_pbe_force_difference_ha_bohr` | 8.5e-7 | ≤ 3e-6 | Ha/Bohr | pass | 631c179 |
 | 15 `stress_derivative` | stress vs strain differences of F | `gaas_volume_stress_difference_ha_bohr3` | 3.0e-8 | ≤ 1e-7 | Ha/Bohr³ | pass | 631c179 |
 | 16 `relax_endpoint` | relaxation endpoints vs cold runs | `si_cell_fmax_share` | 0.78 | ≤ 1 | (share of bound) | pass | 631c179 |
