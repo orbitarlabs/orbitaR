@@ -408,7 +408,8 @@ fn the_plan_counts_the_mutants_of_the_pull_requests_own_diff_and_sizes_the_shard
             array(120),
             "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]",
         ),
-        ("plan-at-cap", array(121), ALL_MUTANT_SHARDS),
+        ("plan-first-at-cap", array(121), ALL_MUTANT_SHARDS),
+        ("plan-first-over-cap", array(129), ALL_MUTANT_SHARDS),
         ("plan-over-cap", array(156), ALL_MUTANT_SHARDS),
     ] {
         let (got, git) = plan(name, &listing, 0, 0);
