@@ -1,3 +1,3 @@
 sha256 = "01969c550492b53a04d9c3ea1ad3d17239ff6ef07f6536ba59fad71d6cca5f9c"
-reviewer = "PENDING"
+reviewer = "claude-review3-48-ef65fb3"
 reason = "Review top-level PR headings, template order, and body line limits"

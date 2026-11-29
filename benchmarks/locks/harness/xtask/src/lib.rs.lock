@@ -1,3 +1,3 @@
 sha256 = "b98f41dc5aafb94584debf924b47fdd1ab9cc13a3f70ba1d5abdcab8cf4ddf2c"
-reviewer = "PENDING"
+reviewer = "claude-review3-48-ef65fb3"
 reason = "Merge main b77c083 combines both parents’ changes"
