@@ -1,3 +1,3 @@
 sha256 = "0438655b42a011f5cad64ad488c00e31514cacacab423d97e8087c5c1d8cce2c"
-reviewer = "PENDING"
+reviewer = "claude-review1-62-459ed6e"
 reason = "Refresh the Cargo manifest and lockfile hashes for the orbitaR 0.0.2 version."
