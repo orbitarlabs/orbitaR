@@ -1,6 +1,6 @@
 [case]
 tier = "claim"
-status = "planned"
+status = "active"
 claims = ["speed", "correctness"]
 reference = "same-dataset"
 rivals = ["qe", "abinit"]
@@ -9,6 +9,9 @@ rivals = ["qe", "abinit"]
 free_energy_error_ha_per_atom_max = 2.5e-10
 
 [why]
+status = """\
+active: a claim-tier run at 338d80e ended promote. The QE NiO skip wording changes no measurement. A fresh passing \
+run at the activation commit records the revised reason for publication"""
 inputs = "each cell of reference/cells.py has fewer k-points than cores"
 free_energy_error_ha_per_atom_max = """\
 F per atom against ABINIT on the same JTH files at each input's own cutoff (reference/<name>.json), from one untimed \

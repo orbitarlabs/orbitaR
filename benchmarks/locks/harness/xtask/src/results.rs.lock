@@ -1,3 +1,3 @@
-sha256 = "eaf6c7af0d52296985c77aee300d5997b9a4d6d356b251eac438bcf4a99b51b2"
-reviewer = "claude-review2-58-3c93c57"
-reason = "Refresh harness hashes for benchmark card presentation"
+sha256 = "c939fdf8f7aa60dd14c9e3679ceed46dff68a99c747f7845b92443ab80bbb0cd"
+reviewer = "captain-after-merge-check-ec19760+339038f"
+reason = "Merge main 339038f into activate-11-12: the file equals git's automatic merge of ec19760 and 339038f (each side reviewed)"

@@ -923,7 +923,7 @@ fn page(rows: &[Row]) -> String {
     out.push_str("Each row comes from one record; RESULTS.toml keeps its commit, its engine sha256 and every bound.\n");
     out.push_str("A row shows its case's headline metric: of those that results-what.toml names, the nearest to its bound.\n");
     if claimless(rows) {
-        out.push_str("No claim-tier row: these results make no speed or memory claim.\n");
+        out.push_str("No claim-tier record yet. These results make no speed or memory claim.\n");
     }
     out.push_str("\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"../assets/benchmarks/results-dark.svg\">\n");
     out.push_str("  <img alt=\"Each case's measured error against its bound, log scale\" src=\"../assets/benchmarks/results-light.svg\">\n</picture>\n");

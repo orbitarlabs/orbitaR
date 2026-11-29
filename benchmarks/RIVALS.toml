@@ -60,7 +60,7 @@ density_ratio = 8.0                         # ecutrho / ecutwfc: SSSP's dual for
 # (runner-jobs runs 41266306693, 41272036414); pslibrary 1.0.0's PAW Ni leaves the SCF unconverged from 60 Ha (runs
 # 42246118529, 42253060291).
 skip_cells = [
-  { cell = "benchmarks/11_speed_scaling/inputs/nio.toml", reason = "no Ni dataset converges NiO (owner, 2026-11-06)" },
+  { cell = "benchmarks/11_speed_scaling/inputs/nio.toml", reason = "no Ni dataset converges NiO in QE (2026-11-06)" },
 ]
 # Open MPI 5 binds each rank to a core or a package by default (mpirun(1), "Mapping, ranking, and binding"), so the
 # threads of a rank could share one core.
