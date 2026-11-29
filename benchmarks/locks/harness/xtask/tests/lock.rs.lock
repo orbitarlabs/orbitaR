@@ -1,3 +1,3 @@
-sha256 = "ee34bcb273e178804714338bb26c96e46d42484711a747548c4cf940b0f552c4"
+sha256 = "ebf9d3c87fff76645213e15b9b4935ae784d3f6524e0cf78ffbdfb34f52db551"
 reviewer = "PENDING"
 reason = "Require named reviewers on benchmark locks in the text check"

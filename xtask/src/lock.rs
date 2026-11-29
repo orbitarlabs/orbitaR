@@ -215,7 +215,7 @@ pub(crate) fn reviews(root: &Path) -> Findings {
         .filter(|path| path.ends_with(SUFFIX))
     {
         match regular_in(root, &path).and_then(|bytes| Entry::parse(&path, &bytes)) {
-            Ok(entry) if entry.reviewer.trim() == "PENDING" => {
+            Ok(entry) if entry.reviewer.trim().eq_ignore_ascii_case("PENDING") => {
                 findings.push(format!("{path} has reviewer PENDING"));
             }
             Ok(_) => {}

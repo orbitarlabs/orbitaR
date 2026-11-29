@@ -112,7 +112,7 @@ enum Cli {
         #[arg(long)]
         reason: String,
     },
-    /// Require a named reviewer on every file in benchmarks/locks
+    /// Require a named reviewer on every .lock file in benchmarks/locks
     LockReview,
     /// wheel [--check <file>] [--target <Mac>] [--same <a> <b>]: build orbitar's and orbitar-jth's wheels (in manylinux_2_28 or on a Mac), check each, install both, run README; --same: two wheels are one byte stream, or the first differing byte with its member and field, and each differing member, header field and record
     Wheel {
