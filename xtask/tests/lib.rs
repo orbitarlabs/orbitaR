@@ -23,6 +23,7 @@ mod reproduce;
 mod results;
 mod same;
 mod science;
+mod shard;
 mod strain;
 mod syntax;
 mod tune;
@@ -34,6 +35,7 @@ use std::{
     ops::Deref,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use xtask::Env;
 
@@ -70,7 +72,9 @@ pub const WHY_EXAMPLE: [&str; 2] = [
 ];
 
 pub fn tree(name: &str, files: &[(&str, &str)]) -> Tree {
-    let root = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
+    static TREES: AtomicUsize = AtomicUsize::new(0);
+    let n = TREES.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("xtask-{name}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     for (path, body) in files {
@@ -83,6 +87,29 @@ pub fn write(root: &Path, path: &str, body: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
+}
+
+pub fn lock_files(root: &Path) -> std::collections::BTreeMap<String, String> {
+    walkdir::WalkDir::new(root.join("benchmarks/locks"))
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| {
+            let rel = e.path().strip_prefix(root).unwrap();
+            (
+                rel.to_string_lossy().into_owned(),
+                fs::read_to_string(e.path()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+pub fn lock_entry(root: &Path, block: &str, file: &str) -> toml::Table {
+    let path = root.join(format!("benchmarks/locks/{block}/{file}.lock"));
+    fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .parse()
+        .unwrap()
 }
 
 pub fn has(findings: &[String], needle: &str) -> bool {
@@ -134,6 +161,15 @@ pub fn git(root: &Path, args: &[&str]) {
         .status
         .success();
     assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn two_trees_of_one_name_are_two_directories() {
+    let first = tree("lib-one-name", &[("file", "first")]);
+    let second = tree("lib-one-name", &[("file", "second")]);
+    assert_ne!(&*first, &*second);
+    assert_eq!(fs::read_to_string(first.join("file")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(second.join("file")).unwrap(), "second");
 }
 
 #[test]

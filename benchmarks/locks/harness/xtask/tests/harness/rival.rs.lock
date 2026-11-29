@@ -1,0 +1,3 @@
+sha256 = "2f5eafa2702a382584014ca5175f7f4cc4d491430f97d6a3bbaf7827e3f6ec1d"
+reviewer = "captain-after-merge-check-17306be+9837dde"
+reason = "Merge main 9837dde into insulator-preconditioner: the file equals git's automatic merge of 17306be and 9837dde (each side reviewed)"

@@ -9,6 +9,18 @@ use std::os::unix::fs::PermissionsExt;
 use xtask::Env;
 use xtask::harness::{Outcome, Session, Tier};
 
+macro_rules! clocked {
+    ($body:literal) => {
+        concat!(
+            "s=$(perl -MTime::HiRes=time -e 'printf \"%.3f\", time')\n",
+            "clock() { perl -MTime::HiRes=time -e \"printf '%.3f', ${2:-1} * (time - $s - ${1:-0})\"; }\n",
+            $body
+        )
+    };
+}
+
+pub(crate) const CLOCK: &str = clocked!("");
+
 mod abinit;
 mod qe;
 
@@ -16,8 +28,12 @@ pub(crate) const RIVALS: &str = "calibration_cells = [\"benchmarks/1_a/input.tom
 pub(crate) const TUNED: &str = "[qe.cutoff_ha]\nAl = 10.0\nSi = 10.0\n\n[qe.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }\n\n[abinit.cutoff_ha]\nAl = 10.0\nSi = 10.0\n\n[abinit]\nvolume_scale = 0.94\n\n[abinit.calibration]\n\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]\n\n[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }\n";
 pub(crate) const CASE: &str = "[case]\ntier = \"claim\"\nstatus = \"active\"\nclaims = [\"speed\", \"correctness\"]\nreference = \"analytic\"\nrivals = [\"qe\", \"abinit\"]\n\n[tolerance]\nerror_max = 1e-12\n";
 pub(crate) const INPUT: &str = "schema = 1\n\n[structure]\ncell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]\nspecies = [\"Si\"]\npositions_fractional = [[0.0, 0.0, 0.25]]\n\n[basis]\ncutoff_ha = 1.0\n\n[kpoints]\nmesh = [2, 2, 2]\nshift = [0.5, 0.5, 0.5]\nsymmetry = false\n\n[occupations]\nsmearing = \"fermi-dirac\"\nwidth_ha = 0.01\n\n[scf]\nenergy_tolerance_ha = 0.001\n\n[bands]\ncount = 8\n";
-pub(crate) const PW: &str = "t=${t:-0.1}; e=${e:--4.0}\necho '     Program PWSCF v.7.5 starts on 31Oct2026'\nsleep $t\necho \"     total cpu time spent up to now is        $t secs\"\necho \"     total energy              =     $e Ry\"\necho \"!    total energy              =     $e Ry\"\necho \"     PWSCF        :      0.01s CPU      ${t}s WALL\"";
-pub(crate) const ABINIT: &str = "t=${t:-0.1}; e=${e:--2.0}\necho ' ABINIT 10.0.3'\nsleep $t\necho \" ETOT  1  $e    -2.000E+00 1.0E-04 1.0E+00\"\necho \"{SCF_istep: 1 , Vnl|psi>: 437 , wall_time: '  $t [s] '} <<< TIME\"\necho \" Proc.   0 individual time (sec): cpu=          $t  wall=          $t\"\necho 'overall_wall_time:          14.2'";
+pub(crate) const PW: &str = clocked!(
+    "t=${t:-0.1}; e=${e:--4.0}\necho '     Program PWSCF v.7.5 starts on 31Oct2026'\nsleep $t\necho \"     total cpu time spent up to now is        $t secs\"\necho \"     total energy              =     $e Ry\"\necho \"!    total energy              =     $e Ry\"\necho \"     PWSCF        :      0.01s CPU      $(clock)s WALL\""
+);
+pub(crate) const ABINIT: &str = clocked!(
+    "t=${t:-0.1}; e=${e:--2.0}\necho ' ABINIT 10.0.3'\nsleep $t\necho \" ETOT  1  $e    -2.000E+00 1.0E-04 1.0E+00\"\necho \"{SCF_istep: 1 , Vnl|psi>: 437 , wall_time: '  $t [s] '} <<< TIME\"\necho \" Proc.   0 individual time (sec): cpu=          $t  wall=          $(clock)\"\necho 'overall_wall_time:          14.2'"
+);
 
 const JTH_SI: &str = "<atom Z=\"14.00\" valence=\"4.00\"/>";
 const JTH_AL: &str = "<atom Z=\"13.00\" valence=\"3.00\"/>";
@@ -45,6 +61,26 @@ pub(crate) fn script(path: &std::path::Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
+    let mut table: toml::Table = toml::from_str(tuned).unwrap();
+    let Ok(policies) = xtask::harness::rival_layout_policies(root) else {
+        return tuned.to_owned();
+    };
+    let mut frozen_any = false;
+    for (code, policy) in policies {
+        if let Some(frozen) = table.get_mut(&code).and_then(|f| f.as_table_mut())
+            && frozen.contains_key("layout")
+        {
+            frozen.insert("layout_policy".into(), policy.into());
+            frozen_any = true;
+        }
+    }
+    match frozen_any {
+        true => toml::to_string(&table).unwrap(),
+        false => tuned.to_owned(),
+    }
+}
+
 pub(crate) fn rivals_tree(name: &str, input: &str, tuned: &str, pw: &str, abinit: &str) -> Tree {
     let root = tree(
         name,
@@ -52,7 +88,6 @@ pub(crate) fn rivals_tree(name: &str, input: &str, tuned: &str, pw: &str, abinit
             ("benchmarks/1_a/case.toml", CASE),
             ("benchmarks/1_a/input.toml", input),
             ("benchmarks/RIVALS.toml", RIVALS),
-            ("benchmarks/TUNED.toml", tuned),
             ("target/datasets/JTH-PBE-v2.0/Si/Si.xml", JTH_SI),
             ("rivals/SSSP/Si.UPF", UPF_SI),
             ("target/datasets/JTH-PBE-v2.0/Al/Al.xml", JTH_AL),
@@ -72,6 +107,11 @@ pub(crate) fn rivals_tree(name: &str, input: &str, tuned: &str, pw: &str, abinit
         sha(UPF_SI),
     );
     write(&root, "benchmarks/DATASETS.toml", &pins);
+    write(
+        &root,
+        "benchmarks/TUNED.toml",
+        &with_layout_policies(&root, tuned),
+    );
     script(&root.join("rivals/qe/bin/pw.x"), pw);
     script(&root.join("rivals/abinit/bin/abinit"), abinit);
     let mpiexec = "while [ \"$1\" != -n ]; do shift; done\nshift 2\nexec \"$@\"";
@@ -144,6 +184,97 @@ fn each_rival_is_timed_beside_orbitar_at_the_claims_8_threads_against_its_own_re
     assert_eq!(qe["rival"]["mpiexec"], json!([]), "{qe}");
 }
 
+#[test]
+fn a_rival_in_a_memory_scope_runs_the_probed_tool_and_finds_its_programs_on_its_own_path() {
+    let root = rivals_tree("rival-scope", INPUT, TUNED, PW, ABINIT);
+    let bin = fake(&root, "step -2");
+    let tools = root.join("tools");
+    let log = root.join("scope.log");
+    script(
+        &tools.join("systemd-run"),
+        &format!(
+            "echo \"$@\" >> '{}'\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"",
+            log.display()
+        ),
+    );
+    for code in ["qe", "abinit"] {
+        script(
+            &root.join(format!("rivals/{code}/bin/systemd-run")),
+            "exit 9",
+        );
+    }
+    let vars = super::speed::contained_vars(&root, &bin, &tools, false);
+    let session = Session::from_vars(&root, vars)
+        .unwrap()
+        .unwrap()
+        .with_rivals(&root.join("rivals"))
+        .with_load(&super::speed::procfs(&root, 1));
+    assert!(session.contained().is_ok());
+    let outcome = session.evaluate("1_a", both);
+    let text = std::fs::read_to_string(root.join("records/1_a.json")).unwrap();
+    let record: Value = serde_json::from_str(&text).unwrap();
+    assert!(passed(&outcome), "{outcome:?}: {record}");
+    let scopes = std::fs::read_to_string(&log).unwrap_or_default();
+    for (code, run) in [("qe", "-- pw.x -in pw.in"), ("abinit", "-- abinit run.abi")] {
+        assert!(scopes.lines().any(|l| l.ends_with(run)), "{scopes}");
+        for b in blocks(&record, code) {
+            assert!(b["losses"].as_array().unwrap().is_empty(), "{b}");
+        }
+    }
+}
+
+#[test]
+fn each_code_records_how_it_runs_gamma_only_cells_and_records_nothing_for_other_meshes() {
+    let gamma = INPUT
+        .replace("shift = [0.5, 0.5, 0.5]\n", "")
+        .replace("[2, 2, 2]", "[1, 1, 1]");
+    for (name, input, want) in [
+        (
+            "rival-gamma-modes",
+            gamma.as_str(),
+            [
+                Some("real: orbitaR pairs G with -G at k = 0"),
+                Some("real: K_POINTS gamma"),
+                Some("real: ABINIT's default istwfk at Γ"),
+            ],
+        ),
+        ("rival-gamma-none", INPUT, [None, None, None]),
+    ] {
+        let root = rivals_tree(name, input, TUNED, PW, ABINIT);
+        let (_, record) = claim(&root, true);
+        for (code, want) in ["orbitar", "qe", "abinit"].into_iter().zip(want) {
+            let seen = blocks(&record, code);
+            assert!(!seen.is_empty(), "{code}: {record}");
+            for b in seen {
+                assert_eq!(b["gamma"].as_str(), want, "{code}: {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn each_rivals_layout_policy_is_a_digest_of_the_k_points_of_its_layout_cells() {
+    let gamma = INPUT
+        .replace("shift = [0.5, 0.5, 0.5]\n", "")
+        .replace("[2, 2, 2]", "[1, 1, 1]");
+    let policies = |name: &str, input: &str| {
+        let root = rivals_tree(name, input, TUNED, PW, ABINIT);
+        xtask::harness::rival_layout_policies(&root).unwrap()
+    };
+    let (one, eight) = (
+        policies("rival-policy-one", &gamma),
+        policies("rival-policy-eight", INPUT),
+    );
+    for policy in one.values().chain(eight.values()) {
+        assert!(
+            policy.len() == 64 && policy.chars().all(|c| c.is_ascii_hexdigit()),
+            "{policy}"
+        );
+    }
+    assert_ne!(one["qe"], eight["qe"]);
+    assert_ne!(one["qe"], one["abinit"]);
+}
+
 fn first_inputs(name: &str, input: &str) -> [String; 4] {
     first_inputs_in(name, input, |_| {})
 }
@@ -154,7 +285,7 @@ fn first_inputs_in(name: &str, input: &str, setup: impl Fn(&Tree)) -> [String; 4
     std::fs::create_dir_all(&log).unwrap();
     let keep = |file: &str| {
         format!(
-            "[ -e '{0}/{file}' ] || {{ cp {file} '{0}/{file}'; echo \"$OMP_NUM_THREADS $GFORTRAN_UNBUFFERED_PRECONNECTED $*\" > '{0}/{file}.env'; }}",
+            "[ -e '{0}/{file}' ] || {{ cp {file} '{0}/{file}'; echo \"$OMP_NUM_THREADS $OPENBLAS_NUM_THREADS $GFORTRAN_UNBUFFERED_PRECONNECTED $*\" > '{0}/{file}.env'; }}",
             log.display()
         )
     };
@@ -182,8 +313,106 @@ fn the_rival_inputs_carry_the_case_cell_mesh_smearing_bands_and_stop_with_the_io
         pp_dirpath \"./\"\npseudos \"JTH-PBE-v2.0/Si/Si.xml\"\necut 10.0\npawecutdg 20.0\nngkpt 2 2 2\nnshiftk 1\nshiftk 0.5 0.5 0.5\nkptopt 3\nnsym 1\n\
         occopt 3\ntsmear 0.01\nnband 8\ntoldfe 3.674932217565499e-9\nnstep 500\noptstress 0\nchkprim 0\nchksymbreak 0\nprtwf 0\nprtden 0\nprteig 0\nprtgsr 0\nprtebands 0\n";
     assert_eq!(abi, want_abinit);
-    assert_eq!(qe_env.trim(), "8 y -in pw.in");
-    assert_eq!(abi_env.trim(), "8 y run.abi");
+    assert_eq!(qe_env.trim(), "8 1 y -in pw.in");
+    assert_eq!(abi_env.trim(), "8 1 y run.abi");
+}
+
+#[test]
+fn a_claim_refuses_a_frozen_layout_that_another_candidate_set_or_thread_policy_chose() {
+    let legacy = TUNED.replace(
+        "[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }",
+        "[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 8, threads = 1, input = [\"paral_kgb 1\", \"autoparal 1\", \"istwfk *1\"] }",
+    );
+    assert_ne!(legacy, TUNED);
+    let root = rivals_tree("rival-legacy-layout", INPUT, TUNED, PW, ABINIT);
+    write(&root, "benchmarks/TUNED.toml", &legacy);
+    let (outcome, _) = claim(&root, true);
+    let named = "layouts were searched under another candidate set or thread policy";
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains(named) && f.contains("none frozen); run `cargo xtask rivals layout` on the node")),
+        "{outcome:?}"
+    );
+    let abinit_alone = legacy.replacen(
+        "[qe.layout]",
+        "[qe]\nlayout_policy = \"<qe>\"\n\n[qe.layout]",
+        1,
+    );
+    let qe = xtask::harness::rival_layout_policies(&root).unwrap()["qe"].clone();
+    write(
+        &root,
+        "benchmarks/TUNED.toml",
+        &abinit_alone.replace("<qe>", &qe),
+    );
+    let (outcome, _) = claim(&root, true);
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains("the abinit layouts were searched under another candidate set") && f.contains("none frozen")),
+        "{outcome:?}"
+    );
+    let stale =
+        with_layout_policies(&root, TUNED).replace("layout_policy = \"", "layout_policy = \"0");
+    write(&root, "benchmarks/TUNED.toml", &stale);
+    let (outcome, _) = claim(&root, true);
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains("searched under another candidate set or thread policy")),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn each_declared_rival_links_the_pthreads_openblas_and_no_other_blas() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../benchmarks/NODE.toml");
+    let node: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for code in ["qe", "abinit"] {
+        let packages = node[code].as_table().unwrap();
+        let pin = |name: &str| {
+            packages
+                .get(name)
+                .and_then(|p| p.as_str())
+                .unwrap_or_default()
+        };
+        assert!(
+            pin("libopenblas").contains(" pthreads_"),
+            "{code}: {packages:?}"
+        );
+        for (name, pin) in packages {
+            let pin = pin.as_str().unwrap_or_default();
+            let blas = ["blas", "mkl", "blis", "lapack"];
+            if blas.iter().any(|b| name.contains(b) || pin.contains(b)) {
+                assert!(
+                    name.contains("openblas") || pin.contains("_openblas"),
+                    "{code}.{name} = {pin}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn each_rival_block_names_the_thread_environment_that_its_runs_had() {
+    let log =
+        std::env::temp_dir().join(format!("xtask-rival-thread-env-log-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let keep = format!(
+        "echo \"$OMP_NUM_THREADS $OPENBLAS_NUM_THREADS\" >> '{}'",
+        log.display()
+    );
+    let (pw, abinit) = (format!("{keep}\n{PW}"), format!("{keep}\n{ABINIT}"));
+    let root = rivals_tree("rival-thread-env", INPUT, TUNED, &pw, &abinit);
+    let (outcome, record) = claim(&root, true);
+    let seen = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    assert!(passed(&outcome), "{outcome:?}: {record}");
+    let lines: std::collections::BTreeSet<&str> = seen.lines().collect();
+    assert_eq!(lines, ["8 1"].into(), "{seen}");
+    for code in ["qe", "abinit"] {
+        let timed = blocks(&record, code);
+        assert_eq!(timed.len(), 1, "{record}");
+        assert_eq!(
+            timed[0]["rival"]["thread_env"],
+            json!({ "OMP_NUM_THREADS": "8", "OPENBLAS_NUM_THREADS": "1" }),
+            "{record}"
+        );
+    }
 }
 
 #[test]
@@ -489,18 +718,22 @@ fn a_short_run_whose_lines_all_arrive_at_its_end_loses_by_its_own_clock() {
 
 #[test]
 fn step_lines_that_arrive_in_one_block_lose_by_each_steps_own_clock() {
-    let block = "echo ' ABINIT 10.0.3'\nsleep 0.9\n\
+    let block = clocked!(
+        "echo ' ABINIT 10.0.3'\nsleep 0.9\n\
         for k in 1 2 3; do echo \" ETOT  $k  -2.0    -2.000E+00 1.0E-04 1.0E+00\"; echo \"{SCF_istep: $k , Vnl|psi>: 437 , wall_time: '  0.30 [s] '} <<< TIME\"; done\n\
-        echo ' Proc.   0 individual time (sec): cpu=          0.9  wall=          0.9'";
+        echo \" Proc.   0 individual time (sec): cpu=          0.9  wall=          $(clock)\""
+    );
     let loss = first_loss("rival-block", PW, block, "abinit");
     assert!(
         loss.contains("abinit: its step 2 arrived 0.0")
             && loss.contains("but its own clock gives 0.300 s: its output buffers"),
         "{loss}"
     );
-    let pw = "echo '     Program PWSCF v.7.5 starts'\nsleep 0.6\n\
+    let pw = clocked!(
+        "echo '     Program PWSCF v.7.5 starts'\nsleep 0.6\n\
         for c in 0.3 0.6; do echo \"     total cpu time spent up to now is        $c secs\"; echo '     total energy              =     -4.0 Ry'; done\n\
-        echo '     PWSCF        :      0.60s CPU      0.60s WALL'";
+        echo \"     PWSCF        :      0.60s CPU      $(clock)s WALL\""
+    );
     let loss = first_loss("rival-block-qe", pw, ABINIT, "qe");
     assert!(
         loss.contains("qe: its step 2 arrived 0.0") && loss.contains("own clock gives 0.300 s"),
@@ -510,40 +743,53 @@ fn step_lines_that_arrive_in_one_block_lose_by_each_steps_own_clock() {
 
 #[test]
 fn a_step_that_arrives_later_than_its_own_clock_is_no_buffering() {
-    let abinit = "echo ' ABINIT 10.0.3'\n\
+    let abinit = clocked!(
+        "echo ' ABINIT 10.0.3'\n\
         for k in 1 2 3; do sleep 0.5; echo \" ETOT  $k  -2.0    -2.000E+00 1.0E-04 1.0E+00\"; echo \"{SCF_istep: $k , Vnl|psi>: 437 , wall_time: '  0.30 [s] '} <<< TIME\"; done\n\
-        echo ' Proc.   0 individual time (sec): cpu=          1.5  wall=          1.5'";
+        echo \" Proc.   0 individual time (sec): cpu=          1.5  wall=          $(clock)\""
+    );
     assert_eq!(first_loss("rival-late", PW, abinit, "abinit"), "");
 }
 
 #[test]
 fn a_step_that_arrives_within_its_share_of_its_own_clock_is_no_buffering() {
-    let abinit = "echo ' ABINIT 10.0.3'\nsleep 0.3\n\
+    let abinit = clocked!(
+        "echo ' ABINIT 10.0.3'\nsleep 0.3\n\
         echo ' ETOT  1  -2.0    -2.000E+00 1.0E-04 1.0E+00'\necho \"{SCF_istep: 1 , Vnl|psi>: 437 , wall_time: '  0.30 [s] '} <<< TIME\"\n\
         sleep 0.469\necho ' ETOT  2  -2.0    -2.000E+00 1.0E-04 1.0E+00'\necho \"{SCF_istep: 2 , Vnl|psi>: 437 , wall_time: '  0.58 [s] '} <<< TIME\"\n\
         sleep 0.5\necho ' ETOT  3  -2.0    -2.000E+00 1.0E-04 1.0E+00'\necho \"{SCF_istep: 3 , Vnl|psi>: 437 , wall_time: '  1.00 [s] '} <<< TIME\"\n\
-        echo ' Proc.   0 individual time (sec): cpu=          1.27  wall=          1.27'";
+        echo \" Proc.   0 individual time (sec): cpu=          1.27  wall=          $(clock)\""
+    );
     assert_eq!(first_loss("rival-share", PW, abinit, "abinit"), "");
 }
 
 #[test]
 fn a_step_that_arrives_sooner_than_its_share_of_its_own_clock_loses() {
-    let abinit = "echo ' ABINIT 10.0.3'\n\
-        for k in 1 2; do sleep 0.2; echo \" ETOT  $k  -2.0    -2.000E+00 1.0E-04 1.0E+00\"; echo \"{SCF_istep: $k , Vnl|psi>: 437 , wall_time: '  0.60 [s] '} <<< TIME\"; done\n\
-        echo ' Proc.   0 individual time (sec): cpu=          0.4  wall=          0.4'";
-    let loss = first_loss("rival-soon", PW, abinit, "abinit");
-    assert!(
-        loss.contains("abinit: its step 2 arrived 0.2")
-            && loss.contains("but its own clock gives 0.600 s"),
-        "{loss}"
+    let abinit = clocked!(
+        "echo ' ABINIT 10.0.3'\np=$(clock)\n\
+        for k in 1 2; do sleep 0.2; echo \" ETOT  $k  -2.0    -2.000E+00 1.0E-04 1.0E+00\"; echo \"{SCF_istep: $k , Vnl|psi>: 437 , wall_time: '  $(clock $p 10) [s] '} <<< TIME\"; p=$(clock); done\n\
+        echo \" Proc.   0 individual time (sec): cpu=          0.4  wall=          $(clock)\""
     );
+    let loss = first_loss("rival-soon", PW, abinit, "abinit");
+    let (gap, took) = (loss.split_once("abinit: its step 2 arrived "))
+        .and_then(|(_, rest)| rest.split_once(" s after the one before, but its own clock gives "))
+        .and_then(|(gap, rest)| {
+            Some((
+                gap.parse::<f64>().ok()?,
+                rest.split_once(" s:")?.0.parse::<f64>().ok()?,
+            ))
+        })
+        .unwrap_or_else(|| panic!("{loss}"));
+    assert!(gap >= 0.2 - 0.05 && took >= 10.0 * (0.2 - 0.05), "{loss}");
 }
 
 #[test]
 fn steps_that_arrive_as_their_own_clock_says_pass() {
-    let abinit = "echo ' ABINIT 10.0.3'\n\
+    let abinit = clocked!(
+        "echo ' ABINIT 10.0.3'\n\
         for k in 1 2 3; do sleep 0.3; echo \" ETOT  $k  -2.0    -2.000E+00 1.0E-04 1.0E+00\"; echo \"{SCF_istep: $k , Vnl|psi>: 437 , wall_time: '  0.30 [s] '} <<< TIME\"; echo \"{GS_kpoint: 1 , wall_time: '  9.99 [s] '} <<< TIME\"; done\n\
-        echo ' Proc.   0 individual time (sec): cpu=          0.9  wall=          0.9'";
+        echo \" Proc.   0 individual time (sec): cpu=          0.9  wall=          $(clock)\""
+    );
     assert_eq!(first_loss("rival-steps", PW, abinit, "abinit"), "");
 }
 
@@ -754,6 +1000,7 @@ fn a_layout_with_ranks_runs_the_code_under_mpiexec_with_its_flags() {
         log.display()
     );
     script(&root.join("rivals/qe/bin/mpiexec"), &mpiexec);
+    script(&root.join("rivals/qe/bin/ldd"), "exit 0");
     let (outcome, record) = claim(&root, true);
     let text = std::fs::read_to_string(&log).unwrap();
     let _ = std::fs::remove_file(&log);
@@ -775,6 +1022,11 @@ fn a_layout_with_ranks_runs_the_code_under_mpiexec_with_its_flags() {
         json!(["--bind-to", "none"]),
         "{}",
         qe[0]
+    );
+    let runtime = &qe[0]["reuse_key"]["runtime"];
+    assert!(
+        runtime.get("<rivals>/qe/bin/mpiexec").is_some(),
+        "{runtime}"
     );
 }
 
@@ -1407,7 +1659,7 @@ fn a_stop_floor_whose_tenfold_passes_the_e_ref_bound_stops_the_claim_by_name() {
 
 #[test]
 fn a_long_run_may_differ_from_its_own_clock_by_its_share() {
-    let pw = PW.replace("${t}s WALL", "3.185s WALL");
+    let pw = PW.replace("$(clock)s WALL", "$(clock -0.185)s WALL");
     let one = INPUT
         .replace("mesh = [2, 2, 2]", "mesh = [1, 1, 1]")
         .replace("shift = [0.5, 0.5, 0.5]\n", "");
@@ -1515,4 +1767,552 @@ fn a_rival_block_noisy_over_its_first_runs_that_lost_the_rest_keeps_its_cv_and_i
         !matches!(&outcome, Outcome::Fail(why) if why.contains("the judge refuses")),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn the_series_holds_each_codes_declared_sizes_alone_with_a_status_for_each_and_keeps_a_failed_runs_peak()
+ {
+    let pw = format!("dd if=/dev/zero of=/dev/null bs=30000000 count=1 2>/dev/null\n{PW}\nexit 7");
+    let root = rivals_tree("rival-series", INPUT, TUNED, &pw, ABINIT);
+    let case = CASE
+        .replace("\"active\"", "\"planned\"")
+        .replace("\"correctness\"", "\"correctness\", \"memory\"");
+    write(&root, "benchmarks/1_a/case.toml", &case);
+    let two = INPUT
+        .replace("species = [\"Si\"]", "species = [\"Si\", \"Si\"]")
+        .replace(
+            "[[0.0, 0.0, 0.25]]",
+            "[[0.0, 0.0, 0.25], [0.25, 0.25, 0.5]]",
+        );
+    write(&root, "benchmarks/1_a/inputs/b.toml", &two);
+    write(
+        &root,
+        "benchmarks/RIVALS.toml",
+        &RIVALS.replace(
+            "density_ratio = 8.0\n",
+            "density_ratio = 8.0\nskip_cells = [{ cell = \"benchmarks/1_a/inputs/b.toml\", reason = \"no dataset\" }]\n",
+        ),
+    );
+    let held = std::env::temp_dir().join(format!("xtask-series-variants-{}", std::process::id()));
+    write(
+        &held,
+        "1_a/b.toml",
+        &two.replace("cutoff_ha = 1.0", "cutoff_ha = 1.5"),
+    );
+    let bin = fake(&root, "step -2");
+    let session = Session::new(&root, &bin, Tier::Claim, &root.join("records"))
+        .with_rivals(&root.join("rivals"))
+        .with_held_out(&held);
+    let _ = session.evaluate("1_a", both);
+    let _ = std::fs::remove_dir_all(&held);
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("records/1_a.json")).unwrap())
+            .unwrap();
+    let series = record["series"].as_array().unwrap();
+    let codes: Vec<&str> = series.iter().map(|s| s["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["orbitar", "qe", "abinit"], "{record}");
+    for entry in series {
+        let inputs: Vec<&str> = (entry["points"].as_array().unwrap().iter())
+            .map(|p| p["input"].as_str().unwrap())
+            .collect();
+        assert_eq!(inputs, ["input", "b"], "{record}");
+    }
+    let qe = &series[1];
+    assert_eq!(qe["coverage"], "partial", "{record}");
+    assert!(
+        qe["points"][0]["status"]
+            .as_str()
+            .unwrap()
+            .starts_with("lost"),
+        "{record}"
+    );
+    assert_eq!(qe["points"][1]["status"], "skipped: no dataset", "{record}");
+    assert!(qe["t_delta_exponent"].is_string(), "{record}");
+    let failures = record["failures"].to_string();
+    assert!(
+        failures.contains("series: a full-series claim needs every code at every declared size")
+            && failures.contains("qe b: skipped: no dataset"),
+        "{record}"
+    );
+    let lost = (record["speed"].as_array().unwrap().iter())
+        .find(|b| b["code"] == "qe" && b["input"] == "input")
+        .unwrap();
+    let kept = numbers_of(&lost["failed_peak_bytes"]);
+    assert!(
+        !kept.is_empty() && kept.iter().all(|&b| b > 20_000_000),
+        "{lost}"
+    );
+}
+
+fn numbers_of(value: &Value) -> Vec<u64> {
+    (value.as_array().into_iter().flatten())
+        .filter_map(Value::as_u64)
+        .collect()
+}
+
+fn memory_rivals(name: &str, input: &str, tuned: &str, pw: &str, abinit: &str) -> Tree {
+    let root = rivals_tree(name, input, tuned, pw, abinit);
+    let case = CASE
+        .replace("\"active\"", "\"planned\"")
+        .replace("\"correctness\"", "\"correctness\", \"memory\"");
+    write(&root, "benchmarks/1_a/case.toml", &case);
+    root
+}
+
+fn guarded(root: &Tree, body: &str, guard: f64) -> Value {
+    let bin = fake(root, body);
+    let _ = Session::new(root, &bin, Tier::Claim, &root.join("records"))
+        .with_rivals(&root.join("rivals"))
+        .with_memory_guard(guard)
+        .evaluate("1_a", both);
+    serde_json::from_str(&std::fs::read_to_string(root.join("records/1_a.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_rival_run_that_misses_t_delta_is_a_loss_that_keeps_its_peak() {
+    let count =
+        std::env::temp_dir().join(format!("xtask-rival-drift-{}.count", std::process::id()));
+    let _ = std::fs::remove_file(&count);
+    let pw = format!(
+        "n=$(cat '{0}' 2>/dev/null || echo 0); echo $((n + 1)) > '{0}'\n\
+         dd if=/dev/zero of=/dev/null bs=30000000 count=1 2>/dev/null\n\
+         [ \"$n\" -ge 2 ] && e=-3.0\n{PW}",
+        count.display()
+    );
+    let root = memory_rivals("rival-drift", INPUT, TUNED, &pw, ABINIT);
+    let record = guarded(&root, "step -2", 14e9);
+    let _ = std::fs::remove_file(&count);
+    let qe = blocks(&record, "qe");
+    assert!(!qe[0]["losses"].as_array().unwrap().is_empty(), "{record}");
+    let kept = numbers_of(&qe[0]["failed_peak_bytes"]);
+    assert!(
+        !kept.is_empty() && kept.iter().all(|&b| b > 20_000_000),
+        "{}",
+        qe[0]
+    );
+}
+
+#[test]
+fn a_run_that_fails_before_its_engine_starts_is_never_refused_on_an_earlier_runs_peak() {
+    let root = memory_rivals("rival-stale-peak", INPUT, TUNED, PW, ABINIT);
+    let two = INPUT
+        .replace("species = [\"Si\"]", "species = [\"Si\", \"Si\"]")
+        .replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 0.25], [0.5, 0.5, 0.75]]");
+    write(&root, "benchmarks/1_a/inputs/b.toml", &two);
+    let bin = root.join("fake-engine");
+    let body = format!(
+        "if grep -qx 'cutoff_ha = 1.0' input.toml && [ \"$(grep -o '\"Si\"' input.toml | wc -l | tr -d ' ')\" = 1 ]; then\n\
+         dd if=/dev/zero of=/dev/null bs=100000000 count=1 2>/dev/null; rm -f '{}'\nfi\nstep -2",
+        bin.display()
+    );
+    let record = guarded(&root, &body, 50e6);
+    let ours = |input: &str| {
+        (blocks(&record, "orbitar").into_iter())
+            .find(|b| b["input"] == input)
+            .unwrap_or_else(|| panic!("no orbitar {input}: {record}"))
+            .clone()
+    };
+    assert!(
+        ours("input")["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("refused after its correctness run"),
+        "{record}"
+    );
+    assert!(ours("b").get("refused").is_none(), "{record}");
+    let failures = record["failures"].to_string();
+    assert!(failures.contains("No such file"), "{record}");
+}
+
+fn own_cutoff_runs(name: &str, heavy: &str) -> (Value, usize) {
+    let log = std::env::temp_dir().join(format!("xtask-{name}-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let root = memory_rivals(name, INPUT, TUNED, PW, ABINIT);
+    let body = format!(
+        "grep -qx 'cutoff_ha = 1.0' input.toml && echo own >> '{}'\n\
+         if {heavy}; then dd if=/dev/zero of=/dev/null bs=100000000 count=1 2>/dev/null; fi\nstep -2",
+        log.display()
+    );
+    let record = guarded(&root, &body, 50e6);
+    let own = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .count();
+    let _ = std::fs::remove_file(&log);
+    (record, own)
+}
+
+#[test]
+fn a_measured_peak_past_the_guard_at_v2_or_correctness_stops_the_later_orbitar_launches() {
+    let (record, own) = own_cutoff_runs("rival-v2-over", "! grep -q '5.0' input.toml");
+    let ours = blocks(&record, "orbitar");
+    assert!(
+        ours[0]["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("refused after its V₂ run"),
+        "{record}"
+    );
+    assert_eq!(own, 0, "{record}");
+    let (record, own) = own_cutoff_runs("rival-own-over", "grep -qx 'cutoff_ha = 1.0' input.toml");
+    let ours = blocks(&record, "orbitar");
+    assert!(
+        ours[0]["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("refused after its correctness run"),
+        "{record}"
+    );
+    assert_eq!(own, 1, "{record}");
+    assert!(
+        record["failures"]
+            .to_string()
+            .contains("refused after its correctness run"),
+        "{record}"
+    );
+    for code in ["qe", "abinit"] {
+        let theirs = blocks(&record, code);
+        assert!(!theirs.is_empty(), "{record}");
+        for b in theirs {
+            assert!(b.get("refused").is_none(), "{code}: {b}");
+        }
+    }
+}
+
+#[test]
+fn a_fitted_abinit_layout_keeps_its_smaller_sizes_history_and_records_its_fitted_lines() {
+    let input = INPUT.replace("\n[bands]\ncount = 8\n", "");
+    let tuned = TUNED.replace(
+        "[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }",
+        "[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 8, threads = 1, input = [\"paral_kgb 1\", \"np_spkpt 1\", \"npband 8\", \"npfft 1\"] }",
+    );
+    let abinit = format!(
+        "grep -qx 'nband 8' run.abi && dd if=/dev/zero of=/dev/null bs=40000000 count=1 2>/dev/null\n{ABINIT}"
+    );
+    let root = memory_rivals("rival-fitted", &input, &tuned, PW, &abinit);
+    let four = input
+        .replace(
+            "species = [\"Si\"]",
+            "species = [\"Si\", \"Si\", \"Si\", \"Si\"]",
+        )
+        .replace(
+            "[[0.0, 0.0, 0.25]]",
+            "[[0.0, 0.0, 0.25], [0.25, 0.25, 0.5], [0.5, 0.5, 0.75], [0.75, 0.75, 0.0]]",
+        );
+    write(&root, "benchmarks/1_a/inputs/b.toml", &four);
+    let record = guarded(&root, "step -2", 300e6);
+    let abinit = blocks(&record, "abinit");
+    let of = |input: &str| abinit.iter().find(|b| b["input"] == input).unwrap();
+    assert_eq!(
+        of("input")["rival"]["fitted"],
+        json!(["nband 8"]),
+        "{record}"
+    );
+    assert_eq!(of("b")["rival"]["fitted"], json!(["nband 16"]), "{record}");
+    assert!(
+        of("b")["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("abinit: b at 8 threads: refused before it runs"),
+        "{record}"
+    );
+}
+
+fn anchored(name: &str, tuned: &str) -> Value {
+    let input = INPUT.replace("shift = [0.5, 0.5, 0.5]\n", "");
+    assert_ne!(input, INPUT);
+    let root = memory_rivals(name, &input, tuned, PW, ABINIT);
+    let repeat = input
+        .replace(
+            "cell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+            "cell_bohr = [[0.0, 10.0, 10.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+        )
+        .replace("species = [\"Si\"]", "species = [\"Si\", \"Si\"]")
+        .replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 0.25], [0.5, 0.0, 0.25]]")
+        .replace("mesh = [2, 2, 2]", "mesh = [1, 2, 2]");
+    assert_ne!(repeat, input);
+    write(&root, "benchmarks/1_a/inputs/b.toml", &repeat);
+    write(
+        &root,
+        "benchmarks/1_a/inputs/c.toml",
+        &input.replace("[[0.0, 0.0, 0.25]]", "[[0.1, 0.1, 0.1]]"),
+    );
+    guarded(&root, "step -2", 14e9)
+}
+
+fn folds(record: &Value, name: &str) -> bool {
+    record["failures"].to_string().contains(&format!(
+        "qe: {name} at 8 threads: {name}: a fold-equivalent repeat of benchmarks/1_a/input.toml"
+    ))
+}
+
+#[test]
+fn only_a_whole_repeat_of_the_anchor_on_its_folded_mesh_with_equal_settings_and_tiled_sites_is_fold_equivalent()
+ {
+    let base = INPUT.replace("shift = [0.5, 0.5, 0.5]\n", "");
+    let repeat = base
+        .replace(
+            "cell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+            "cell_bohr = [[0.0, 10.0, 10.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+        )
+        .replace("species = [\"Si\"]", "species = [\"Si\", \"Si\"]")
+        .replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 0.25], [0.5, 0.0, 0.25]]")
+        .replace("mesh = [2, 2, 2]", "mesh = [1, 2, 2]");
+    let first_row = "[[0.0, 10.0, 10.0],";
+    let variants = [
+        ("repeat", repeat.clone(), true),
+        (
+            "nudged",
+            repeat.replace(first_row, "[[0.0, 10.000000000001, 10.0],"),
+            true,
+        ),
+        (
+            "wrapped",
+            repeat.replace(
+                "[[0.0, 0.0, 0.25], [0.5",
+                "[[0.9999999999999, 0.0, 0.25], [0.5",
+            ),
+            true,
+        ),
+        (
+            "strained",
+            repeat.replace(first_row, "[[0.0, 10.3, 10.0],"),
+            false,
+        ),
+        (
+            "shifted",
+            repeat.replace(
+                "mesh = [1, 2, 2]\n",
+                "mesh = [1, 2, 2]\nshift = [0.5, 0.5, 0.5]\n",
+            ),
+            false,
+        ),
+        (
+            "symmetric",
+            repeat.replace("symmetry = false", "symmetry = true"),
+            false,
+        ),
+        (
+            "wider",
+            repeat.replace("width_ha = 0.01", "width_ha = 0.02"),
+            false,
+        ),
+        (
+            "displaced",
+            repeat.replace("[0.5, 0.0, 0.25]]", "[0.5, 0.1, 0.25]]"),
+            false,
+        ),
+        (
+            "edge",
+            repeat.replace("[[0.0, 0.0, 0.25], [0.5", "[[0.0, 1e-9, 0.25], [0.5"),
+            false,
+        ),
+    ];
+    let root = memory_rivals("rival-fold", &base, TUNED, PW, ABINIT);
+    for (name, text, _) in &variants {
+        assert_ne!(text, &base, "{name}");
+        assert!(*name == "repeat" || text != &repeat, "{name}");
+        write(&root, &format!("benchmarks/1_a/inputs/{name}.toml"), text);
+    }
+    let record = guarded(&root, "step -2", 14e9);
+    for (name, _, repeats) in &variants {
+        assert_eq!(folds(&record, name), *repeats, "{name}: {record}");
+    }
+}
+
+#[test]
+fn a_repeat_with_a_calibration_row_of_its_own_takes_that_row_and_not_the_anchors() {
+    let base = INPUT.replace("shift = [0.5, 0.5, 0.5]\n", "");
+    let repeat = base
+        .replace(
+            "cell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+            "cell_bohr = [[0.0, 10.0, 10.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+        )
+        .replace("species = [\"Si\"]", "species = [\"Si\", \"Si\"]")
+        .replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 0.25], [0.5, 0.0, 0.25]]")
+        .replace("mesh = [2, 2, 2]", "mesh = [1, 2, 2]");
+    let rows = "\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]";
+    let own = TUNED.replace(
+        rows,
+        &format!("{rows}\n\"benchmarks/1_a/inputs/b.toml\" = [[10.0, 3e-6, 0.0, 4e-6, 0.0], [13.0, 3e-6, 0.0, 4e-6, 0.0]]"),
+    );
+    assert_ne!(own, TUNED);
+    let root = memory_rivals("rival-own-row", &base, &own, PW, ABINIT);
+    write(&root, "benchmarks/1_a/inputs/b.toml", &repeat);
+    let record = guarded(&root, "step -2", 14e9);
+    assert!(!folds(&record, "b"), "{record}");
+    let b = (blocks(&record, "abinit").into_iter())
+        .find(|b| b["input"] == "b")
+        .unwrap();
+    assert_eq!(b["accuracy"]["e_ha_per_atom"], json!(3e-6), "{b}");
+}
+
+#[test]
+fn a_held_out_variant_is_never_its_inputs_fold_equivalent_repeat() {
+    let base = INPUT.replace("shift = [0.5, 0.5, 0.5]\n", "");
+    assert_ne!(base, INPUT);
+    let variant = base.replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 1.25]]");
+    assert_ne!(variant, base);
+    let root = memory_rivals("rival-held-repeat", &base, TUNED, PW, ABINIT);
+    let held = std::env::temp_dir().join(format!("xtask-held-repeat-{}", std::process::id()));
+    write(&held, "1_a/input.toml", &variant);
+    let bin = fake(&root, "step -2");
+    let _ = Session::new(&root, &bin, Tier::Claim, &root.join("records"))
+        .with_rivals(&root.join("rivals"))
+        .with_held_out(&held)
+        .evaluate("1_a", both);
+    let _ = std::fs::remove_dir_all(&held);
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("records/1_a.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["held_out"][0]["input"], "held-out-input", "{record}");
+    assert!(!blocks(&record, "qe").is_empty(), "{record}");
+    assert!(!folds(&record, "held-out-input"), "{record}");
+}
+
+#[test]
+fn a_repeat_of_an_anchor_with_fixed_occupations_folds_on_each_axis_by_its_own_count() {
+    let tiny = INPUT
+        .replace("shift = [0.5, 0.5, 0.5]\n", "")
+        .replace(
+            "cell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]",
+            "cell_bohr = [[1.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]]",
+        )
+        .replace("mesh = [2, 2, 2]", "mesh = [3, 3, 1]")
+        .replace(
+            "[occupations]\nsmearing = \"fermi-dirac\"\nwidth_ha = 0.01\n",
+            "",
+        );
+    let sites: Vec<String> = (0..3)
+        .flat_map(|i| {
+            (0..3).map(move |j| format!("[{}, {}, 0.25]", f64::from(i) / 3.0, f64::from(j) / 3.0))
+        })
+        .collect();
+    let repeat = tiny
+        .replace(
+            "cell_bohr = [[1.0, 0.0, 0.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]]",
+            "cell_bohr = [[3.0, 0.0, 0.0], [0.0, 3.0, 3.0], [0.0, 0.0, 1.0]]",
+        )
+        .replace(
+            "species = [\"Si\"]",
+            &format!("species = [{}]", ["\"Si\""; 9].join(", ")),
+        )
+        .replace("[[0.0, 0.0, 0.25]]", &format!("[{}]", sites.join(", ")))
+        .replace("mesh = [3, 3, 1]", "mesh = [1, 1, 1]");
+    assert!(!tiny.contains("smearing") && repeat.contains("[0.0, 3.0, 3.0]"));
+    let root = memory_rivals("rival-fold-tiny", &tiny, TUNED, PW, ABINIT);
+    write(&root, "benchmarks/1_a/inputs/b.toml", &repeat);
+    let record = guarded(&root, "step -2", 14e9);
+    assert!(folds(&record, "b"), "{record}");
+}
+
+#[test]
+fn a_fold_equivalent_repeat_takes_its_accuracy_from_its_cases_anchor_row_alone() {
+    let rows = "\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]";
+    let with_c = TUNED.replace(
+        rows,
+        &format!("{rows}\n\"benchmarks/1_a/inputs/c.toml\" = [[10.0, 9e-6, 0.05, 2e-6, 0.0], [13.0, 9e-6, 0.05, 2e-6, 0.0]]"),
+    );
+    assert_ne!(with_c, TUNED);
+    let record = anchored("rival-anchor", &with_c);
+    let b = |code: &str| {
+        blocks(&record, code)
+            .into_iter()
+            .find(|b| b["input"] == "b")
+            .unwrap_or_else(|| panic!("no {code} b: {record}"))
+            .clone()
+    };
+    let (theirs, ours) = (b("abinit"), b("orbitar"));
+    let basis = theirs["accuracy"]["basis"].as_str().unwrap_or_default();
+    assert!(
+        basis.starts_with("matched anchor benchmarks/1_a/input.toml"),
+        "{theirs}"
+    );
+    assert_eq!(theirs["accuracy"]["e_ha_per_atom"], json!(1e-6), "{theirs}");
+    assert_eq!(ours["accuracy"]["e_ha_per_atom"], json!(1e-6), "{ours}");
+    assert_eq!(ours["accuracy"]["e_p_gpa"], json!(0.0), "{ours}");
+    assert_eq!(
+        ours["accuracy"]["e_p_from"], "benchmarks/1_a/input.toml's row",
+        "{ours}"
+    );
+    let own = (blocks(&record, "orbitar").into_iter())
+        .find(|b| b["input"] == "input")
+        .unwrap();
+    assert_eq!(
+        own["accuracy"]["e_p_from"], "benchmarks/1_a/input.toml's row",
+        "{own}"
+    );
+    let failures = record["failures"].to_string();
+    assert!(
+        failures.contains(
+            "qe: b at 8 threads: b: a fold-equivalent repeat of benchmarks/1_a/input.toml"
+        ),
+        "{record}"
+    );
+    let without = with_c.replace(&format!("{rows}\n"), "");
+    assert_ne!(without, with_c);
+    let record = anchored("rival-anchor-missing", &without);
+    assert!(
+        record["failures"].to_string().contains(
+            "abinit: b at 8 threads: b: a fold-equivalent repeat of benchmarks/1_a/input.toml, a calibration cell, takes its accuracy from that matched row alone"
+        ),
+        "{record}"
+    );
+}
+
+fn abinit_lines(gap: f64, own: f64, span: f64) -> Vec<(f64, String)> {
+    let step = |k: u32, at: f64| {
+        [
+            (
+                at,
+                format!(" ETOT  {k}  -2.0    -2.000E+00 1.0E-04 1.0E+00"),
+            ),
+            (
+                at,
+                format!("{{SCF_istep: {k} , Vnl|psi>: 437 , wall_time: '  0.60 [s] '}} <<< TIME"),
+            ),
+        ]
+    };
+    let mut lines = vec![(0.0, " ABINIT 10.0.3".to_owned())];
+    lines.extend(step(1, 0.1));
+    lines.extend(step(2, 0.1 + gap));
+    lines.push((
+        span,
+        format!(" Proc.   0 individual time (sec): cpu=          {own}  wall=          {own}"),
+    ));
+    lines
+}
+
+#[test]
+fn a_step_loses_exactly_when_it_arrives_sooner_than_half_its_own_clock_less_fifty_ms() {
+    use xtask::harness::{Rival, clocks_agree};
+    assert_eq!(
+        clocks_agree(Rival::Abinit, &abinit_lines(0.24, 1.0, 1.0)),
+        Err("its step 2 arrived 0.240 s after the one before, but its own clock gives 0.600 s: its output buffers".to_owned())
+    );
+    assert_eq!(
+        clocks_agree(Rival::Abinit, &abinit_lines(0.26, 1.0, 1.0)),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_run_loses_exactly_when_its_lines_span_differs_from_its_own_clock_past_its_slack_and_share() {
+    use xtask::harness::{Rival, clocks_agree};
+    for span in [1.169, 0.831] {
+        assert_eq!(
+            clocks_agree(Rival::Abinit, &abinit_lines(0.5, 1.0, span)),
+            Ok(()),
+            "{span}"
+        );
+    }
+    for (span, text) in [(1.171, "1.171"), (0.829, "0.829")] {
+        assert_eq!(
+            clocks_agree(Rival::Abinit, &abinit_lines(0.5, 1.0, span)),
+            Err(format!(
+                "its lines span {text} s, but its own clock reads 1.000 s: its output buffers"
+            )),
+            "{span}"
+        );
+    }
 }

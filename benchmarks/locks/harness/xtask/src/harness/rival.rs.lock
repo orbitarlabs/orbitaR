@@ -1,0 +1,3 @@
+sha256 = "ecf1030f7c4067317a529a0e4a2e5f1092c7e09828a5e1959d85486bb86d3894"
+reviewer = "captain-after-merge-check-61b43a8+ddce4a9"
+reason = "Merge main ddce4a9 into rival-reuse: the file equals git's automatic merge of 61b43a8 and ddce4a9 (each side reviewed)"

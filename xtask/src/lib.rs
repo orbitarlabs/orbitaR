@@ -28,8 +28,9 @@ mod publish;
 mod release;
 mod reproduce;
 mod results;
-mod same;
+pub mod same;
 mod science;
+pub mod shard;
 mod strain;
 mod syntax;
 mod tune;
@@ -86,20 +87,33 @@ enum Cli {
     Help,
     /// The CHECK cargo steps, then the levers layout, layers, manifest, docs, science, native, version, and the
     /// file rules of publish; `cargo xtask publish --base <rev> --head <rev>` reads the commits of a range
-    Check,
+    Check {
+        /// every part but the test step (CI runs it beside the shards of --unit)
+        #[arg(long, conflicts_with = "unit")]
+        lint: bool,
+        /// the test step alone: shard <k> of the ones `cargo xtask help` counts, each test binary under the mutants cap
+        #[arg(long, value_name = "k")]
+        unit: Option<usize>,
+    },
     /// Prove It Works: build the release engine, run the push cases, check their records
     Smoke,
-    /// bench <tier>: the same for one tier; `cargo xtask help` lists the tiers
-    Bench { tier: String },
+    /// bench <tier> [case]: the same for one tier, or for one case of it; `cargo xtask help` lists the tiers
+    ///
+    /// A pilot (ORBITAR_PILOT=1) with ORBITAR_RIVAL_RECORDS=<dir of earlier pilot records> reuses each rival block whose
+    /// key matches exactly (harness/reuse.rs `Key`), after a drift check re-times the smallest reused cell of each
+    /// rival; a claim refuses it and times every rival fresh.
+    Bench { tier: String, case: Option<String> },
     /// new-case <slug> <reference>: scaffold the next <N>_<slug>; regenerate the case table
     NewCase { slug: String, reference: String },
-    /// lock --reviewer <name> --reason <text>: hash into benchmarks/LOCK; each changed block gets a new review line
+    /// lock --reviewer <name> --reason <text>: hash into benchmarks/locks, one file per hashed file; each changed hash gets the new review
     Lock {
         #[arg(long)]
         reviewer: String,
         #[arg(long)]
         reason: String,
     },
+    /// Require a named reviewer on every .lock file in benchmarks/locks
+    LockReview,
     /// wheel [--check <file>] [--target <Mac>] [--same <a> <b>]: build orbitar's and orbitar-jth's wheels (in manylinux_2_28 or on a Mac), check each, install both, run README; --same: two wheels are one byte stream, or the first differing byte with its member and field, and each differing member, header field and record
     Wheel {
         #[arg(long)]
@@ -125,7 +139,8 @@ enum Cli {
     Layers,
     /// Exact pins in every dependency table, members, no build script, one version per tool
     Manifest,
-    /// Prose files, symlinks, line kinds and length, sentences, voice, terms, paths, commands, README proofs, a linked private method
+    /// Prose files, symlinks, line kinds and length, sentences, voice, terms, paths, commands, README proofs, a linked private method,
+    /// the quickstart notebook byte for byte as `cargo xtask notebook --write` writes it
     /// With --base <rev>, also check added code comments
     Docs {
         #[arg(long)]
@@ -149,6 +164,7 @@ enum Cli {
     },
     /// pr-text [--body <file>] --base <rev> [--head <rev>]: the pull request text and each commit message of
     /// <base>..<head> (head: HEAD) hold no tool's generated-by line and no co-author trailer
+    /// With --body <file>, check the required headings and reviewer bullets, and the prose and Key change line limits
     PrText {
         #[arg(long)]
         body: Option<PathBuf>,
@@ -157,8 +173,15 @@ enum Cli {
         #[arg(long, default_value = "HEAD")]
         head: String,
     },
+    /// notebook [--write]: write notebooks/quickstart.ipynb from README.md's `## ASE` python block; without
+    /// --write, check the committed file byte for byte
+    Notebook {
+        #[arg(long)]
+        write: bool,
+    },
     /// Cargo.toml's version equals origin/main's or its patch + 1; xtask/version-steps.toml names any other step;
-    /// CITATION.cff cites Cargo.toml's version and license
+    /// CITATION.cff cites Cargo.toml's version and license; CITATION.cff and both pyproject files name release.rs's
+    /// project links alone; both pyproject files name the collective author alone and no maintainer
     Version,
     /// A local manifest names a provider, proof, and the options tried for every dependency and code file
     Native,
@@ -184,7 +207,17 @@ enum Cli {
     /// collect reads <dir>/<tier>/*.json (default target/benchmarks; every tier there when none is named) and writes
     /// a row per active case: what it checks and its headline metric (benchmarks/results-what.toml), each bound's
     /// measured value and ratio, the outcome, the record's commit and engine. It refuses a dirty record or one whose
-    /// commit is no ancestor of HEAD. render writes benchmarks/README.md and assets/benchmarks/results-{light,dark}.svg from RESULTS.toml alone (results.rs).
+    /// commit is no ancestor of HEAD, a pilot, a pass with failures, a filter or a bound its case does not hold, and a
+    /// claim record that harness/record.rs refuses. It pins each row's record, byte for byte, as one line of
+    /// benchmarks/RECORDS.jsonl (record_sha256). A passing claim row also keeps [case.claim]: per rival G, its 95% CI, R
+    /// and the pairs, the size series and the skips, each made again from the samples of the speed blocks by
+    /// harness::claim_summaries, the producer's own functions; the record's summaries must equal them bit for bit, and its
+    /// blocks must be the case's manifest (declared inputs and held-out names, the thread sweep, the configured skips)
+    /// at the atoms of each declared cell; also each input that a code did not time, with the reason, and the node block. render writes
+    /// benchmarks/README.md and assets/benchmarks/results-{light,dark}.svg from RESULTS.toml alone, and
+    /// assets/benchmarks/card-{speed,memory,scaling,verification}-{light,dark}.svg: speed, memory and scaling only from a
+    /// claim row, verification only while each case it shows passes; it removes a card that no row backs. Science S11
+    /// derives each row again from its pinned record (results.rs, results/claim.rs, results/card.rs).
     Results {
         #[command(subcommand)]
         step: Step,
@@ -339,11 +372,15 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
     };
     match command {
         Cli::Help => help(),
-        Cli::Check => check(root, env),
-        Cli::Smoke => bench::tier(root, "push", env),
-        Cli::Bench { tier } => bench::tier(root, &tier, env),
+        Cli::Check { lint, unit } => match unit {
+            Some(k) => unit_shard(root, env, k),
+            None => check(root, env, lint),
+        },
+        Cli::Smoke => bench::tier(root, "push", None, env),
+        Cli::Bench { tier, case } => bench::tier(root, &tier, case.as_deref(), env),
         Cli::NewCase { slug, reference } => layout::new_case(root, &slug, &reference),
         Cli::Lock { reviewer, reason } => lock::write(root, &reviewer, &reason),
+        Cli::LockReview => lock::reviews(root),
         Cli::Wheel {
             check,
             target,
@@ -367,6 +404,7 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
         Cli::Science { base } => science::check(root, base.as_deref()),
         Cli::Native => native::check(root),
         Cli::Version => version::check(root),
+        Cli::Notebook { write } => docs::notebook_lever(root, write),
         Cli::Publish { base, head } => publish::check(root, &base, &head),
         Cli::PrText { body, base, head } => pr_text::check(root, body.as_deref(), &base, &head),
         Cli::Same {
@@ -446,6 +484,11 @@ fn help() -> Findings {
         println!("  cargo {}", step.join(" "));
     }
     println!("  (locally the package step adds --allow-dirty; with CI=true it does not)");
+    println!(
+        "  --lint: every step but test · --unit <k>: the test step alone, shard k of {}, under",
+        shard::SHARDS
+    );
+    println!("    {}", shard::CAP.join(" "));
     println!("  cargo deny check   (cargo-deny {DENY_VERSION}; CI uses the pinned action)");
     println!("\nlayout:\n{}", layout::MAP);
     println!("\nlayer order (a layer uses only layers before it):");
@@ -479,9 +522,9 @@ fn help() -> Findings {
     Vec::new()
 }
 
-fn check(root: &Path, env: &Env) -> Findings {
+fn check(root: &Path, env: &Env, lint: bool) -> Findings {
     let mut findings = Vec::new();
-    for step in CHECK {
+    for step in CHECK.iter().filter(|s| !(lint && s[0] == "test")) {
         let mut step = step.to_vec();
         if step[0] == "package" && !env.ci {
             step.push("--allow-dirty");
@@ -505,6 +548,34 @@ fn check(root: &Path, env: &Env) -> Findings {
         findings.extend(lever(root));
     }
     findings
+}
+
+fn unit_shard(root: &Path, env: &Env, k: usize) -> Findings {
+    let selection = match shard::selection(k) {
+        Ok(selection) => selection,
+        Err(e) => return vec![e],
+    };
+    let version = match Command::new(&env.cargo)
+        .arg("-vV")
+        .current_dir(root)
+        .output()
+    {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Ok(out) => return vec![format!("cargo -vV exited with {}", out.status)],
+        Err(e) => return vec![format!("cargo -vV: {e}")],
+    };
+    let var = match shard::runner_var(&version) {
+        Ok(var) => var,
+        Err(e) => return vec![e],
+    };
+    let step = (CHECK.iter().find(|s| s[0] == "test")).map_or(&[][..], |s| *s);
+    let args = [step, selection.targets, &["--"], &selection.filter].concat();
+    cargo(
+        env,
+        root,
+        &args,
+        &[(var.as_str(), shard::CAP.join(" ").into())],
+    )
 }
 
 fn deny_version(root: &Path, env: &Env) -> Findings {

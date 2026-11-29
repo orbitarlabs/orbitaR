@@ -1,0 +1,3 @@
+sha256 = "8c33208420563d48010d62d71885653786c266861b3f37e9be26b60016bff453"
+reviewer = "captain-after-merge-check-85eb5a9+52b67a1"
+reason = "Merge main 52b67a1 into lock-pending-gate: the file equals git's automatic merge of 85eb5a9 and 52b67a1 (each side reviewed)"
