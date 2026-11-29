@@ -845,8 +845,15 @@ fn easier(root: &Path, base: &str, ids: &[String]) -> Findings {
         .filter_map(|id| case::parse_id(id).ok())
         .max()
         .unwrap_or(0);
+    let tuning = crate::layout::tuning_settings(root);
     for id in old_lock.keys().filter(|id| *id != lock::HARNESS) {
-        if !ids.contains(id) {
+        if lock::is_tuning(id) {
+            if !tuning.contains(id) {
+                findings.push(format!(
+                    "science: S9 {id} exists at {base} but not here; a tuned setting keeps the inputs it was tuned on"
+                ));
+            }
+        } else if !ids.contains(id) {
             findings.push(format!(
                 "science: S9 {id} exists at {base} but not here; retire a case, never delete or renumber it"
             ));

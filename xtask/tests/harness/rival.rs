@@ -2151,9 +2151,11 @@ fn a_repeat_with_a_calibration_row_of_its_own_takes_that_row_and_not_the_anchors
 fn a_held_out_variant_is_never_its_inputs_fold_equivalent_repeat() {
     let base = INPUT.replace("shift = [0.5, 0.5, 0.5]\n", "");
     assert_ne!(base, INPUT);
+    let variant = base.replace("[[0.0, 0.0, 0.25]]", "[[0.0, 0.0, 1.25]]");
+    assert_ne!(variant, base);
     let root = memory_rivals("rival-held-repeat", &base, TUNED, PW, ABINIT);
     let held = std::env::temp_dir().join(format!("xtask-held-repeat-{}", std::process::id()));
-    write(&held, "1_a/input.toml", &format!("{base}\n"));
+    write(&held, "1_a/input.toml", &variant);
     let bin = fake(&root, "step -2");
     let _ = Session::new(&root, &bin, Tier::Claim, &root.join("records"))
         .with_rivals(&root.join("rivals"))

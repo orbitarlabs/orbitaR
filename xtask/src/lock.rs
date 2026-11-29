@@ -111,11 +111,18 @@ fn representable(file: &str) -> Result<(), String> {
 fn place(stored: &str) -> Result<(String, String), String> {
     (stored.strip_prefix(DIR))
         .and_then(|rest| rest.strip_prefix('/'))
-        .and_then(|rest| rest.split_once('/'))
+        .and_then(|rest| {
+            let (block, file) = rest.split_once('/')?;
+            if block == crate::layout::TUNING {
+                let (setting, file) = file.split_once('/')?;
+                return (!setting.is_empty()).then(|| (format!("{block}/{setting}"), file));
+            }
+            Some((block.to_owned(), file))
+        })
         .and_then(|(block, file)| Some((block, file.strip_suffix(SUFFIX)?)))
         .filter(|(block, file)| !block.is_empty() && !file.is_empty())
         .filter(|_| !stored.chars().any(char::is_control))
-        .map(|(block, file)| (block.to_owned(), file.to_owned()))
+        .map(|(block, file)| (block, file.to_owned()))
         .ok_or_else(|| format!("{stored} is no {DIR}/<block>/<file>{SUFFIX} entry"))
 }
 
@@ -432,10 +439,13 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 fn hashes(root: &Path, id: &str) -> Result<Vec<String>, String> {
+    let tuning = is_tuning(id);
     let walked: Vec<String> = if id == HARNESS {
         (HARNESS_FILES.iter())
             .filter_map(|f| f.strip_suffix('/').map(str::to_owned))
             .collect()
+    } else if tuning {
+        vec![id.to_owned()]
     } else {
         vec![format!("benchmarks/{id}"), format!("tests/benchmarks/{id}")]
     };
@@ -455,6 +465,8 @@ fn hashes(root: &Path, id: &str) -> Result<Vec<String>, String> {
         }
         files.extend(crate::harness::datasets::judged(root)?);
         files
+    } else if tuning {
+        walk::files(root, id)
     } else {
         let case = walk::files(root, &format!("benchmarks/{id}"));
         let named = crate::harness::datasets::case_tables(root, &case)?;
@@ -509,11 +521,23 @@ pub(crate) fn fingerprint(root: &Path) -> String {
         text.push_str(&path);
         text.push_str(&String::from_utf8_lossy(&bytes));
     }
-    let ids = case::ids(root).unwrap_or_default();
-    for id in std::iter::once(HARNESS).chain(ids.iter().map(String::as_str)) {
-        text.push_str(&lines(root, id));
+    for id in ids(root).unwrap_or_else(|_| vec![HARNESS.to_owned()]) {
+        text.push_str(&lines(root, &id));
     }
     hex(&Sha256::digest(text))
+}
+
+fn ids(root: &Path) -> Result<Vec<String>, String> {
+    let cases = case::ids(root)?;
+    Ok((std::iter::once(HARNESS.to_owned()))
+        .chain(cases)
+        .chain(crate::layout::tuning_settings(root))
+        .collect())
+}
+
+pub(crate) fn is_tuning(id: &str) -> bool {
+    id.split_once('/')
+        .is_some_and(|(prefix, _)| prefix == crate::layout::TUNING)
 }
 
 fn hashed(root: &Path, id: &str) -> Result<BTreeMap<String, String>, String> {
@@ -560,17 +584,19 @@ pub(crate) fn findings(root: &Path) -> Findings {
         Ok(locked) => locked,
         Err(e) => return vec![format!("science: S5 {e}")],
     };
-    let ids = match case::ids(root) {
+    let ids = match ids(root) {
         Ok(ids) => ids,
         Err(e) => return vec![format!("science: S5 {e}")],
     };
     let mut findings = Vec::new();
-    for id in locked.keys() {
-        if id != HARNESS && !ids.contains(id) {
-            findings.push(format!("science: S5 locked case {id} disappeared; set status = \"retired\" instead of deleting or renaming"));
-        }
+    for id in locked.keys().filter(|id| !ids.contains(id)) {
+        findings.push(if is_tuning(id) {
+            format!("science: S5 locked {id} disappeared; a tuned setting keeps the inputs it was tuned on")
+        } else {
+            format!("science: S5 locked case {id} disappeared; set status = \"retired\" instead of deleting or renaming")
+        });
     }
-    for id in std::iter::once(HARNESS).chain(ids.iter().map(String::as_str)) {
+    for id in ids.iter().map(String::as_str) {
         match state_in(&locked, root, id) {
             State::Unlocked => findings.push(format!(
                 "science: S5 {id} is not in {DIR}; run `cargo xtask lock --reviewer <name> --reason <text>`"
@@ -602,7 +628,7 @@ pub(crate) fn write(root: &Path, reviewer: &str, reason: &str) -> Findings {
         Ok(stored) => stored,
         Err(e) => return vec![format!("lock: {e}")],
     };
-    let ids = match case::ids(root) {
+    let ids = match ids(root) {
         Ok(ids) => ids,
         Err(e) => return vec![format!("lock: {e}")],
     };
@@ -611,16 +637,20 @@ pub(crate) fn write(root: &Path, reviewer: &str, reason: &str) -> Findings {
         .filter_map(|id| case::parse_id(id).ok())
         .max()
         .unwrap_or(0);
-    let mut findings = Vec::new();
-    for id in locked
-        .keys()
-        .filter(|id| *id != HARNESS && !ids.contains(id))
-    {
-        findings.push(format!(
-            "lock: {id} disappeared; restore it with status = \"retired\""
-        ));
+    let mut findings: Findings = (ids.iter())
+        .filter(|id| is_tuning(id) && !crate::layout::setting_name_ok(id))
+        .map(|id| format!("lock: {id:?} is no setting name: [a-z0-9_]+"))
+        .collect();
+    for id in locked.keys().filter(|id| !ids.contains(id)) {
+        findings.push(if is_tuning(id) {
+            format!("lock: {id} disappeared; restore the inputs it was tuned on")
+        } else {
+            format!("lock: {id} disappeared; restore it with status = \"retired\"")
+        });
     }
-    for id in ids.iter().filter(|id| !locked.contains_key(*id)) {
+    for id in
+        (ids.iter()).filter(|id| *id != HARNESS && !is_tuning(id) && !locked.contains_key(*id))
+    {
         if case::parse_id(id).unwrap_or(0) <= max_locked {
             findings.push(format!(
                 "lock: new case {id} must use a number above {max_locked}"
@@ -631,7 +661,7 @@ pub(crate) fn write(root: &Path, reviewer: &str, reason: &str) -> Findings {
         return findings;
     }
     let mut next = Lock::new();
-    for id in std::iter::once(HARNESS).chain(ids.iter().map(String::as_str)) {
+    for id in ids.iter().map(String::as_str) {
         let hashed = match hashed(root, id) {
             Ok(hashed) => hashed,
             Err(e) => return vec![format!("lock: {id}: {e}")],
