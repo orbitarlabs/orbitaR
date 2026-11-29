@@ -164,8 +164,9 @@ enum Cli {
     },
     /// pr-text [--body <file>] --base <rev> [--head <rev>]: the pull request text and each commit message of
     /// <base>..<head> (head: HEAD) hold no tool's generated-by line and no co-author trailer
-    /// With --body <file>, check headings, reviewer bullets and verdict, prose and diff limits, and one optional
-    /// text or mermaid picture of up to 12 lines under Summary or Key change
+    /// With --body <file>, check headings, reviewer bullets and verdict, prose, and code block limits.
+    /// Any fence under Summary counts as a picture, as do text or mermaid fences under Key change.
+    /// Allow one picture of up to 12 lines. Under Testing, allow up to 12 lines per code block.
     PrText {
         #[arg(long)]
         body: Option<PathBuf>,

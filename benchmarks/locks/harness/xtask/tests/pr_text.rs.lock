@@ -1,3 +1,3 @@
-sha256 = "125c1e734640722af362cb95263e3d5d066feea7dc53b1d181e00581c2d1cb92"
+sha256 = "56793f6be54b8c9ce0dab0841f0c6e71c1bf2207ff173ea8d067e46b178d936c"
 reviewer = "PENDING"
-reason = "Review PR diagram and recorded verdict rules"
+reason = "Review the PR text code block rules and verdict boundary"

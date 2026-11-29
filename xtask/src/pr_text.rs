@@ -14,7 +14,7 @@ const GENERATED: [&str; 2] = ["Generated ", "generated "];
 const CO_AUTHOR: &str = "co-authored-by:";
 const MAX_PROSE_LINES: usize = 30;
 const MAX_KEY_LINES: usize = 5;
-const MAX_PICTURE_LINES: usize = 12;
+const MAX_CODE_LINES: usize = 12;
 const SUMMARY: &str = "## Summary";
 const KEY_CHANGE: &str = "## Key change";
 const TESTING: &str = "## Testing";
@@ -71,9 +71,15 @@ enum MarkdownLine {
     Heading,
     Item(usize),
     Code,
-    ExcessDiff,
+    CodeBlock { kind: CodeKind, content_end: usize },
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CodeKind {
+    Indented,
+    Fence,
+    Diff,
     Picture,
-    ExcessPicture,
 }
 
 fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
@@ -81,6 +87,7 @@ fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let line_at = |at| starts.partition_point(|&start| start <= at) - 1;
+    let lines_before = |at| starts.partition_point(|&start| start < at);
     let mut kinds = vec![MarkdownLine::Prose; starts.len()];
     let mut visible = String::with_capacity(text.len());
     let mut copied = 0;
@@ -98,35 +105,29 @@ fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
             Event::Start(Tag::BlockQuote(_)) => nesting += 1,
             Event::Start(Tag::Item) => {
                 nesting += 1;
-                kinds[index] =
-                    MarkdownLine::Item(starts.partition_point(|&start| start < span.end));
+                kinds[index] = MarkdownLine::Item(lines_before(span.end));
             }
             Event::End(TagEnd::BlockQuote(_) | TagEnd::Item) => nesting -= 1,
             Event::Start(Tag::CodeBlock(kind)) => {
-                let end = starts
-                    .binary_search(&span.end)
-                    .unwrap_or_else(std::convert::identity);
-                kinds[index..end].fill(MarkdownLine::Code);
-                let CodeBlockKind::Fenced(info) = kind else {
-                    continue;
+                kinds[index..lines_before(span.end)].fill(MarkdownLine::Code);
+                let kind = match kind {
+                    CodeBlockKind::Indented => CodeKind::Indented,
+                    CodeBlockKind::Fenced(info) => match info.split_whitespace().next() {
+                        Some("diff") => CodeKind::Diff,
+                        Some("text" | "mermaid") => CodeKind::Picture,
+                        _ => CodeKind::Fence,
+                    },
                 };
-                let (limit, overlong) = match info.split_whitespace().next() {
-                    Some("diff") => (MAX_KEY_LINES, MarkdownLine::ExcessDiff),
-                    Some("text" | "mermaid") => {
-                        kinds[index] = MarkdownLine::Picture;
-                        (MAX_PICTURE_LINES, MarkdownLine::ExcessPicture)
-                    }
-                    _ => continue,
+                let content_end = events
+                    .by_ref()
+                    .take_while(|(event, _)| *event != Event::End(TagEnd::CodeBlock))
+                    .map(|(_, payload)| payload.end)
+                    .max()
+                    .unwrap_or(span.start);
+                kinds[index] = MarkdownLine::CodeBlock {
+                    kind,
+                    content_end: lines_before(content_end),
                 };
-                let excess = index + limit + 1;
-                if let Some(&at) = starts.get(excess)
-                    && events
-                        .by_ref()
-                        .take_while(|(event, _)| *event != Event::End(TagEnd::CodeBlock))
-                        .any(|(_, payload)| payload.end > at)
-                {
-                    kinds[excess] = overlong;
-                }
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
                 let mut start = span.start;
@@ -182,16 +183,6 @@ fn body_format(text: &str) -> Findings {
     let mut picture_seen = false;
     for (index, (raw, kind)) in visible.iter().zip(kinds).enumerate() {
         let number = index + 1;
-        if matches!(kind, MarkdownLine::ExcessDiff) && section == Some(Section::KeyChange) {
-            findings.push(format!(
-                "pr-text: PR body:{number}: Key change: more than {MAX_KEY_LINES} lines in the diff block"
-            ));
-        }
-        if matches!(kind, MarkdownLine::ExcessPicture) {
-            findings.push(format!(
-                "pr-text: PR body:{number}: more than {MAX_PICTURE_LINES} lines in the picture"
-            ));
-        }
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -203,15 +194,33 @@ fn body_format(text: &str) -> Findings {
         }
         first = false;
         match kind {
-            MarkdownLine::Code | MarkdownLine::ExcessDiff | MarkdownLine::ExcessPicture => continue,
-            MarkdownLine::Picture => {
-                if picture_seen {
-                    findings.push(format!("pr-text: PR body:{number}: more than one picture"));
-                }
-                picture_seen = true;
-                if !matches!(section, Some(Section::Summary | Section::KeyChange)) {
+            MarkdownLine::Code => continue,
+            MarkdownLine::CodeBlock { kind, content_end } => {
+                let (limit, prefix, name) = match (section, kind) {
+                    (Some(Section::Testing), _) => (MAX_CODE_LINES, "", "Testing code block"),
+                    (Some(Section::KeyChange), CodeKind::Diff) => {
+                        (MAX_KEY_LINES, "Key change: ", "diff block")
+                    }
+                    (Some(Section::Summary), CodeKind::Fence | CodeKind::Diff)
+                    | (_, CodeKind::Picture) => {
+                        if picture_seen {
+                            findings
+                                .push(format!("pr-text: PR body:{number}: more than one picture"));
+                        }
+                        picture_seen = true;
+                        if !matches!(section, Some(Section::Summary | Section::KeyChange)) {
+                            findings.push(format!(
+                                "pr-text: PR body:{number}: a picture must be under {SUMMARY} or {KEY_CHANGE}"
+                            ));
+                        }
+                        (MAX_CODE_LINES, "", "picture")
+                    }
+                    _ => continue,
+                };
+                let excess = number + limit + usize::from(kind != CodeKind::Indented);
+                if excess <= content_end {
                     findings.push(format!(
-                        "pr-text: PR body:{number}: a picture must be under {SUMMARY} or {KEY_CHANGE}"
+                        "pr-text: PR body:{excess}: {prefix}more than {limit} lines in the {name}"
                     ));
                 }
                 continue;

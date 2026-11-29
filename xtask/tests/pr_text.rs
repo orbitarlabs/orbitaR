@@ -290,6 +290,13 @@ fn each_recorded_review_verdict_passes() {
 }
 
 #[test]
+fn the_verdict_reads_only_the_reviews_bullet() {
+    let body = format!("{BODY}- Revert: pending tag\n");
+    let found = pr_text(&repository("verdict-item", &body));
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn reviews_without_a_verdict_or_containing_pending_or_no_verdict_are_refused() {
     for (name, review) in [
         ("missing-verdict", "round one"),
@@ -417,10 +424,37 @@ fn a_picture_names_its_thirteenth_line_even_if_that_line_is_blank() {
 }
 
 #[test]
+fn every_summary_fence_counts_as_a_picture() {
+    let picture = "a -> b\n".repeat(12);
+    for (index, info) in ["text", "txt", "mermaid", "Mermaid", "", "diff"]
+        .into_iter()
+        .enumerate()
+    {
+        let body = |extra| {
+            BODY.replace(
+                "## Testing",
+                &format!("\n```{info}\n{picture}{extra}```\n\n## Testing"),
+            )
+        };
+        let found = pr_text(&repository(&format!("summary-fence-{index}"), &body("")));
+        assert!(found.is_empty(), "{info}: {found:?}");
+
+        assert_eq!(
+            pr_text(&repository(
+                &format!("summary-overlong-{index}"),
+                &body("\n")
+            )),
+            ["pr-text: PR body:17: more than 12 lines in the picture"],
+            "{info}"
+        );
+    }
+}
+
+#[test]
 fn a_second_picture_is_refused_even_in_a_different_section() {
     let body = BODY.replace(
         "## Testing",
-        "\n```text\na -> b\n```\n\n## Key change\n\n~~~mermaid\nflowchart TD\nB --> C\n~~~\n\n## Testing",
+        "\n```\na -> b\n```\n\n## Key change\n\n~~~mermaid\nflowchart TD\nB --> C\n~~~\n\n## Testing",
     );
     assert_eq!(
         pr_text(&repository("second-picture", &body)),
@@ -429,11 +463,44 @@ fn a_second_picture_is_refused_even_in_a_different_section() {
 }
 
 #[test]
-fn a_picture_is_refused_under_testing() {
-    let body = BODY.replace("## Testing\n", "## Testing\n\n```text\na -> b\n```\n\n");
+fn testing_accepts_code_blocks_up_to_twelve_lines_each() {
+    let setup = BODY.replace(
+        "## Testing\n",
+        "\n```txt\na -> b\n```\n\n## Testing\n\n```text\ncommand output\n```\n\n",
+    );
+    for (index, (opening, line, closing, overlong)) in [
+        ("```text\n", "ok\n", "```\n", 27),
+        ("```console\n", "ok\n", "```\n", 27),
+        ("```diff\n", "+ok\n", "```\n", 27),
+        ("", "    ok\n", "", 26),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body = |lines: usize| {
+            setup.replace(
+                "- Run the test.",
+                &format!("{opening}{}{closing}\n- Run the test.", line.repeat(lines)),
+            )
+        };
+        let found = pr_text(&repository(&format!("testing-block-{index}"), &body(12)));
+        assert!(found.is_empty(), "{opening:?}: {found:?}");
+        assert_eq!(
+            pr_text(&repository(&format!("testing-overlong-{index}"), &body(13))),
+            [format!(
+                "pr-text: PR body:{overlong}: more than 12 lines in the Testing code block"
+            )],
+            "{opening:?}"
+        );
+    }
+}
+
+#[test]
+fn a_picture_is_refused_under_notes_for_reviewers() {
+    let body = format!("{BODY}\n```text\na -> b\n```\n");
     assert_eq!(
-        pr_text(&repository("picture-under-testing", &body)),
-        ["pr-text: PR body:5: a picture must be under ## Summary or ## Key change"]
+        pr_text(&repository("picture-under-reviewers", &body)),
+        ["pr-text: PR body:10: a picture must be under ## Summary or ## Key change"]
     );
 }
 
