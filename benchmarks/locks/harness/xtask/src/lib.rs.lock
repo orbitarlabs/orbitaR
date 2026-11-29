@@ -1,3 +1,3 @@
 sha256 = "fb04dcdd9c2948c4fb357399061a3a865dc5ae2809a805e06f3b446c6350c00b"
-reviewer = "PENDING"
+reviewer = "claude-review2-56-c8acb2f"
 reason = "Review the PR text code block rules and verdict boundary"
