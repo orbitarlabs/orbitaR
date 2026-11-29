@@ -164,6 +164,7 @@ enum Cli {
     },
     /// pr-text [--body <file>] --base <rev> [--head <rev>]: the pull request text and each commit message of
     /// <base>..<head> (head: HEAD) hold no tool's generated-by line and no co-author trailer
+    /// With --body <file>, check the required headings and reviewer bullets, and the prose and Key change line limits
     PrText {
         #[arg(long)]
         body: Option<PathBuf>,
