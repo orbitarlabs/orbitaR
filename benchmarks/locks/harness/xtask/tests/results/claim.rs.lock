@@ -1,3 +1,3 @@
-sha256 = "4de6924276115cb76a34fcee29ca64b3cfde9b35e8cdedf1c97f7fe11f618fb9"
-reviewer = "captain-after-merge-check-a270904"
-reason = "issue 39 (#42, captain after verify-42 at 1d3a332, with integration-2 7d28216 as captain-after-verify-42-1d3a332-and-15ab6a8) merged with integration-2 1e9485b (main a2a460c, #32, merged into #28; harness rows reviewed by captain after the merge check of 2c0d1a3): claim summaries under record schema 5 take the pure-Rust libm crate's log and exp; the claim proof, results collect and S11 replay each passing schema-5 claim record's summaries to the bit, check its bounded reserved metrics and run the producer's judge on them; a claim-tier proof refuses a shard or any filter; a results row needs a run tier that covers its case, and collect re-derives each kept row from its pinned record"
+sha256 = "c5073b8be100fd859ac3522a689c0207a7b0d5be7fc093f47389e039fcbbfad3"
+reviewer = "captain-after-merge-check-dd076f1+9837dde"
+reason = "Merge main 9837dde into claim-libm: the file equals git's automatic merge of dd076f1 and 9837dde (each side reviewed)"
