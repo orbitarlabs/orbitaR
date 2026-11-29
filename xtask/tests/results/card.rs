@@ -72,7 +72,7 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
             ">faster than QE</text>",
             ">≥ 3.00×</text>",
             ">faster than ABINIT</text>",
-            ">95% CI lower bound</text>",
+            ">95% CI lower bound (rounded down)</text>",
             ">geometric mean over 5 of 5 cells</text>",
             ">one representative cell: c</text>",
             ">of the cells that every rival ran, the one of least summed |log ratio − log G| over the rivals; ties go to the first by name</text>",
@@ -89,31 +89,31 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
             ">MEMORY</text>",
             ">2.00×</text>",
             ">less peak memory than QE</text>",
-            ">geometric mean over 4 of 5 cells</text>",
+            ">case 5 cells</text>",
+            ">geometric mean R over 4 of 5 cells</text>",
             ">2.09×</text>",
-            ">geometric mean over 4 of 5 cells</text>",
             ">one representative cell: b</text>",
             "least summed |log ratio − log R| over the rivals;",
             ">400 MB</text>",
             ">800 MB</text>",
             ">900 MB</text>",
-            ">not in R against QE: input, its runs are too short for a peak Pss reading</text>",
-            ">not in R against ABINIT: input, its runs are too short for a peak Pss reading</text>",
+            ">not in R against QE: input, too short to sample peak Pss</text>",
+            ">not in R against ABINIT: input, too short to sample peak Pss</text>",
         ],
     );
     holds(
         scaling,
         &[
             ">SCALABILITY</text>",
-            ">8.02×</text>",
+            ">8.03×</text>",
             ">faster than QE at 128 atoms</text>",
             ">3.00×</text>",
             ">faster than ABINIT at 128 atoms</text>",
             ">median T(δ) of d</text>",
-            ">N<tspan dy=\"-22\" font-size=\"30\">1.84</tspan></text>",
+            ">N^1.85</text>",
             ">least squares over 2–128 atoms</text>",
-            ">QE α 2.14 over 2–128 atoms</text>",
-            ">ABINIT α 1.84 over 2–128 atoms</text>",
+            ">QE α 2.15 over 2–128 atoms</text>",
+            ">ABINIT α 1.85 over 2–128 atoms</text>",
             ">0.1 s</text>",
             ">10000 s</text>",
         ],
@@ -124,11 +124,12 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
         holds(
             card,
             &[
-                ">8 cores, one node, same accuracy target · Stand-in CPU</text>",
+                ">8 threads on Stand-in CPU · one node</text>",
                 &format!(
-                    ">case 5 · orbitaR at commit {} · QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>",
+                    ">case 5 · orbitaR at commit {} · same accuracy target</text>",
                     &head[..7]
                 ),
+                ">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>",
             ],
         );
         assert!(
@@ -175,6 +176,82 @@ fn a_configured_skip_is_named_on_the_speed_card_and_leaves_the_mean_over_fewer_c
 }
 
 #[test]
+fn a_long_skip_reason_wraps_inside_the_card_and_the_footer_uses_recorded_threads() {
+    let root = claim_cases("cards-long-skip", &cells(), Claims::Memory);
+    let head = commit(&root, "head");
+    let mut record = measured_record(&head, &cells());
+    record["node"]["host"]["cpu"] = "AMD EPYC 9645 96-Core Processor".into();
+    record["node"]["host"]["cores"] = 96.into();
+    assert!(collected(&root, &summed(&root, record)).is_empty());
+    let mut results: toml::Table = toml::from_str(&read(&root, "benchmarks/RESULTS.toml")).unwrap();
+    let claim = results["case"].as_array_mut().unwrap().last_mut().unwrap()["claim"]
+        .as_table_mut()
+        .unwrap();
+    claim.remove("versus");
+    let reason = "W".repeat(149);
+    claim.insert(
+        "skip".into(),
+        toml::from_str::<toml::Table>(&format!(
+            "[[rows]]\ncode = \"abinit\"\ninput = \"Si128\"\natoms = 128\nkind = \"skipped\"\nreason = \"{reason}\"\n"
+        ))
+        .unwrap()
+        .remove("rows")
+        .unwrap(),
+    );
+    write(
+        &root,
+        "benchmarks/RESULTS.toml",
+        &toml::to_string(&results).unwrap(),
+    );
+    assert!(lever(&["results", "render"], &root).is_empty());
+    for card in &cards_of(&root)[4..6] {
+        let svg = roxmltree::Document::parse(card).unwrap();
+        let root = svg.root_element();
+        let width: f64 = root.attribute("width").unwrap().parse().unwrap();
+        let height: f64 = root.attribute("height").unwrap().parse().unwrap();
+        let footer: Vec<_> = (root.children())
+            .filter(|n| n.has_tag_name("text") && n.attribute("x") == Some("48.0"))
+            .filter(|n| n.attribute("y").unwrap().parse::<f64>().unwrap() > 700.0)
+            .collect();
+        let captions: Vec<_> = footer.iter().map(|n| n.text().unwrap()).collect();
+        assert!(captions[0].starts_with("8 threads on AMD EPYC 9645 96-Core Processor"));
+        assert!(captions.contains(&"not timed: ABINIT Si128 (128 atoms), skipped:"));
+        assert_eq!(captions.concat().matches('W').count(), reason.len());
+        assert!(captions.len() > 4, "{captions:?}");
+        for (i, node) in footer.iter().enumerate() {
+            let font: f64 = node.attribute("font-size").unwrap().parse().unwrap();
+            let y: f64 = node.attribute("y").unwrap().parse().unwrap();
+            assert!(48.0 + font * captions[i].chars().count() as f64 <= width - 48.0);
+            assert!(y + font <= height);
+        }
+    }
+}
+
+#[test]
+fn the_case_eleven_label_names_both_speed_rivals_on_the_results_chart() {
+    let root = claim_cases("cards-rivals-label", &cells(), Claims::Speed);
+    let whats: toml::Table =
+        toml::from_str(include_str!("../../../benchmarks/results-what.toml")).unwrap();
+    let fixture = read(&root, "benchmarks/results-what.toml");
+    write(
+        &root,
+        "benchmarks/results-what.toml",
+        &fixture.replace(
+            "F vs reference; speed vs rivals",
+            whats["11"]["what"].as_str().unwrap(),
+        ),
+    );
+    let head = commit(&root, "head");
+    assert!(collected(&root, &claim_record(&root, &head, &cells())).is_empty());
+    assert!(lever(&["results", "render"], &root).is_empty());
+    let label = "F/atom vs ABINIT, speed vs QE and ABINIT";
+    for path in [super::LIGHT, super::DARK] {
+        holds(&read(&root, path), &[&format!(">{label}</text>")]);
+    }
+    holds(&read(&root, super::PAGE), &[label]);
+}
+
+#[test]
 fn a_ratio_that_shows_no_advantage_is_worded_as_a_plain_quotient() {
     let mut slower = cells();
     slower[3].runs[1] = Some((256.0, 12_800_000_000));
@@ -199,9 +276,30 @@ fn a_bound_just_below_a_hundredth_is_cut_and_never_rounded_up() {
     let cards = rendered("cards-cut", &close, Claims::Speed);
     holds(
         &cards[0],
-        &[">≥ 1.22×</text>", ">faster than ABINIT</text>"],
+        &[
+            ">≥ 1.22×</text>",
+            ">faster than ABINIT</text>",
+            ">95% CI lower bound (rounded down)</text>",
+        ],
     );
     assert!(!cards[0].contains("1.23×"), "{}", cards[0]);
+}
+
+#[test]
+fn a_memory_mean_rounds_to_the_nearest_hundredth() {
+    let close = steady([(8.0, 1_000_000), (48.0, 2_099_000), (32.0, 1_736_000)]);
+    let cards = rendered("cards-rounded-memory", &close, Claims::Memory);
+    for card in &cards[2..4] {
+        holds(
+            card,
+            &[
+                ">2.10×</text>",
+                ">1.74×</text>",
+                ">case 5 cells</text>",
+                ">geometric mean R over 5 of 5 cells</text>",
+            ],
+        );
+    }
 }
 
 #[test]
@@ -357,13 +455,12 @@ fn the_verification_card_shows_each_active_check_against_its_bound_and_only_when
             ">dF/dx ✓</text>",
             ">cases 13, 15, 22</text>",
             ">worst ≤ 38% of its bound</text>",
-            ">0 bits</text>",
+            ">All zero</text>",
+            ">2 measured differences</text>",
             ">1 vs 4 threads</text>",
-            ">bit for bit</text>",
             ">case 9</text>",
-            ">2 quantities, each 0</text>",
             &format!(
-                ">orbitaR at commit {} · code verification, separate from accuracy</text>",
+                ">orbitaR at commit {} · verification, separate from accuracy</text>",
                 &head[..7]
             ),
         ],
@@ -397,14 +494,14 @@ fn pinned(cards: &[String], head: &str) -> Vec<String> {
 }
 
 const DRAWN_SHA256: [&str; 8] = [
-    "speed-light 24387cf4b67e3dc9d5aaef397b94c627ccf96a240de5a26c3a8beff00a31d843",
-    "speed-dark 16bb0347ba563cb2c938ed1384f2ae591e0c7a33bea9ad776b1318e4e39eb5e6",
-    "memory-light 63e19113d7870a2ab51a21472ab1d81fe6a85dd1ffd882ec47f15d664ca013d1",
-    "memory-dark 426b6cd096190f2d7a27c24384fefe093cd1fe89a13474ed3f564f41de80e094",
-    "scaling-light 85c48539494d4afc78ce7ba3d0eb62596c9c8c4598b494796974e7b355c3ae18",
-    "scaling-dark e4a3cb02a444d4ef136d37efc89b99c7dcdb5b2bf50063a8ea528d0f08beb5bc",
-    "verification-light 283d059b087a2148ce206386f504b1ba65b91f910547e628e0f025d5bd52cf52",
-    "verification-dark c46ec9335858ad93affe6490c436097b5b93d19f97b6d3fd86fb32b9e170c84f",
+    "speed-light 190a87337919de737f340f22aa1473a8609c695ea69d0b74bb7fa7f5693877c1",
+    "speed-dark 0766f7176d7c01c2ce04c2954eb40c5e9a540f19bff7e18d9cb6562bef9b5881",
+    "memory-light 6b4c045d913668e7baaf543f9c55035c73c0b486d10ad41714ce547533f35b91",
+    "memory-dark eb682a64e37693a027bf2e13682b5de53da16d4b826df2d48d10b5d92e92a695",
+    "scaling-light 2d128a6c6705a47d6a370ba9ea04041b83a6ddb30a35815b22b8459cbf06338c",
+    "scaling-dark 52f72c4ada742974639611ca286d61610ae10bd48e2f797e409a1fbe531592f3",
+    "verification-light b6f2df9c7b62be4d889943d0849a4d49b613c61acb5f3826fa0d3cd3e373a9ef",
+    "verification-dark c22ba15b31a9f74ccc537b8df7f693c042240d8c469a4396b5229f33f44a81e7",
 ];
 
 const DRAWN: [&str; 8] = [
@@ -648,7 +745,7 @@ fn the_scaling_card_skips_a_row_whose_series_lack_orbitar_and_takes_the_next_eli
         &cards_of(&root)[4],
         &[
             ">faster than QE at 128 atoms</text>",
-            ">N<tspan dy=\"-22\" font-size=\"30\">1.84</tspan></text>",
+            ">N^1.85</text>",
             ">case 5 · orbitaR at commit ",
         ],
     );

@@ -64,7 +64,7 @@ metric = ["free_energy_error_ev"]
 unit = "eV"
 
 [11]
-what = "F per atom vs ABINIT; speed vs QE"
+what = "F/atom vs ABINIT, speed vs QE and ABINIT"
 metric = ["free_energy_error_ha_per_atom"]
 unit = "Ha/atom"
 
