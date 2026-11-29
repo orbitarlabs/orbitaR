@@ -1208,7 +1208,7 @@ impl<'a> Crystal<'a> {
     ) -> (Density, f64) {
         let draft = self.spec.draft();
         let n = self.coarse.points().len();
-        let mut kinetic_ha = 0.0;
+        let mut kinetic_ha = Default::default();
         let mut slab = vec![Complex64::default(); batch_bands() * n];
         let sizes: Vec<usize> = (self.atoms.iter())
             .map(|a| self.kinds[a.kind].overlap.nrows())
@@ -1248,7 +1248,7 @@ impl<'a> Crystal<'a> {
             onsite,
             kinetic,
         };
-        (self.symmetrized(density), kinetic_ha)
+        (self.symmetrized(density), kinetic_ha.total())
     }
 
     fn symmetrized(&self, density: Density) -> Density {

@@ -1,6 +1,7 @@
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
+use orbitar::model::{KPoints, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -380,6 +381,38 @@ fn an_r2scan_output_holds_the_band_kinetic_energy_in_its_tau() {
     }
     let pbe = solve(&input(&ONE, "")).unwrap();
     assert_eq!(pbe.scf().unwrap().kinetic_density_integral_ha, None);
+}
+
+#[test]
+fn the_kinetic_energy_agrees_when_the_k_points_are_reversed() {
+    let spec = read_spec(&input(
+        &ONE,
+        "\n[bands]\nsolver = \"dense\"\n\n[xc]\nfunctional = \"r2scan\"\n",
+    ))
+    .unwrap();
+    let mut points: Vec<_> = (0..128).map(|i| [f64::from(i) / 128.0, 0.0, 0.0]).collect();
+    let kinetic = |points| {
+        let mut draft = spec.draft().clone();
+        draft.kpoints = KPoints::list(points).unwrap();
+        let outcome = run(&Spec::try_from(draft).unwrap(), synthetic_meta, |_, _| {}).unwrap();
+        let scf = outcome.scf().unwrap();
+        (
+            scf.energies.kinetic_ha,
+            scf.kinetic_density_integral_ha.unwrap(),
+        )
+    };
+    let (forward, forward_tau) = kinetic(points.clone());
+    points.reverse();
+    let (reverse, reverse_tau) = kinetic(points);
+    let limit = 8.0 * f64::EPSILON * forward.abs();
+    for (a, b) in [
+        (forward, reverse),
+        (forward, forward_tau),
+        (reverse, reverse_tau),
+    ] {
+        let gap = (a - b).abs();
+        assert!(gap <= limit, "{a} vs {b}: {gap:e} > {limit:e}");
+    }
 }
 
 #[test]
