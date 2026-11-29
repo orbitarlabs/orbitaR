@@ -1240,3 +1240,135 @@ fn an_old_lock_entry_with_a_control_character_stops_the_move_with_its_name() {
     );
     assert_eq!(moves_left(&root), Vec::<String>::new());
 }
+
+#[test]
+fn a_tuning_lock_round_trips_from_legacy_to_per_file() {
+    let input = "schema = 1\n";
+    let generator = "print()\n";
+    let old = format!(
+        "# tuning/mixer reviewer=owner reason=initial\n{}  tuning/mixer/slab.toml\n{}  tuning/mixer/cells.py\n",
+        sha(input),
+        sha(generator),
+    );
+    let (root, _) = legacy_tree("lock-tuning-round-trip", &old);
+    write(&root, "tuning/mixer/slab.toml", input);
+    write(&root, "tuning/mixer/cells.py", generator);
+    crate::git(&root, &["init", "-q"]);
+    crate::git(&root, &["add", "-A"]);
+    crate::git(&root, &["commit", "-qm", "legacy"]);
+    let lock = || lever(&["lock", "--reviewer", "second", "--reason", "move"], &root);
+    assert!(lock().is_empty());
+    assert!(!root.join("benchmarks/LOCK").exists());
+    for (file, body) in [
+        ("tuning/mixer/slab.toml", input),
+        ("tuning/mixer/cells.py", generator),
+    ] {
+        let entry = crate::lock_entry(&root, "tuning/mixer", file);
+        assert_eq!(entry["sha256"].as_str(), Some(sha(body).as_str()));
+        assert_eq!(entry["reviewer"].as_str(), Some("owner"));
+        assert_eq!(entry["reason"].as_str(), Some("initial"));
+    }
+    let moved = crate::lock_files(&root);
+    let science = || lever(&["science", "--base", "HEAD"], &root);
+    let found = science();
+    assert!(!has(&found, "S5") && !has(&found, "S9"), "{found:?}");
+    crate::git(&root, &["add", "-A"]);
+    crate::git(&root, &["commit", "-qm", "per-file"]);
+    assert!(lock().is_empty());
+    assert_eq!(crate::lock_files(&root), moved);
+    let found = science();
+    assert!(!has(&found, "S5") && !has(&found, "S9"), "{found:?}");
+}
+
+#[test]
+fn a_tuning_input_edit_needs_a_review_of_its_own_block() {
+    let root = tree(
+        "lock-tuning",
+        &[
+            ("benchmarks/1_a/case.toml", CASE),
+            ("xtask/src/harness.rs", "// judge\n"),
+            ("tuning/mixer/slab.toml", "schema = 1\n"),
+            ("tuning/mixer/cells.py", "print()\n"),
+        ],
+    );
+    assert!(has(
+        &lever(&["science"], &root),
+        "S5 tuning/mixer is not in benchmarks/locks"
+    ));
+    let f = lever(
+        &["lock", "--reviewer", "owner", "--reason", "initial"],
+        &root,
+    );
+    assert!(f.is_empty(), "{f:?}");
+    for file in ["tuning/mixer/slab.toml", "tuning/mixer/cells.py"] {
+        let entry = crate::lock_entry(&root, "tuning/mixer", file);
+        assert_eq!(entry["reviewer"].as_str(), Some("owner"), "{entry:?}");
+        assert_eq!(entry["reason"].as_str(), Some("initial"), "{entry:?}");
+    }
+    assert!(!has(&lever(&["science"], &root), "S5"));
+    for (path, body) in [
+        ("tuning/mixer/slab.toml", "schema = 2\n"),
+        ("tuning/mixer/cells.py", "print(1)\n"),
+        ("tuning/mixer/bulk.toml", "schema = 1\n"),
+    ] {
+        write(&root, path, body);
+        let found = lever(&["science"], &root);
+        assert!(
+            has(&found, "S5 tuning/mixer changed since its lock review"),
+            "{path}: {found:?}"
+        );
+        assert!(
+            !has(&found, "S5 harness") && !has(&found, "S5 1_a"),
+            "{found:?}"
+        );
+        assert!(lever(&["lock", "--reviewer", "owner", "--reason", "edit"], &root).is_empty());
+    }
+}
+
+#[test]
+fn a_tuned_setting_never_disappears() {
+    let root = tree(
+        "lock-tuning-gone",
+        &[
+            ("benchmarks/1_a/case.toml", CASE),
+            ("tuning/mixer/slab.toml", "schema = 1\n"),
+            ("tuning/mixer/cells.py", "print()\n"),
+        ],
+    );
+    assert!(
+        lever(
+            &["lock", "--reviewer", "owner", "--reason", "initial"],
+            &root
+        )
+        .is_empty()
+    );
+    fs::remove_dir_all(root.join("tuning")).unwrap();
+    assert!(has(
+        &lever(&["lock", "--reviewer", "owner", "--reason", "drop"], &root),
+        "lock: tuning/mixer disappeared; restore the inputs it was tuned on"
+    ));
+    assert!(has(
+        &lever(&["science"], &root),
+        "S5 locked tuning/mixer disappeared"
+    ));
+}
+
+#[test]
+fn lock_refuses_an_invalid_setting_name_and_writes_nothing() {
+    let root = tree(
+        "lock-tuning-name",
+        &[
+            ("benchmarks/1_a/case.toml", CASE),
+            ("tuning/mixer setting/slab.toml", "schema = 1\n"),
+            ("tuning/mixer setting/cells.py", "print()\n"),
+        ],
+    );
+    assert!(has(
+        &lever(
+            &["lock", "--reviewer", "owner", "--reason", "initial"],
+            &root
+        ),
+        "lock: \"tuning/mixer setting\" is no setting name"
+    ));
+    assert!(!root.join("benchmarks/locks").exists());
+}
