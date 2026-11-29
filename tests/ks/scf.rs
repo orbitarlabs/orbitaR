@@ -869,9 +869,8 @@ fn solve_long_gapped_cell(width: f64) -> (Outcome, Vec<f64>) {
 fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
     let (outcome, _) = solve_long_gapped_cell(0.00025);
     let scf = outcome.scf().unwrap();
-    let kerker_steps = 46;
     let kerker_energy = -15.308_108_741_959_63;
-    assert!(scf.steps < kerker_steps, "{}", scf.steps);
+    assert!(scf.steps <= 18, "{}", scf.steps);
     let gap = (scf.energies.free_ha() - kerker_energy).abs();
     assert!(gap < 1e-9, "free energy difference {gap:e}");
 }
@@ -884,6 +883,32 @@ fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
         assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
     }
     assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn an_exhausted_ldos_solve_reports_its_kerker_fallback() {
+    let (mut draft, dataset) = long_gapped_cell(0.000065);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 64.0]]).unwrap();
+    draft.bands = Some(16);
+    let solve = |draft| {
+        run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, _| {},
+        )
+    };
+    let outcome = solve(draft.clone()).unwrap();
+    assert_eq!(outcome.ldos_fallback_steps(), &[1]);
+    let json: serde_json::Value = serde_json::from_str(&to_json(&outcome)).unwrap();
+    assert_eq!(json["ldos_fallback_steps"], serde_json::json!([1]));
+
+    draft.max_iterations = 1;
+    let stopped = solve(draft);
+    assert!(
+        matches!(&stopped, Err(Failure::Unconverged(message))
+            if message.ends_with("LDOS fell back to Kerker at steps [1]")),
+        "{stopped:?}"
+    );
 }
 
 #[test]
