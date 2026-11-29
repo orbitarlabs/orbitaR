@@ -1,3 +1,3 @@
 sha256 = "b2ea8ff7adef50177ca5bcc4fa02a775384235b263c893b5046d0de89ec5c018"
-reviewer = "PENDING"
+reviewer = "claude-review1-60-338d80e"
 reason = "Wait up to 60 seconds for a quiet window and log observed runnable processes."
