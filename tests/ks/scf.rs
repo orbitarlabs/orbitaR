@@ -876,6 +876,18 @@ fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
 }
 
 #[test]
+fn a_gapped_long_cell_with_two_filled_bands_uses_ldos() {
+    let (mut draft, _) = long_gapped_cell(0.00225);
+    draft.bands = None;
+    let outcome = run(&Spec::try_from(draft).unwrap(), synthetic, |_, _| {}).unwrap();
+    let scf = outcome.scf().unwrap();
+    assert!(scf.steps < 30, "{}", scf.steps);
+    let kerker_energy = -4.065_235_373_712_384;
+    let gap = (scf.energies.free_ha() - kerker_energy).abs();
+    assert!(gap < 1e-9, "free energy difference {gap:e}");
+}
+
+#[test]
 fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
     let (outcome, trace) = solve_long_gapped_cell(0.003);
     let expected = [-25.827_529_402_664_254, -15.358_541_276_961_47];
@@ -883,6 +895,34 @@ fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
         assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
     }
     assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn the_first_update_switches_across_six_smearing_widths() {
+    let screened = (0.001, -15.579_886_183_037_724);
+    let kerker = (0.00115, -24.682_223_815_353_865);
+    for (width, expected) in [screened, kerker] {
+        let (mut draft, dataset) = long_gapped_cell(width);
+        draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 32.0]]).unwrap();
+        draft.bands = Some(16);
+        let mut second = None;
+        let outcome = run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |step, free_ha| {
+                if step == 2 {
+                    second = Some(free_ha);
+                }
+            },
+        )
+        .unwrap();
+        let actual = second.unwrap();
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "{width}: {actual} vs {expected}"
+        );
+        assert!(outcome.ldos_fallback_steps().is_empty());
+    }
 }
 
 #[test]

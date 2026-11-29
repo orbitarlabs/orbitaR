@@ -1367,16 +1367,13 @@ impl<'a> Crystal<'a> {
             .expect("the density sphere holds G = 0");
         let mean = sum / density.len() as f64;
         let precondition = |r: &[c64]| -> Vec<c64> {
-            r.iter()
+            let mut weighted: Vec<_> = r
+                .iter()
                 .zip(&diagonal)
-                .map(|(r, &d)| {
-                    if d > 0.0 {
-                        r / (d + mean)
-                    } else {
-                        c64::default()
-                    }
-                })
-                .collect()
+                .map(|(r, &d)| r / (d + mean))
+                .collect();
+            weighted[zero] = c64::default();
+            weighted
         };
         let apply = |potential: &[c64]| -> Vec<c64> {
             let real = self.coarse.synthesized(slots(), potential.iter().copied());
@@ -1387,16 +1384,14 @@ impl<'a> Crystal<'a> {
                 .map(|(l, p)| l * (p - shift))
                 .collect();
             let response = self.coarse.coefficients(&response, slots());
-            potential
+            let mut applied: Vec<_> = potential
                 .iter()
                 .zip(&diagonal)
                 .zip(response)
-                .map(
-                    |((p, &d), r)| {
-                        if d > 0.0 { d * p + r } else { c64::default() }
-                    },
-                )
-                .collect()
+                .map(|((p, &d), r)| d * p + r)
+                .collect();
+            applied[zero] = c64::default();
+            applied
         };
         let dot =
             |a: &[c64], b: &[c64]| -> f64 { a.iter().zip(b).map(|(a, b)| (a.conj() * b).re).sum() };
@@ -1414,7 +1409,7 @@ impl<'a> Crystal<'a> {
             let applied = apply(&direction);
             let curvature = dot(&direction, &applied);
             let step = inner / curvature;
-            if !step.is_finite() || step <= 0.0 {
+            if !(0.0_f64.next_up()..f64::INFINITY).contains(&step) {
                 return None;
             }
             for ((p, r), (direction, applied)) in potential
