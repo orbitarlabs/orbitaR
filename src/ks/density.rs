@@ -139,9 +139,14 @@ impl Sums {
             .map(|(band, &occupation)| (band, k.weight * occupation))
             .collect();
         for &(band, w) in &occupied {
-            for (g, t) in k.basis.kinetic_ha().iter().enumerate() {
-                self.kinetic_ha += w * t * x.square(g, band);
-            }
+            let band_kinetic_ha = k
+                .basis
+                .kinetic_ha()
+                .iter()
+                .enumerate()
+                .map(|(g, t)| w * t * x.square(g, band))
+                .sum::<f64>();
+            self.kinetic_ha += band_kinetic_ha;
         }
         let tau = self.kinetic.is_some();
         let per_transform = match x {
