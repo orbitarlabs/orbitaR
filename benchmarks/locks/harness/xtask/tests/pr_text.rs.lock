@@ -1,3 +1,3 @@
-sha256 = "225e4b606e960cc20d920e7c55d2433c304d84653026dadd2665787c7a1f7eab"
-reviewer = "claude-review3-48-ef65fb3"
-reason = "Review top-level PR headings, template order, and body line limits"
+sha256 = "125c1e734640722af362cb95263e3d5d066feea7dc53b1d181e00581c2d1cb92"
+reviewer = "PENDING"
+reason = "Review PR diagram and recorded verdict rules"

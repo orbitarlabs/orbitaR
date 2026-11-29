@@ -14,10 +14,12 @@ const GENERATED: [&str; 2] = ["Generated ", "generated "];
 const CO_AUTHOR: &str = "co-authored-by:";
 const MAX_PROSE_LINES: usize = 30;
 const MAX_KEY_LINES: usize = 5;
+const MAX_PICTURE_LINES: usize = 12;
 const SUMMARY: &str = "## Summary";
 const KEY_CHANGE: &str = "## Key change";
 const TESTING: &str = "## Testing";
 const REVIEWERS: &str = "## Notes for reviewers";
+const REVIEWS: &str = "Reviews:";
 
 fn generated(rest: &str) -> bool {
     let Some(rest) = GENERATED.iter().find_map(|g| rest.strip_prefix(g)) else {
@@ -67,9 +69,11 @@ fn lines(what: &str, text: &str) -> Findings {
 enum MarkdownLine {
     Prose,
     Heading,
-    Item,
+    Item(usize),
     Code,
     ExcessDiff,
+    Picture,
+    ExcessPicture,
 }
 
 fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
@@ -94,7 +98,8 @@ fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
             Event::Start(Tag::BlockQuote(_)) => nesting += 1,
             Event::Start(Tag::Item) => {
                 nesting += 1;
-                kinds[index] = MarkdownLine::Item;
+                kinds[index] =
+                    MarkdownLine::Item(starts.partition_point(|&start| start < span.end));
             }
             Event::End(TagEnd::BlockQuote(_) | TagEnd::Item) => nesting -= 1,
             Event::Start(Tag::CodeBlock(kind)) => {
@@ -102,16 +107,25 @@ fn markdown(text: &str) -> (Vec<MarkdownLine>, String) {
                     .binary_search(&span.end)
                     .unwrap_or_else(std::convert::identity);
                 kinds[index..end].fill(MarkdownLine::Code);
-                let excess = index + MAX_KEY_LINES + 1;
-                if let CodeBlockKind::Fenced(info) = kind
-                    && info.split_whitespace().next() == Some("diff")
-                    && let Some(&at) = starts.get(excess)
+                let CodeBlockKind::Fenced(info) = kind else {
+                    continue;
+                };
+                let (limit, overlong) = match info.split_whitespace().next() {
+                    Some("diff") => (MAX_KEY_LINES, MarkdownLine::ExcessDiff),
+                    Some("text" | "mermaid") => {
+                        kinds[index] = MarkdownLine::Picture;
+                        (MAX_PICTURE_LINES, MarkdownLine::ExcessPicture)
+                    }
+                    _ => continue,
+                };
+                let excess = index + limit + 1;
+                if let Some(&at) = starts.get(excess)
                     && events
                         .by_ref()
                         .take_while(|(event, _)| *event != Event::End(TagEnd::CodeBlock))
                         .any(|(_, payload)| payload.end > at)
                 {
-                    kinds[excess] = MarkdownLine::ExcessDiff;
+                    kinds[excess] = overlong;
                 }
             }
             Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
@@ -146,20 +160,36 @@ fn bullet(line: &str) -> Option<&str> {
     text.starts_with([' ', '\t']).then(|| text.trim_start())
 }
 
+fn recorded_verdict(review: &str) -> bool {
+    let lower = review.to_ascii_lowercase();
+    !lower.contains("no verdict")
+        && !lower.contains("pending")
+        && review
+            .split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_'))
+            .any(|word| matches!(word, "PASS" | "captain-reviewed" | "captain-checked"))
+}
+
 fn body_format(text: &str) -> Findings {
     let (kinds, visible) = markdown(text);
+    let visible: Vec<_> = visible.lines().collect();
     let mut findings = Vec::new();
     let mut headings = [(TESTING, false), (REVIEWERS, false)];
-    let mut bullets = [("Thresholds changed:", false), ("Reviews:", false)];
+    let mut bullets = [("Thresholds changed:", false), (REVIEWS, false)];
     let mut first = true;
     let mut section = None;
     let mut last_section = Section::Summary;
     let mut prose_lines = 0;
-    for (index, (raw, kind)) in visible.lines().zip(kinds).enumerate() {
+    let mut picture_seen = false;
+    for (index, (raw, kind)) in visible.iter().zip(kinds).enumerate() {
         let number = index + 1;
         if matches!(kind, MarkdownLine::ExcessDiff) && section == Some(Section::KeyChange) {
             findings.push(format!(
                 "pr-text: PR body:{number}: Key change: more than {MAX_KEY_LINES} lines in the diff block"
+            ));
+        }
+        if matches!(kind, MarkdownLine::ExcessPicture) {
+            findings.push(format!(
+                "pr-text: PR body:{number}: more than {MAX_PICTURE_LINES} lines in the picture"
             ));
         }
         let line = raw.trim();
@@ -173,7 +203,19 @@ fn body_format(text: &str) -> Findings {
         }
         first = false;
         match kind {
-            MarkdownLine::Code | MarkdownLine::ExcessDiff => continue,
+            MarkdownLine::Code | MarkdownLine::ExcessDiff | MarkdownLine::ExcessPicture => continue,
+            MarkdownLine::Picture => {
+                if picture_seen {
+                    findings.push(format!("pr-text: PR body:{number}: more than one picture"));
+                }
+                picture_seen = true;
+                if !matches!(section, Some(Section::Summary | Section::KeyChange)) {
+                    findings.push(format!(
+                        "pr-text: PR body:{number}: a picture must be under {SUMMARY} or {KEY_CHANGE}"
+                    ));
+                }
+                continue;
+            }
             MarkdownLine::Heading => {
                 section = match line {
                     SUMMARY => Some(Section::Summary),
@@ -195,10 +237,22 @@ fn body_format(text: &str) -> Findings {
                     *found |= line == *heading;
                 }
             }
-            MarkdownLine::Item if section == Some(Section::Reviewers) => {
+            MarkdownLine::Item(end) if section == Some(Section::Reviewers) => {
                 if let Some(text) = bullet(line) {
                     for (label, found) in &mut bullets {
                         *found |= text.starts_with(*label);
+                    }
+                    if let Some(review) = text.strip_prefix(REVIEWS) {
+                        let review = std::iter::once(review)
+                            .chain(visible.iter().copied().take(end).skip(number))
+                            .flat_map(str::split_whitespace)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !recorded_verdict(&review) {
+                            findings.push(format!(
+                                "pr-text: PR body:{number}: {REVIEWS} needs PASS, captain-reviewed, or captain-checked, with neither No verdict nor PENDING"
+                            ));
+                        }
                     }
                 }
             }
