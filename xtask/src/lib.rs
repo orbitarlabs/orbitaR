@@ -112,6 +112,8 @@ enum Cli {
         #[arg(long)]
         reason: String,
     },
+    /// Require a named reviewer on every .lock file in benchmarks/locks
+    LockReview,
     /// wheel [--check <file>] [--target <Mac>] [--same <a> <b>]: build orbitar's and orbitar-jth's wheels (in manylinux_2_28 or on a Mac), check each, install both, run README; --same: two wheels are one byte stream, or the first differing byte with its member and field, and each differing member, header field and record
     Wheel {
         #[arg(long)]
@@ -378,6 +380,7 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
         Cli::Bench { tier, case } => bench::tier(root, &tier, case.as_deref(), env),
         Cli::NewCase { slug, reference } => layout::new_case(root, &slug, &reference),
         Cli::Lock { reviewer, reason } => lock::write(root, &reviewer, &reason),
+        Cli::LockReview => lock::reviews(root),
         Cli::Wheel {
             check,
             target,
