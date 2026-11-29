@@ -196,13 +196,14 @@ fn each_gpl_readme_license_link_is_a_gpl_3_file_and_the_dataset_one_has_its_noti
 #[test]
 #[expect(
     clippy::disallowed_macros,
-    reason = "the test reads the commit that the build of the CLI saw"
+    reason = "the test reads the version and commit that the build of the CLI saw"
 )]
 fn version_prints_the_cargo_version_and_the_build_commit() {
     let (code, stdout, stderr) = orbitar(&["--version"], "");
     assert_eq!((code, stderr.as_str()), (0, ""));
+    let version = env!("CARGO_PKG_VERSION");
     let commit = option_env!("ORBITAR_COMMIT").unwrap_or("unknown");
-    assert_eq!(stdout, format!("orbitar 0.0.1 (commit {commit})\n"));
+    assert_eq!(stdout, format!("orbitar {version} (commit {commit})\n"));
 }
 
 #[test]
