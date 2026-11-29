@@ -332,6 +332,22 @@ tier = "node"
 outcome = "no record"
 
 [[case]]
+number = 11
+id = "11_speed_scaling"
+what = "F per atom vs ABINIT; speed vs QE"
+unit = "Ha/atom"
+tier = "claim"
+outcome = "no record"
+
+[[case]]
+number = 12
+id = "12_memory_scaling"
+what = "Si 2 to 128 vs QE, ABINIT: terms, T, Pss"
+unit = "Ha"
+tier = "claim"
+outcome = "no record"
+
+[[case]]
 number = 13
 id = "13_forces_derivative"
 what = "forces vs finite differences of F"

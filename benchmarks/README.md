@@ -41,6 +41,13 @@ No claim-tier row: these results make no speed or memory claim.
 | 21 `symmetry_r2scan` | r2SCAN symmetry-reduced vs full k mesh | `term_difference_ha` | 2.0e-11 | ≤ 5e-10 | Ha | pass | 631c179 |
 | 22 `r2scan_derivatives` | r2SCAN stress vs strain differences of F | `gaas_stress_difference_ha_bohr3` | 2.6e-10 | ≤ 2e-9 | Ha/Bohr³ | pass | 631c179 |
 
+## claim tier
+
+| case | what | metric | measured | bound | unit | outcome | commit |
+|---|---|---|---|---|---|---|---|
+| 11 `speed_scaling` | F per atom vs ABINIT; speed vs QE |  | |  | Ha/atom | no record | none |
+| 12 `memory_scaling` | Si 2 to 128 vs QE, ABINIT: terms, T, Pss |  | |  | Ha | no record | none |
+
 ## node tier
 
 | case | what | metric | measured | bound | unit | outcome | commit |
