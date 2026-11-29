@@ -271,14 +271,14 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
           fallback: none
-      - name: One shard per 8 mutants of the changed lines, at most 8; a count that fails runs all 8
+      - name: One shard per 8 mutants of the changed lines, at most 16; a count that fails runs all 16
         id: plan
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           MERGE: ${{ github.sha }}
         run: |
-          shards="[0,1,2,3,4,5,6,7]"
+          shards="[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]"
           count=""
           if git diff "$BASE" "$MERGE" > "$RUNNER_TEMP/pr.diff" \
             && cargo mutants --list --json --in-diff "$RUNNER_TEMP/pr.diff" --workspace > "$RUNNER_TEMP/mutants.json"; then
@@ -292,7 +292,7 @@ jobs:
             "" | *[!0-9]*) count="" ;;
             *)
               n=$(( (count + 7) / 8 ))
-              if [ "$n" -gt 8 ]; then n=8; fi
+              if [ "$n" -gt 16 ]; then n=16; fi
               list=""
               i=0
               while [ "$i" -lt "$n" ]; do
