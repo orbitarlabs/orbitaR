@@ -1,3 +1,3 @@
 sha256 = "457d6cc196ac8ee3b2bcc482316471f33189dad2c4c4553db81f4f294aa36bcc"
-reviewer = "PENDING"
+reviewer = "claude-review-pr30-61b43a8"
 reason = "Verify the SHA-256 of each timed rival input and the hashed path label of a library outside the rival and system directories."
