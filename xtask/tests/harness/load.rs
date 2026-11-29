@@ -2,6 +2,7 @@ use super::speed::{ONE_SI, claim_tree, evaluated, fake, passed, procfs};
 use super::{CASE, INPUT};
 use crate::Tree;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use xtask::harness::{Outcome, Session, Tier};
 
 fn one_si_tree(name: &str) -> Tree {
@@ -83,34 +84,41 @@ fn a_node_whose_only_runnable_task_is_the_reader_is_quiet_whatever_load_averages
 }
 
 #[test]
-fn one_other_runnable_task_holds_an_eighth_of_the_nodes_8_cpus_past_the_5_percent_cv_and_stops_a_claim()
- {
-    for (runnable, held) in [
-        (2, "1 other runnable tasks hold 0.125"),
-        (9, "8 other runnable tasks hold 1"),
-    ] {
-        let (outcome, record) =
-            claim_at_load(&format!("load-busy-{runnable}"), Some(runnable), false);
-        let why = format!("{held} of the node's 8 CPUs, not under 0.05");
-        let refused = format!("the node is not quiet for a timed run: {why}");
-        assert!(
-            matches!(&outcome, Outcome::Fail(f) if f.contains(&refused) && f.contains("harness")),
-            "{outcome:?}"
-        );
-        assert!(
-            record["speed"].as_array().is_none_or(Vec::is_empty),
-            "{record}"
-        );
-        let kept = record["load"].as_array().unwrap();
-        assert_eq!(kept.len(), 3, "{record}");
-        assert!(
-            (kept.iter()).all(|r| r["at"] == "input at 8 threads"
-                && r["before"]["loaded"]["why"]
-                    .as_str()
-                    .is_some_and(|w| w.contains(&why))),
-            "{record}"
-        );
-    }
+fn a_runnable_task_at_the_five_percent_bar_stops_a_claim_after_the_wait_budget() {
+    let root = one_si_tree("load-at-bar");
+    let proc = procfs(&root, 2);
+    crate::write(
+        &root,
+        "benchmarks/NODE.toml",
+        "[host]\ncpus_allowed = \"0-19\"\n",
+    );
+    crate::write(&root, "proc/9000/stat", "9000 (other job) R 1\n");
+    let bin = root.join("fake-engine");
+    let session = Session::new(&root, &bin, Tier::Claim, &root.join("records")).with_load(&proc);
+    let started = Instant::now();
+    let (outcome, record) = evaluated(&root, &session);
+    let elapsed = started.elapsed();
+    let why = "1 other runnable tasks hold 0.05 of the node's 20 CPUs, not under 0.05";
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains(&format!("the node is not quiet for a timed run: {why}"))
+            && f.contains("\"other job\" (pid 9000, ppid 1)")
+            && f.contains("harness")),
+        "{outcome:?}"
+    );
+    assert!(elapsed >= Duration::from_secs(60), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(65), "{elapsed:?}");
+    assert!(
+        record["speed"].as_array().is_none_or(Vec::is_empty),
+        "{record}"
+    );
+    let kept = record["load"].as_array().unwrap();
+    assert!(kept.len() > 3, "{record}");
+    assert!(
+        kept.iter().all(|r| r["at"] == "input at 8 threads"
+            && r["before"]["loaded"]["why"] == why
+            && r["culprits"] == json!([{"pid": 9000, "comm": "other job", "ppid": 1}])),
+        "{record}"
+    );
 }
 
 #[test]
@@ -155,6 +163,7 @@ fn claim_with_stalls(name: &str, tick_us: u64) -> Outcome {
     };
     let root = one_si_tree(name);
     let proc = procfs(&root, 1);
+    crate::write(&root, "proc/9000/stat", "9000 (other job) R 1\n");
     let done = Arc::new(AtomicBool::new(false));
     let stalls = {
         let (done, proc) = (done.clone(), proc.clone());
@@ -186,7 +195,8 @@ fn a_task_that_waits_for_a_cpu_through_the_window_stops_a_claim_and_one_that_wai
     let outcome = claim_with_stalls("load-stall", 10_000);
     assert!(
         waited(&outcome)
-            && matches!(&outcome, Outcome::Fail(f) if f.contains(" of the window, not under 0.05")),
+            && matches!(&outcome, Outcome::Fail(f) if f.contains(" of the window, not under 0.05")
+                && f.contains("\"other job\" (pid 9000, ppid 1)")),
         "{outcome:?}"
     );
     let outcome = claim_with_stalls("load-stall-brief", 100);
@@ -221,12 +231,12 @@ fn served<F: Fn(usize) -> u32 + Send + 'static>(
         let (done, fifo) = (done.clone(), fifo.to_owned());
         std::thread::spawn(move || {
             for k in 0.. {
-                let line = format!("8.00 8.00 8.00 {}/300 4242\n", reads(k));
                 let opened = std::fs::OpenOptions::new().write(true).open(&fifo);
                 if done.load(Ordering::Relaxed) {
                     break;
                 }
                 rotate(&fifo, k + 1);
+                let line = format!("8.00 8.00 8.00 {}/300 4242\n", reads(k));
                 let _ = std::io::Write::write_all(&mut opened.unwrap(), line.as_bytes());
             }
         })
@@ -240,19 +250,53 @@ fn served<F: Fn(usize) -> u32 + Send + 'static>(
 }
 
 #[test]
-fn a_task_on_the_last_read_of_a_window_loads_that_window_and_the_run_waits_for_a_quiet_one() {
-    let root = one_si_tree("load-last-read");
+fn a_claim_waits_through_four_loaded_windows_and_logs_the_runnable_tasks_in_each() {
+    let root = one_si_tree("load-clears");
     let proc = procfs(&root, 1);
-    let stop = served(&proc.join("loadavg"), |k| if k == 4 { 2 } else { 1 });
+    for (path, stat) in [
+        ("proc/4242/stat", "4242 (xtask (unit)) R 1\n"),
+        ("proc/4300/stat", "4300 (child) S 4242\n"),
+        ("proc/4301/stat", "4301 (grandchild) R 4300\n"),
+        ("proc/9000/stat", "9000 (worker ) name) S 20\n"),
+        ("proc/9001/stat", "9001 (sleeper) S 20\n"),
+        ("proc/9002/stat", "9002 (gone) R"),
+    ] {
+        crate::write(&root, path, stat);
+    }
+    let task = proc.join("9000/stat");
+    let stop = served(&proc.join("loadavg"), move |k| {
+        let running = [4, 5, 10, 19].contains(&k);
+        let state = if running { "R" } else { "S" };
+        std::fs::write(&task, format!("9000 (worker ) name) {state} 20\n")).unwrap();
+        if running { 2 } else { 1 }
+    });
     let bin = root.join("fake-engine");
     let session = Session::new(&root, &bin, Tier::Claim, &root.join("records")).with_load(&proc);
     let (outcome, record) = evaluated(&root, &session);
     stop();
     assert!(passed(&outcome), "{outcome:?}");
     let log = record["load"].as_array().unwrap();
-    let first = &log[0]["before"]["loaded"]["sample"];
-    assert_eq!(first["others_runnable"], json!(1), "{record}");
-    assert!(log[1]["before"]["quiet"].is_object(), "{record}");
+    assert_eq!(
+        log.iter()
+            .filter(|r| r["before"]["loaded"].is_object())
+            .count(),
+        4,
+        "{record}"
+    );
+    for entry in &log[..4] {
+        assert_eq!(
+            entry["before"]["loaded"]["sample"]["others_runnable"],
+            json!(1),
+            "{entry}"
+        );
+        assert_eq!(
+            entry["culprits"],
+            json!([{"pid": 9000, "comm": "worker ) name", "ppid": 20}]),
+            "{entry}"
+        );
+    }
+    assert!(log[4]["before"]["quiet"].is_object(), "{record}");
+    assert!(log[4].get("culprits").is_none(), "{record}");
     assert_eq!(readings(&record, "load")[0][0], "quiet", "{record}");
 }
 
