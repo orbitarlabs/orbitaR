@@ -1,3 +1,3 @@
-sha256 = "9eb51bd44b659cad6bbb1d395171d593b461f835516bf78f9663adbac8278cda"
+sha256 = "3c6001e61e6154fbbc3aa8b978e959711a8d5ec261a5667e5e374ee8ccc3ce43"
 reviewer = "PENDING"
-reason = "Record activation of cases 11 and 12 and clarify the QE NiO skip reason"
+reason = "Align the activation rationale, case test and results page with the recorded evidence"

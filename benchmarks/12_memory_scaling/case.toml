@@ -11,8 +11,8 @@ fermi_level_difference_ha_max = 2e-11
 
 [why]
 status = """\
-active: the promote record from node job 161 at 2474819 is activation evidence only. The QE NiO skip wording changes \
-no measurement. A fresh passing run at the activation commit uses the revised rival settings for publication"""
+active: a claim-tier run at 2474819 ended promote. A fresh passing run at the activation commit supplies the \
+publication record"""
 inputs = """\
 diamond Si as 1×1×1, 2×2×1, 2×2×2, 4×2×2, 4×4×2, and 4×4×4 repeats of case 6's cell (2 to 128 atoms), each on the k \
 mesh that folds onto 4×4×4; cells.py writes each input"""
