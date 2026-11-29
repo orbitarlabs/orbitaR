@@ -3,6 +3,8 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use xtask::shard::{CAP, NAMED, SHARDS, selection};
 use yaml_rust2::{Yaml, YamlLoader};
 
+const ALL_MUTANT_SHARDS: &str = "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]";
+
 fn repo() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
@@ -217,7 +219,10 @@ fn mutants_start_after_lint_and_run_the_shards_that_their_plan_counts() {
         "{run}"
     );
     let plan = step_run(&ci, "mutants-plan", "One shard per 8 mutants");
-    assert!(plan.starts_with("shards=\"[0,1,2,3,4,5,6,7]\"\n"), "{plan}");
+    assert!(
+        plan.starts_with(&format!("shards=\"{ALL_MUTANT_SHARDS}\"\n")),
+        "{plan}"
+    );
 }
 
 fn listed(args: &[&str]) -> Vec<String> {
@@ -391,14 +396,20 @@ fn array(n: usize) -> String {
 
 #[test]
 fn the_plan_counts_the_mutants_of_the_pull_requests_own_diff_and_sizes_the_shards_to_them() {
-    let all = "[0,1,2,3,4,5,6,7]";
     for (name, listing, shards) in [
         ("plan-none", String::new(), "[]"),
         ("plan-empty", array(0), "[]"),
         ("plan-one", array(1), "[0]"),
         ("plan-eight", array(8), "[0]"),
         ("plan-nine", array(9), "[0,1]"),
-        ("plan-many", array(65), all),
+        ("plan-sixty-five", array(65), "[0,1,2,3,4,5,6,7,8]"),
+        (
+            "plan-below-cap",
+            array(120),
+            "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]",
+        ),
+        ("plan-at-cap", array(121), ALL_MUTANT_SHARDS),
+        ("plan-over-cap", array(156), ALL_MUTANT_SHARDS),
     ] {
         let (got, git) = plan(name, &listing, 0, 0);
         assert_eq!(got, shards, "{name}");
@@ -414,7 +425,6 @@ fn the_plan_counts_the_mutants_of_the_pull_requests_own_diff_and_sizes_the_shard
 
 #[test]
 fn a_count_that_cannot_be_read_runs_every_shard_and_never_passes_with_none_run() {
-    let all = "[0,1,2,3,4,5,6,7]";
     for (name, listing, listing_status, diff_status) in [
         ("plan-fails", array(0), 7, 0),
         ("plan-null", "null".to_owned(), 0, 0),
@@ -426,7 +436,7 @@ fn a_count_that_cannot_be_read_runs_every_shard_and_never_passes_with_none_run()
         ("plan-no-diff", array(0), 0, 1),
     ] {
         let (got, _) = plan(name, &listing, listing_status, diff_status);
-        assert_eq!(got, all, "{name}");
+        assert_eq!(got, ALL_MUTANT_SHARDS, "{name}");
         assert!(
             !aggregate(&format!("{name}-all"), "success", &got, "skipped"),
             "{name}"
