@@ -11,7 +11,7 @@ fermi_level_difference_ha_max = 2e-11
 
 [why]
 status = """\
-active: a claim-tier run at 2474819 ended promote. A fresh passing run at the activation commit supplies the \
+active: a claim-tier run at 338d80e ended promote. A fresh passing run at the activation commit supplies the \
 publication record"""
 inputs = """\
 diamond Si as 1×1×1, 2×2×1, 2×2×2, 4×2×2, 4×4×2, and 4×4×4 repeats of case 6's cell (2 to 128 atoms), each on the k \
