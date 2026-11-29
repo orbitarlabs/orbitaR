@@ -1,3 +1,3 @@
-sha256 = "a3cf1531cd89bb5989d1139ae97f8fd0791ed1d9f4e1c4940d5888879e6d4809"
-reviewer = "codex-review-pr6"
-reason = "no comments first, the rest: case comments into the validated [why] table that each record carries; reference scripts without comments or docstrings, their outputs byte-identical; reasons into reference/SOURCE.toml; no bound, input, or reference value changed"
+sha256 = "b296f05c856a829df4c0e07a96a0fd8d7c91792bc980c5e8ba212dd581174396"
+reviewer = "claude-review3-50-2be612b"
+reason = "Check the folded MgO and antiferromagnetic Cr pairs under the existing bounds, plus a Cr order window (AFM below its non-magnetic control by 1e-4 to 1e-2 Ha)"
