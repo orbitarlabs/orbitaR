@@ -831,3 +831,45 @@ fn the_eigensolver_tolerance_that_follows_the_density_change_costs_at_most_one_s
         );
     }
 }
+
+#[test]
+fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
+    use orbitar::model::{Cell, Smearing, Spec};
+
+    let mut draft = synthetic_draft();
+    draft.core_electrons = 4.0;
+    draft.valence_electrons = 2.0;
+    draft.channels[1].occupation = Some(0.0);
+    for density in [&mut draft.core_density, &mut draft.pseudo_core_density] {
+        for value in density {
+            *value *= 2.0;
+        }
+    }
+    let dataset = Dataset::try_from(draft).unwrap();
+    let mut smeared = read_spec(&input(&ONE, "")).unwrap().draft().clone();
+    smeared.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 24.0]]).unwrap();
+    smeared.bands = Some(8);
+    smeared.max_iterations = 240;
+    smeared.width_ha = Some(0.00025);
+    let mut fixed = smeared.clone();
+    fixed.smearing = Some(Smearing::Fixed);
+    fixed.width_ha = None;
+    let solve = |draft| {
+        run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, _| {},
+        )
+        .unwrap()
+    };
+    let (smeared, fixed) = (solve(smeared), solve(fixed));
+    let (smeared, fixed) = (smeared.scf().unwrap(), fixed.scf().unwrap());
+    assert!(
+        smeared.steps < fixed.steps,
+        "{} vs {}",
+        smeared.steps,
+        fixed.steps
+    );
+    let gap = (smeared.energies.free_ha() - fixed.energies.free_ha()).abs();
+    assert!(gap < 1e-9, "free energy difference {gap:e}");
+}

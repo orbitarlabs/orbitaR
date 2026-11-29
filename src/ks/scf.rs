@@ -1,5 +1,6 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
+use super::mixer::MIXING_DAMPING;
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
@@ -131,6 +132,16 @@ pub(super) fn ground_state(
     };
     let (_, mixing): (Vec<f64>, Vec<Weight>) = crystal.components(&input).into_iter().unzip();
     let mut mixer = Mixer::damped(&mixing);
+    let valence = (crystal.electrons / 2.0) as usize;
+    let can_use_ldos = smearing == Smearing::FermiDirac
+        && crystal.spins == 1
+        && input.kinetic.is_none()
+        && valence > 0
+        && crystal.electrons == 2.0 * valence as f64
+        && mixing
+            .iter()
+            .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
+    let mut use_ldos = None;
     let values = |d: &Density| -> Vec<f64> {
         (crystal.components(d).into_iter())
             .map(|(v, _)| v)
@@ -258,6 +269,17 @@ pub(super) fn ground_state(
             return Ok((ground, next));
         }
         let added = grown - reported;
+        let ldos = if added == 0
+            && can_use_ldos
+            && valence < reported
+            && *use_ldos.get_or_insert_with(|| has_band_gap(&eigenvalues[0], valence, width))
+        {
+            on(pool.as_ref(), || {
+                crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, width)
+            })
+        } else {
+            None
+        };
         if added == 0 {
             smallest = smallest.min(change.0);
             tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest).clamp(
@@ -277,7 +299,15 @@ pub(super) fn ground_state(
             continue;
         }
         input = on(pool.as_ref(), || {
-            crystal.density(&mixer.next(&values(&input), &values(&output)))
+            let (x, y) = (values(&input), values(&output));
+            let damped = ldos
+                .as_deref()
+                .and_then(|l| crystal.ldos_residual(l, &x, &y));
+            let mixed = match damped {
+                Some(damped) => mixer.next_damped(&x, damped),
+                None => mixer.next(&x, &y),
+            };
+            crystal.density(&mixed)
         });
     }
     let changes = [
@@ -309,6 +339,15 @@ pub(super) fn ground_state(
         unmet.join(", ")
     );
     Err(Failure::Unconverged(message))
+}
+
+fn has_band_gap(bands: &[Vec<f64>], valence: usize, width: f64) -> bool {
+    const MINIMUM_GAP_IN_SMEARING_WIDTHS: f64 = 6.0;
+    let (occupied, empty) = bands.iter().fold(
+        (f64::NEG_INFINITY, f64::INFINITY),
+        |(occupied, empty), k| (occupied.max(k[valence - 1]), empty.min(k[valence])),
+    );
+    empty - occupied > MINIMUM_GAP_IN_SMEARING_WIDTHS * width
 }
 
 fn pool(threads: NonZeroUsize) -> Result<Option<Pool>, String> {
