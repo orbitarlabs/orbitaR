@@ -544,7 +544,22 @@ fn a_held_out_variant_beyond_the_generators_is_keyed_to_the_bytes_of_its_paired_
         serde_json::from_str::<Value>(&text).unwrap()
     };
     let first = pilot(&root, None);
-    let variant = (first["speed"].as_array().unwrap().iter())
+    let blocks = rivals(&first);
+    for (input, text) in [("input", INPUT), ("held-out-input", beyond.as_str())] {
+        for code in ["qe", "abinit"] {
+            let block = blocks
+                .iter()
+                .find(|b| b["code"] == code && b["input"] == input)
+                .unwrap_or_else(|| panic!("missing {code} block for {input}: {first}"));
+            assert_eq!(
+                block["reuse_key"]["identity"]["input_sha256"],
+                sha256(text),
+                "{code} {input}"
+            );
+        }
+    }
+    let variant = blocks
+        .into_iter()
         .find(|b| b["code"] == "qe" && b["input"] == "held-out-input")
         .unwrap();
     let identity = &variant["reuse_key"]["identity"];
@@ -554,7 +569,7 @@ fn a_held_out_variant_beyond_the_generators_is_keyed_to_the_bytes_of_its_paired_
         "{identity}"
     );
     assert!(identity["base"].is_null(), "{identity}");
-    assert!(identity["paired_sha256"].is_string(), "{identity}");
+    assert_eq!(identity["paired_sha256"], sha256(INPUT), "{identity}");
     kept(&root, &earlier, "1_a.json");
     write(
         &root,
@@ -631,6 +646,11 @@ fn file_sha256(path: &Path) -> String {
 #[test]
 fn a_fresh_rival_key_names_the_decks_the_runtime_and_the_node_that_its_rival_ran_with() {
     let (root, _) = reusable("reuse-fresh-key");
+    let external_library = root.join("pace/liboutside.so");
+    write(&root, "pace/liboutside.so", "outside the rival install");
+    let external_path_sha256 = super::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+        external_library.as_os_str().as_encoded_bytes(),
+    ));
     let rivals = [("qe", "pw.x", "pw.in"), ("abinit", "abinit", "run.abi")];
     for (code, program, deck) in rivals {
         let kept = root.join(format!("pace/decks-{code}"));
@@ -643,6 +663,16 @@ fn a_fresh_rival_key_names_the_decks_the_runtime_and_the_node_that_its_rival_ran
                 "cp {deck} \"$(mktemp '{}/deck.XXXXXX')\"\n{}",
                 kept.display(),
                 body.trim_start_matches("#!/bin/sh\n")
+            ),
+        );
+        let ldd = root.join(format!("rivals/{code}/bin/ldd"));
+        let body = std::fs::read_to_string(&ldd).unwrap();
+        script(
+            &ldd,
+            &format!(
+                "{}\nprintf '\\tliboutside.so => %s (0x0000)\\n' '{}'",
+                body.trim_start_matches("#!/bin/sh\n"),
+                external_library.display()
             ),
         );
     }
@@ -690,6 +720,10 @@ fn a_fresh_rival_key_names_the_decks_the_runtime_and_the_node_that_its_rival_ran
         runtime.insert(
             format!("<rivals>/{code}/lib/libfake.so"),
             json!(sha256("build 1")),
+        );
+        runtime.insert(
+            format!("outside the rivals and the system: path sha256 {external_path_sha256}"),
+            json!(file_sha256(&external_library)),
         );
         assert_eq!(key["runtime"], Value::Object(runtime), "{code}");
         assert_eq!(key["identity"]["variant"], "a case input", "{key}");
