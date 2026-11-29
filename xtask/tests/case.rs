@@ -345,24 +345,25 @@ fn the_contributing_example_of_why_names_values_of_its_case() {
 
 #[test]
 fn the_size_series_case_may_turn_active_once_a_claim_run_passes() {
-    let series = include_str!("../../benchmarks/12_memory_scaling/case.toml");
-    let active = series.replace("status = \"planned\"", "status = \"active\"");
-    assert_ne!(active, series);
-    let with_input = |name: &str, case_toml: &str| {
+    let mut series: toml::Table =
+        toml::from_str(include_str!("../../benchmarks/12_memory_scaling/case.toml")).unwrap();
+    series["case"]["status"] = "active".into();
+    let with_input = |name: &str, manifest: &toml::Table| {
+        let case_toml = toml::to_string(manifest).unwrap();
         let files = [
-            ("benchmarks/1_a/case.toml", case_toml),
+            ("benchmarks/1_a/case.toml", case_toml.as_str()),
             (INPUT_TOML, "schema = 1\n"),
         ];
         lever(&["layout"], &tree(name, &files))
     };
-    let found = with_input("case-series", &active);
+    let found = with_input("case-series", &series);
     let scaffold = |f: &String| {
         f.contains("tests/benchmarks/1_a/case.rs") || f.contains("tests/benchmarks.rs lacks")
     };
     assert!(found.iter().all(scaffold), "{found:?}");
-    let without = active.replace("rivals = [\"qe\", \"abinit\"]\n", "");
+    series["case"].as_table_mut().unwrap().remove("rivals");
     assert!(has(
-        &with_input("case-series-alone", &without),
+        &with_input("case-series-alone", &series),
         "an active memory claim needs rivals"
     ));
 }
