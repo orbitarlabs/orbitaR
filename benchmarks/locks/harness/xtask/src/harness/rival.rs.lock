@@ -1,3 +1,3 @@
-sha256 = "45105ed0bd06fda66d205c783f5b232fe4df5d225dc24e5272caedc625f3a237"
-reviewer = "captain-after-review-d0f9a67"
-reason = "rival-reuse (#30) merged with integration-2 at 1e9485b, whose harness rows are reviewed (captain after the merge check of 2c0d1a3); on top of #30's reviewed reuse (captain after codex-review-pr30-tail), b91af5c awaits review: tests pin a fresh rival key to the decks its rival ran (a V2 deck for ABINIT alone), the runtime files its PATH and loader resolve, the case-input variant, the node's memory and cgroup limits and its own invocation; orbitaR blocks carry no V2 energy, pressure or reuse key; a library the rival's loader cannot find keeps that rival from reuse; an MPI layout keys mpiexec; Claimant takes the run's own repeats and speed, and the drift guard runs on every lookup, a no-op when nothing was found"
+sha256 = "ecf1030f7c4067317a529a0e4a2e5f1092c7e09828a5e1959d85486bb86d3894"
+reviewer = "captain-after-merge-check-61b43a8+ddce4a9"
+reason = "Merge main ddce4a9 into rival-reuse: the file equals git's automatic merge of 61b43a8 and ddce4a9 (each side reviewed)"
