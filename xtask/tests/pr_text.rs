@@ -164,6 +164,52 @@ fn an_html_pre_block_cannot_supply_testing() {
 }
 
 #[test]
+fn a_list_item_heading_cannot_supply_testing() {
+    let body = BODY.replace("## Testing", "\n- x\n\n  ## Testing\n");
+    assert_eq!(
+        pr_text(&repository("list-heading", &body)),
+        ["pr-text: PR body: missing ## Testing heading"]
+    );
+}
+
+#[test]
+fn a_quoted_heading_cannot_end_notes_for_reviewers() {
+    let body = BODY
+        .replace("## Testing", "> A quoted note.\n\n## Testing")
+        .replace(
+            "## Notes for reviewers\n",
+            "## Notes for reviewers\n> ## Quoted\n\n",
+        );
+    assert!(pr_text(&repository("quoted-heading", &body)).is_empty());
+}
+
+#[test]
+fn the_template_sections_follow_their_order() {
+    let body = "\
+## Summary
+A change.
+## Notes for reviewers
+- Thresholds changed: none
+- Reviews: pending
+## Key change
+An equation.
+## Testing
+- Run the test.
+## Summary
+";
+    assert_eq!(
+        pr_text(&repository("section-order", body)),
+        [
+            "pr-text: PR body:6: ## Key change is out of template order",
+            "pr-text: PR body:8: ## Testing is out of template order",
+            "pr-text: PR body:10: ## Summary is out of template order",
+        ]
+    );
+    let repeated = BODY.replace("## Testing\n", "## Testing\n## Testing\n");
+    assert!(pr_text(&repository("repeated-testing", &repeated)).is_empty());
+}
+
+#[test]
 fn an_indented_code_block_cannot_supply_the_reviewer_bullets() {
     let body = BODY.replace(
         "- Thresholds changed: none\n- Reviews: pending",
@@ -243,39 +289,42 @@ fn the_first_of_more_than_thirty_prose_lines_is_named() {
     assert_eq!(
         found,
         [format!(
-            "pr-text: PR body:{}: more than 30 non-empty lines outside fenced code blocks",
+            "pr-text: PR body:{}: more than 30 non-empty lines outside code blocks",
             body.lines().count() + 1
         )]
     );
 }
 
 #[test]
-fn the_key_change_diff_names_its_ninth_line_even_if_that_line_is_blank() {
-    let eight = "- before\n+ after\n```\n~~~~\n    ````\n```` junk\n<!-- literal\nline\n";
+fn the_key_change_diff_names_its_sixth_line_even_if_that_line_is_blank() {
+    let five = "- before\n+ after\n```\n~~~~\n    ````\n";
     let (_, testing) = BODY.split_once("## Testing").unwrap();
     let body = |extra| {
         format!(
-            "## Summary\nChange a rule.\n\n## Key change\n<!-- note -->\n\n  ````diff\n{eight}{extra}  `````\n## Testing{testing}"
+            "## Summary\nChange a rule.\n\n## Key change\n<!-- note -->\n\n  ````diff\n{five}{extra}  `````\n## Testing{testing}"
         )
     };
-    assert!(pr_text(&repository("eight", &body(""))).is_empty());
-    let found = pr_text(&repository("nine", &body("\nline\n")));
+    assert!(pr_text(&repository("five", &body(""))).is_empty());
+    let found = pr_text(&repository(
+        "six",
+        &body("\n```` junk\n<!-- literal\nline\n"),
+    ));
     assert_eq!(
         found,
-        ["pr-text: PR body:16: Key change: more than 8 lines in the diff block"]
+        ["pr-text: PR body:13: Key change: more than 5 lines in the diff block"]
     );
 }
 
 #[test]
-fn a_diff_nested_in_a_key_change_list_names_its_ninth_line() {
-    let diff = "    payload\n".repeat(9);
+fn a_diff_nested_in_a_key_change_list_names_its_sixth_line() {
+    let diff = "    payload\n".repeat(6);
     let body = BODY.replace(
         "## Testing",
         &format!("## Key change\n\n- Before and after\n\n    ```diff\n{diff}    ```\n\n## Testing"),
     );
     assert_eq!(
         pr_text(&repository("nested-diff", &body)),
-        ["pr-text: PR body:16: Key change: more than 8 lines in the diff block"]
+        ["pr-text: PR body:13: Key change: more than 5 lines in the diff block"]
     );
 }
 
@@ -288,15 +337,15 @@ fn thirty_prose_lines_can_include_a_fence_nested_in_a_list() {
 }
 
 #[test]
-fn a_diff_fence_indented_three_spaces_names_its_ninth_line() {
-    let diff = "   payload\n".repeat(9);
+fn a_diff_fence_indented_three_spaces_names_its_sixth_line() {
+    let diff = "   payload\n".repeat(6);
     let body = BODY.replace(
         "## Testing",
         &format!("## Key change\n\n   ```diff\n{diff}   ```\n\n## Testing"),
     );
     assert_eq!(
         pr_text(&repository("three-space-diff", &body)),
-        ["pr-text: PR body:14: Key change: more than 8 lines in the diff block"]
+        ["pr-text: PR body:11: Key change: more than 5 lines in the diff block"]
     );
 }
 
