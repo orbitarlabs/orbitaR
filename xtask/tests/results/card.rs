@@ -89,8 +89,8 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
             ">MEMORY</text>",
             ">2.00×</text>",
             ">less peak memory than QE</text>",
-            ">case 5 cells</text>",
-            ">geometric mean R over 4 of 5 cells</text>",
+            ">geometric mean R (rounded down)</text>",
+            ">over 4 of 5 cells in case 5</text>",
             ">2.09×</text>",
             ">one representative cell: b</text>",
             "least summed |log ratio − log R| over the rivals;",
@@ -105,11 +105,12 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
         scaling,
         &[
             ">SCALABILITY</text>",
-            ">8.03×</text>",
+            ">8.02×</text>",
             ">faster than QE at 128 atoms</text>",
             ">3.00×</text>",
             ">faster than ABINIT at 128 atoms</text>",
-            ">median T(δ) of d</text>",
+            ">ratio (rounded down)</text>",
+            ">from median T(δ) of d</text>",
             ">N^1.85</text>",
             ">least squares over 2–128 atoms</text>",
             ">QE α 2.15 over 2–128 atoms</text>",
@@ -188,15 +189,25 @@ fn a_long_skip_reason_wraps_inside_the_card_and_the_footer_uses_recorded_threads
         .as_table_mut()
         .unwrap();
     claim.remove("versus");
-    let reason = "W".repeat(149);
+    let wide = "W".repeat(149);
+    let digits = "8".repeat(96);
+    let narrow = format!("{} {}", "fitted".repeat(19), "i".repeat(35));
+    let capitals = "B".repeat(86);
+    let reason = format!("{wide} {narrow} {capitals} fin {digits} tail");
+    let skips: String = ["abinit", "qe"]
+        .into_iter()
+        .map(|code| {
+            format!(
+                "[[rows]]\ncode = \"{code}\"\ninput = \"Si128\"\natoms = 128\nkind = \"skipped\"\nreason = \"{reason}\"\n"
+            )
+        })
+        .collect();
     claim.insert(
         "skip".into(),
-        toml::from_str::<toml::Table>(&format!(
-            "[[rows]]\ncode = \"abinit\"\ninput = \"Si128\"\natoms = 128\nkind = \"skipped\"\nreason = \"{reason}\"\n"
-        ))
-        .unwrap()
-        .remove("rows")
-        .unwrap(),
+        toml::from_str::<toml::Table>(&skips)
+            .unwrap()
+            .remove("rows")
+            .unwrap(),
     );
     write(
         &root,
@@ -215,13 +226,16 @@ fn a_long_skip_reason_wraps_inside_the_card_and_the_footer_uses_recorded_threads
             .collect();
         let captions: Vec<_> = footer.iter().map(|n| n.text().unwrap()).collect();
         assert!(captions[0].starts_with("8 threads on AMD EPYC 9645 96-Core Processor"));
-        assert!(captions.contains(&"not timed: ABINIT Si128 (128 atoms), skipped:"));
-        assert_eq!(captions.concat().matches('W').count(), reason.len());
-        assert!(captions.len() > 4, "{captions:?}");
-        for (i, node) in footer.iter().enumerate() {
+        assert!(captions.contains(&"not timed: ABINIT, QE Si128 (128 atoms), skipped:"));
+        assert_eq!(captions.concat().matches('W').count(), wide.len());
+        assert!(captions.contains(&digits.as_str()), "{captions:?}");
+        assert!(captions.contains(&narrow.as_str()), "{captions:?}");
+        assert!(captions.contains(&capitals.as_str()), "{captions:?}");
+        assert!(captions.contains(&"tail"), "{captions:?}");
+        for (node, caption) in footer.iter().zip(captions) {
             let font: f64 = node.attribute("font-size").unwrap().parse().unwrap();
             let y: f64 = node.attribute("y").unwrap().parse().unwrap();
-            assert!(48.0 + font * captions[i].chars().count() as f64 <= width - 48.0);
+            assert!(48.0 + font * caption.matches('W').count() as f64 <= width - 48.0);
             assert!(y + font <= height);
         }
     }
@@ -286,17 +300,17 @@ fn a_bound_just_below_a_hundredth_is_cut_and_never_rounded_up() {
 }
 
 #[test]
-fn a_memory_mean_rounds_to_the_nearest_hundredth() {
+fn a_memory_mean_rounds_down_to_the_hundredth() {
     let close = steady([(8.0, 1_000_000), (48.0, 2_099_000), (32.0, 1_736_000)]);
-    let cards = rendered("cards-rounded-memory", &close, Claims::Memory);
+    let cards = rendered("cards-floor-memory", &close, Claims::Memory);
     for card in &cards[2..4] {
         holds(
             card,
             &[
-                ">2.10×</text>",
-                ">1.74×</text>",
-                ">case 5 cells</text>",
-                ">geometric mean R over 5 of 5 cells</text>",
+                ">2.09×</text>",
+                ">1.73×</text>",
+                ">geometric mean R (rounded down)</text>",
+                ">over 5 of 5 cells in case 5</text>",
             ],
         );
     }
@@ -407,7 +421,7 @@ fn verified_with(name: &str, checks: &[(&str, &str, &str)]) -> (crate::Tree, Str
             .map(|k| format!("\"{}\"", &k[..k.len() - 4]))
             .collect();
         let (phrase, unit) = match number {
-            "9" => ("1 vs 4 threads, bit for bit", ""),
+            "9" => ("2 vs 8 threads", ""),
             "13" => ("forces vs finite differences", "Ha/Bohr"),
             "15" | "22" => ("stress vs finite differences", "Ha/Bohr³"),
             _ => ("F vs ABINIT", "Ha"),
@@ -457,7 +471,7 @@ fn the_verification_card_shows_each_active_check_against_its_bound_and_only_when
             ">worst ≤ 38% of its bound</text>",
             ">All zero</text>",
             ">2 measured differences</text>",
-            ">1 vs 4 threads</text>",
+            ">2 vs 8 threads</text>",
             ">case 9</text>",
             &format!(
                 ">orbitaR at commit {} · verification, separate from accuracy</text>",
@@ -496,12 +510,12 @@ fn pinned(cards: &[String], head: &str) -> Vec<String> {
 const DRAWN_SHA256: [&str; 8] = [
     "speed-light 190a87337919de737f340f22aa1473a8609c695ea69d0b74bb7fa7f5693877c1",
     "speed-dark 0766f7176d7c01c2ce04c2954eb40c5e9a540f19bff7e18d9cb6562bef9b5881",
-    "memory-light 6b4c045d913668e7baaf543f9c55035c73c0b486d10ad41714ce547533f35b91",
-    "memory-dark eb682a64e37693a027bf2e13682b5de53da16d4b826df2d48d10b5d92e92a695",
-    "scaling-light 2d128a6c6705a47d6a370ba9ea04041b83a6ddb30a35815b22b8459cbf06338c",
-    "scaling-dark 52f72c4ada742974639611ca286d61610ae10bd48e2f797e409a1fbe531592f3",
-    "verification-light b6f2df9c7b62be4d889943d0849a4d49b613c61acb5f3826fa0d3cd3e373a9ef",
-    "verification-dark c22ba15b31a9f74ccc537b8df7f693c042240d8c469a4396b5229f33f44a81e7",
+    "memory-light 2044503ee75f9613313ca6d1ba3da9e5c054bc2dafb2c61d9b528727c89e7af4",
+    "memory-dark b8ccb62e80f863ae70b22c94415f62dda8abb426f380a2a02a19c0bba02b2a0f",
+    "scaling-light 17abc732fc0e661d2fe05b4a75a4dac06a32623b09eef8ae36e02f3a018dc69f",
+    "scaling-dark 05003a54743d2bd04c40ca8aa8fe7083bf34b3f900ccab1b4d9275374d6c41a9",
+    "verification-light 1448daee1bd2f5e98e94a4e28977894ea21ccc97f9919d0fa936b4dbc1fe1ec0",
+    "verification-dark fba71f5efbe8fe48fe4f1347dd735e70204b0002f65fde74ade1d93864bbab36",
 ];
 
 const DRAWN: [&str; 8] = [
@@ -696,6 +710,33 @@ fn a_card_whose_finite_bars_are_all_zero_draws_them_at_full_length() {
         ],
     );
     assert!(!memory.contains("NaN"), "{memory}");
+}
+
+#[test]
+fn verification_reserves_two_lines_for_a_caption_with_multiple_commits() {
+    let (root, head) = verified("verification-multiple-commits");
+    let later = commit(&root, "later verification");
+    write(
+        &root,
+        "target/benchmarks/push/9_i.json",
+        &check_record("9_i", &later, CHECKS[1].2, "pass"),
+    );
+    assert!(lever(&["results", "collect"], &root).is_empty());
+    assert!(lever(&["results", "render"], &root).is_empty());
+
+    let mut commits = [&head[..7], &later[..7]];
+    commits.sort_unstable();
+    for card in &cards_of(&root)[6..] {
+        holds(
+            card,
+            &[
+                "width=\"960.0\" height=\"424.0\" viewBox=\"0 0 960.0 424.0\"",
+                &format!(">orbitaR at commits {}</text>", commits.join(", ")),
+                "y=\"384.0\" font-size=\"13.0\" fill=",
+                ">verification, separate from accuracy</text>",
+            ],
+        );
+    }
 }
 
 #[test]

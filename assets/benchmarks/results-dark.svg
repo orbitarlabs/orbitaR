@@ -75,9 +75,9 @@
 <line x1="489.0" y1="252.0" x2="489.0" y2="266.0" stroke="#efefef" stroke-width="2"/>
 <circle cx="463.4" cy="259.0" r="5" fill="#338ced"/>
 <text x="40" y="289.0" font-size="12.5" font-weight="600" fill="#efefef" text-anchor="end">9</text>
-<text x="48" y="289.0" font-size="12.5" fill="#efefef">1 vs 4 threads, bit for bit</text>
+<text x="48" y="289.0" font-size="12.5" fill="#efefef">1 vs 4 threads</text>
 <text x="944.0" y="289.0" font-size="11.5" fill="#0aac23" text-anchor="end">✓ pass</text>
-<text x="340.0" y="289.0" font-size="12" fill="#efefef">bit-identical at 1 and 4 threads</text>
+<text x="340.0" y="289.0" font-size="12" fill="#efefef">All zero</text>
 <text x="40" y="315.0" font-size="12.5" font-weight="600" fill="#efefef" text-anchor="end">10</text>
 <text x="48" y="315.0" font-size="12.5" fill="#efefef">ACWF subset vs ABINIT, same datasets</text>
 <text x="944.0" y="315.0" font-size="11.5" fill="#9c9c9c" text-anchor="end">no record</text>

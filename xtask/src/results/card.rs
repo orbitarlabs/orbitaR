@@ -22,6 +22,7 @@ pub(super) const CARDS: [&str; 8] = [
 
 const WIDTH: f64 = 960.0;
 const PAD: f64 = 48.0;
+const CAPTION_WIDTH: f64 = WIDTH - 2.0 * PAD;
 const CAPTION_SIZE: f64 = 13.0;
 const CAPTION_STEP: f64 = 20.0;
 
@@ -102,14 +103,6 @@ fn lower_bound(x: f64) -> String {
         .take(2)
         .collect();
     format!("{whole}.{digits}")
-}
-
-fn rounded(x: f64) -> String {
-    if x.is_infinite() {
-        "∞".into()
-    } else {
-        format!("{x:.2}")
-    }
 }
 
 fn cells(n: usize) -> String {
@@ -298,7 +291,6 @@ struct Hero {
 }
 
 fn wrap_caption(mut line: &str) -> impl Iterator<Item = &str> {
-    let columns = ((WIDTH - 2.0 * PAD) / CAPTION_SIZE) as usize;
     std::iter::from_fn(move || {
         line = line.trim_start();
         if line.is_empty() {
@@ -306,8 +298,21 @@ fn wrap_caption(mut line: &str) -> impl Iterator<Item = &str> {
         }
         let end = line
             .char_indices()
-            .nth(columns)
-            .map_or(line.len(), |(i, c)| {
+            .scan(0.0, |used, (i, c)| {
+                *used += match c {
+                    ' ' | '.' | ',' | ':' | ';' | '!' | '\'' | 'i' | 'l' | 'I' | 'j' | 't'
+                    | 'f' | 'r' | '|' => 5.0,
+                    'M' | 'W' | 'm' | 'w' | '%' | '@' => CAPTION_SIZE,
+                    'A'..='Z' => 10.0,
+                    '0'..='9' => 9.0,
+                    ' '..='~' => 8.0,
+                    _ => CAPTION_SIZE,
+                };
+                Some((i, c, *used))
+            })
+            .skip(1)
+            .find(|(_, _, used)| *used > CAPTION_WIDTH)
+            .map_or(line.len(), |(i, c, _)| {
                 if c.is_whitespace() {
                     i
                 } else {
@@ -374,15 +379,20 @@ fn caption(
 }
 
 fn omitted(claim: &Claim, memory: bool) -> Vec<String> {
-    let mut lines: Vec<String> = (claim.skip.iter())
-        .map(|s| {
+    let mut skips = BTreeMap::<_, Vec<_>>::new();
+    for s in &claim.skip {
+        skips
+            .entry((&s.input, s.atoms, s.kind.name(), &s.reason))
+            .or_default()
+            .push(named(&s.code));
+    }
+    let mut lines: Vec<String> = skips
+        .into_iter()
+        .map(|((input, atoms, kind, reason), codes)| {
             format!(
-                "not timed: {} {} ({} atoms), {}: {}",
-                named(&s.code),
-                stem(&s.input),
-                s.atoms,
-                s.kind.name(),
-                s.reason
+                "not timed: {} {} ({atoms} atoms), {kind}: {reason}",
+                codes.join(", "),
+                stem(input)
             )
         })
         .collect();
@@ -480,12 +490,12 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
                 note: format!("95% CI lower bound (rounded down) · {over}"),
             },
             Metric::Memory => Hero {
-                big: format!("{}×", rounded(v.r)),
+                big: format!("{}×", lower_bound(v.r)),
                 line: format!("less peak memory than {}", named(&v.rival)),
                 note: format!(
-                    "case {} cells · geometric mean R over {n} of {}",
-                    row.number,
-                    cells(all)
+                    "geometric mean R (rounded down) · over {n} of {} in case {}",
+                    cells(all),
+                    row.number
                 ),
             },
         });
@@ -650,12 +660,12 @@ fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
         };
         let ratio = theirs / mine;
         heroes.push(Hero {
-            big: format!("{}×", rounded(ratio)),
+            big: format!("{}×", lower_bound(ratio)),
             line: match ratio > 1.0 {
                 true => format!("faster than {name} at {largest} atoms"),
                 false => format!("{name} time ÷ orbitaR time at {largest} atoms"),
             },
-            note: format!("median T(δ) of {}", stem(input)),
+            note: format!("ratio (rounded down) · from median T(δ) of {}", stem(input)),
         });
     }
     heroes.push(Hero {
@@ -891,7 +901,7 @@ fn verification(rows: &[Row]) -> Option<Verification> {
                     big: "All zero".into(),
                     label: [
                         format!("{} measured differences", row.metrics.len()),
-                        "1 vs 4 threads".into(),
+                        row.what.clone(),
                     ],
                     note: format!("case {case}"),
                 }
@@ -908,11 +918,16 @@ impl Card for Verification {
         const TOP: f64 = 152.0;
         const TILE: f64 = 168.0;
         const GAP: f64 = 16.0;
-        let caption = format!(
-            "orbitaR at commit {} · verification, separate from accuracy",
-            self.commits.join(", ")
-        );
-        let lines: Vec<&str> = wrap_caption(&caption).collect();
+        let caption = match self.commits.as_slice() {
+            [commit] => {
+                format!("orbitaR at commit {commit} · verification, separate from accuracy")
+            }
+            commits => format!(
+                "orbitaR at commits {}\nverification, separate from accuracy",
+                commits.join(", ")
+            ),
+        };
+        let lines: Vec<&str> = caption.lines().flat_map(wrap_caption).collect();
         let height = TOP + TILE + 64.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
         svg.head(
