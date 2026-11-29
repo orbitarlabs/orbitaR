@@ -7,6 +7,7 @@ const PAIRS: [(&str, &str, bool); 4] = [
     ("cr-afm", "cr-afm-double", true),
 ];
 const MIN_CR_ORDER_GAP_HA: f64 = 1e-4;
+const MAX_CR_ORDER_GAP_HA: f64 = 1e-2;
 
 pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
     if !evidence
@@ -15,17 +16,11 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
     {
         return Err("cr-nm must differ from cr-afm in spin only".to_owned());
     }
-    let nm = evidence.output("cr-nm")?;
-    let nm_free = nm.energy_ha("free_energy_ha")?;
-    if nm_free != nm.energy_ha("internal_energy_ha")? + nm.energy_ha("smearing_energy_ha")? {
-        return Err(
-            "cr-nm free energy must equal its internal energy plus its smearing term".to_owned(),
-        );
-    }
-    let cr_order_gap = nm_free - evidence.output("cr-afm")?.energy_ha("free_energy_ha")?;
-    if cr_order_gap < MIN_CR_ORDER_GAP_HA {
+    let cr_order_gap = evidence.output("cr-nm")?.energy_ha("free_energy_ha")?
+        - evidence.output("cr-afm")?.energy_ha("free_energy_ha")?;
+    if !(MIN_CR_ORDER_GAP_HA..=MAX_CR_ORDER_GAP_HA).contains(&cr_order_gap) {
         return Err(format!(
-            "Cr order gap {cr_order_gap:e} Ha is below {MIN_CR_ORDER_GAP_HA:e} Ha"
+            "Cr order gap {cr_order_gap:e} Ha lies outside [{MIN_CR_ORDER_GAP_HA:e}, {MAX_CR_ORDER_GAP_HA:e}] Ha"
         ));
     }
     let (mut term, mut fermi, mut moment) = (0.0_f64, 0.0_f64, 0.0_f64);

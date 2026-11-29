@@ -10,14 +10,13 @@ fermi_level_difference_ha_max = 2e-11
 magnetization_difference_bohr_magneton_max = 5e-10
 
 [why]
-reference = "The engine is its own reference, so the cutoffs sit below the JTH hints."
+reference = "the engine is its own reference, so the cutoffs sit below the JTH hints"
 inputs = """\
-Both FFT grids double along a1 for every pair. Each folded mesh holds the same plane waves as its primitive mesh. \
+both FFT grids double along a1 for every pair. Each folded mesh holds the same plane waves as its primitive mesh. \
 Si and Fe fold 4×4×4 to 2×4×4. The Fe inputs run at energy_tolerance_ha 1e-10: at 1e-9, a rotated rerun moved an Fe \
 output past the harness's 1e-10 bound. Rocksalt MgO folds 2×1×1 to Γ. Expanded bcc Cr folds 2×2×2 to 1×2×2. The \
-Cr magnetic cell starts from opposite moments. The control uses the same cell with no spin polarization. Its free \
-energy must equal its internal energy plus its smearing term. The magnetic state must lie at least 1e-4 Ha below \
-the control. The measured gap was 9.77e-4 Ha."""
+Cr magnetic cell starts from opposite moments. The control uses the same cell with no spin polarization. The \
+1e-4 to 1e-2 Ha order window leaves about a factor of ten on either side of the 9.77e-4 Ha record"""
 tolerance = "terms and magnetization: no derived bound; a margin over the records"
 fermi_level_difference_ha_max = """\
 each SCF stops at ‖Δñ‖ < 1e-11, where each E_F lies within 0.54 × 1e-11 Ha of its fixed point (tests/ks/scf.rs \
