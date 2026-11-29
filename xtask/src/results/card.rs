@@ -1,9 +1,13 @@
 use super::{
     Outcome, Row,
     claim::{Claim, ORBITAR, Pair, Point, Series, Versus},
-    escaped, log10, px,
+    escaped, log10, px, sha256,
 };
-use std::{collections::BTreeSet, fmt::Write as _};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
 pub(super) const CARDS: [&str; 8] = [
     "assets/benchmarks/card-speed-light.svg",
@@ -18,6 +22,9 @@ pub(super) const CARDS: [&str; 8] = [
 
 const WIDTH: f64 = 960.0;
 const PAD: f64 = 48.0;
+const CAPTION_WIDTH: f64 = WIDTH - 2.0 * PAD;
+const CAPTION_SIZE: f64 = 13.0;
+const CAPTION_STEP: f64 = 20.0;
 
 type Colour = [&'static str; 2];
 
@@ -61,7 +68,10 @@ fn named(code: &str) -> String {
     }
 }
 
-pub(super) fn cards(rows: &[Row]) -> Vec<(&'static str, Option<String>)> {
+pub(super) fn cards(
+    rows: &[Row],
+    records: &BTreeMap<String, String>,
+) -> Vec<(&'static str, Option<String>)> {
     let drawn: [Option<Box<dyn Card + '_>>; 4] = [
         bars(rows, Metric::Speed).map(|c| Box::new(c) as Box<dyn Card>),
         bars(rows, Metric::Memory).map(|c| Box::new(c) as Box<dyn Card>),
@@ -71,17 +81,17 @@ pub(super) fn cards(rows: &[Row]) -> Vec<(&'static str, Option<String>)> {
     let mut out = Vec::new();
     for (paths, card) in CARDS.chunks(2).zip(drawn) {
         for (theme, path) in paths.iter().enumerate() {
-            out.push((*path, card.as_ref().map(|c| c.draw(theme))));
+            out.push((*path, card.as_ref().map(|c| c.draw(theme, records))));
         }
     }
     out
 }
 
 trait Card {
-    fn draw(&self, theme: usize) -> String;
+    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String;
 }
 
-fn cut(x: f64) -> String {
+fn lower_bound(x: f64) -> String {
     if x.is_infinite() {
         return "∞".into();
     }
@@ -233,19 +243,13 @@ impl Svg {
         let width = (WIDTH - 2.0 * PAD) / heroes.len().max(3) as f64;
         for (i, h) in heroes.iter().enumerate() {
             let x = PAD + width * i as f64;
-            let power = match h.power.is_empty() {
-                true => String::new(),
-                false => format!(
-                    "<tspan dy=\"-22\" font-size=\"30\">{}</tspan>",
-                    escaped(&h.power)
-                ),
-            };
-            let _ = writeln!(
-                self.out,
-                "<text x=\"{}\" y=\"200.0\" font-size=\"52.0\" font-weight=\"700\" fill=\"{}\">{}{power}</text>",
-                px(x),
-                PALETTE.orbitar[self.theme],
-                escaped(&h.big)
+            self.text(
+                x,
+                200.0,
+                52.0,
+                " font-weight=\"700\"",
+                PALETTE.orbitar,
+                &h.big,
             );
             self.text(
                 x,
@@ -261,9 +265,16 @@ impl Svg {
         }
     }
 
-    fn caption(&mut self, y: f64, lines: &[String]) {
+    fn caption(&mut self, y: f64, lines: &[&str]) {
         for (i, line) in lines.iter().enumerate() {
-            self.text(PAD, y + 20.0 * i as f64, 13.0, "", PALETTE.muted, line);
+            self.text(
+                PAD,
+                y + CAPTION_STEP * i as f64,
+                CAPTION_SIZE,
+                "",
+                PALETTE.muted,
+                line,
+            );
         }
     }
 
@@ -275,44 +286,113 @@ impl Svg {
 
 struct Hero {
     big: String,
-    power: String,
     line: String,
     note: String,
 }
 
-fn caption(row: &Row, claim: &Claim) -> Vec<String> {
-    let threads: BTreeSet<u32> = (claim.versus.iter())
+fn wrap_caption(mut line: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        line = line.trim_start();
+        if line.is_empty() {
+            return None;
+        }
+        let end = line
+            .char_indices()
+            .scan(0.0, |used, (i, c)| {
+                *used += match c {
+                    ' ' | '.' | ',' | ':' | ';' | '!' | '\'' | 'i' | 'l' | 'I' | 'j' | 't'
+                    | 'f' | 'r' | '|' => 5.0,
+                    'M' | 'W' | 'm' | 'w' | '%' | '@' => CAPTION_SIZE,
+                    'A'..='Z' => 10.0,
+                    '0'..='9' => 9.0,
+                    ' '..='~' => 8.0,
+                    _ => CAPTION_SIZE,
+                };
+                Some((i, c, *used))
+            })
+            .skip(1)
+            .find(|(_, _, used)| *used > CAPTION_WIDTH)
+            .map_or(line.len(), |(i, c, _)| {
+                if c.is_whitespace() {
+                    i
+                } else {
+                    line[..i].rfind(char::is_whitespace).unwrap_or(i)
+                }
+            });
+        let (part, rest) = line.split_at(end);
+        line = rest;
+        Some(part.trim_end())
+    })
+}
+
+fn recorded_threads(row: &Row, records: &BTreeMap<String, String>) -> Option<BTreeSet<u32>> {
+    let line = records.get(&row.id)?;
+    if row.record_sha256.as_ref()? != &sha256(line) {
+        return None;
+    }
+    let record: Value = serde_json::from_str(line).ok()?;
+    Some(
+        (record["speed"].as_array()?.iter())
+            .filter_map(|block| u32::try_from(block["threads"].as_u64()?).ok())
+            .collect(),
+    )
+}
+
+fn caption(
+    row: &Row,
+    claim: &Claim,
+    memory: bool,
+    records: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut threads: BTreeSet<u32> = (claim.versus.iter())
         .flat_map(|v| v.pairs.iter().map(|p| p.threads))
         .collect();
-    let list: Vec<String> = threads.iter().map(u32::to_string).collect();
-    let cores = match list.is_empty() {
-        true => String::new(),
-        false => format!("{} cores, ", list.join(", ")),
-    };
+    if threads.is_empty() {
+        threads = recorded_threads(row, records).unwrap_or_default();
+    }
     let node = claim.cpu().unwrap_or("");
+    let list: Vec<String> = threads.iter().map(u32::to_string).collect();
+    let platform = if list.is_empty() {
+        node.to_owned()
+    } else {
+        format!("{} threads on {node}", list.join(", "))
+    };
     let commit = row.commit.as_deref().map_or("", |c| &c[..7]);
-    let mut builds = vec![format!("case {} · orbitaR at commit {commit}", row.number)];
+    let mut lines = vec![
+        format!("{platform} · one node"),
+        format!(
+            "case {} · orbitaR at commit {commit} · same accuracy target",
+            row.number
+        ),
+    ];
+    let mut builds = Vec::new();
     for v in &claim.versus {
         if let Ok((version, build)) = claim.package(&v.rival) {
             builds.push(format!("{} {version} ({build})", named(&v.rival)));
         }
     }
-    vec![
-        format!("{cores}one node, same accuracy target · {node}"),
-        builds.join(" · "),
-    ]
+    if !builds.is_empty() {
+        lines.push(builds.join(" · "));
+    }
+    lines.extend(omitted(claim, memory));
+    lines
 }
 
 fn omitted(claim: &Claim, memory: bool) -> Vec<String> {
-    let mut lines: Vec<String> = (claim.skip.iter())
-        .map(|s| {
+    let mut skips = BTreeMap::<_, Vec<_>>::new();
+    for s in &claim.skip {
+        skips
+            .entry((&s.input, s.atoms, s.kind.name(), &s.reason))
+            .or_default()
+            .push(named(&s.code));
+    }
+    let mut lines: Vec<String> = skips
+        .into_iter()
+        .map(|((input, atoms, kind, reason), codes)| {
             format!(
-                "not timed: {} {} ({} atoms), {}: {}",
-                named(&s.code),
-                stem(&s.input),
-                s.atoms,
-                s.kind.name(),
-                s.reason
+                "not timed: {} {} ({atoms} atoms), {kind}: {reason}",
+                codes.join(", "),
+                stem(input)
             )
         })
         .collect();
@@ -320,7 +400,7 @@ fn omitted(claim: &Claim, memory: bool) -> Vec<String> {
         for v in &claim.versus {
             for p in v.pairs.iter().filter(|p| !p.in_r) {
                 lines.push(format!(
-                    "not in R against {}: {}, its runs are too short for a peak Pss reading",
+                    "not in R against {}: {}, too short to sample peak Pss",
                     named(&v.rival),
                     stem(&p.input)
                 ));
@@ -405,16 +485,18 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
         let over = format!("geometric mean over {n} of {}", cells(all));
         heroes.push(match metric {
             Metric::Speed => Hero {
-                big: format!("≥ {}×", cut(v.g_ci[0])),
-                power: String::new(),
+                big: format!("≥ {}×", lower_bound(v.g_ci[0])),
                 line: format!("faster than {}", named(&v.rival)),
-                note: format!("95% CI lower bound · {over}"),
+                note: format!("95% CI lower bound (rounded down) · {over}"),
             },
             Metric::Memory => Hero {
-                big: format!("{}×", cut(v.r)),
-                power: String::new(),
+                big: format!("{}×", lower_bound(v.r)),
                 line: format!("less peak memory than {}", named(&v.rival)),
-                note: over,
+                note: format!(
+                    "geometric mean R (rounded down) · over {n} of {} in case {}",
+                    cells(all),
+                    row.number
+                ),
             },
         });
     }
@@ -429,18 +511,17 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
 }
 
 impl Card for Bars<'_> {
-    fn draw(&self, theme: usize) -> String {
+    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String {
         const ROW: f64 = 56.0;
         const BAR: f64 = 38.0;
         const TOP: f64 = 358.0;
         const LEFT: f64 = 240.0;
         const LENGTH: f64 = 540.0;
         let memory = matches!(self.metric, Metric::Memory);
-        let lines: Vec<String> = (caption(self.row, self.claim).into_iter())
-            .chain(omitted(self.claim, memory))
-            .collect();
+        let lines = caption(self.row, self.claim, memory, records);
+        let lines: Vec<&str> = lines.iter().flat_map(|s| wrap_caption(s)).collect();
         let bottom = TOP + ROW * self.bars.len() as f64;
-        let height = bottom + 36.0 + 20.0 * lines.len() as f64;
+        let height = bottom + 36.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
         let unit: fn(f64) -> String = match self.metric {
             Metric::Speed => seconds,
@@ -562,13 +643,12 @@ fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
         let name = named(&s.code);
         alphas.push(format!(
             "{name} α {} over {}",
-            exponent(s.t_delta_exponent),
+            exponent(s.t_delta_exponent).unwrap_or_else(|| "none".into()),
             domain(s)
         ));
         let [input] = at_largest[..] else {
             heroes.push(Hero {
                 big: "none".into(),
-                power: String::new(),
                 line: format!("no {name} ratio at {largest} atoms"),
                 note: format!("{} cells share the largest size", at_largest.len()),
             });
@@ -580,19 +660,17 @@ fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
         };
         let ratio = theirs / mine;
         heroes.push(Hero {
-            big: format!("{}×", cut(ratio)),
-            power: String::new(),
+            big: format!("{}×", lower_bound(ratio)),
             line: match ratio > 1.0 {
                 true => format!("faster than {name} at {largest} atoms"),
                 false => format!("{name} time ÷ orbitaR time at {largest} atoms"),
             },
-            note: format!("median T(δ) of {}", stem(input)),
+            note: format!("ratio (rounded down) · from median T(δ) of {}", stem(input)),
         });
     }
     heroes.push(Hero {
-        big: "N".into(),
-        power: exponent(ours.t_delta_exponent),
-        line: "orbitaR time grows as N^α".into(),
+        big: exponent(ours.t_delta_exponent).map_or_else(|| "none".into(), |a| format!("N^{a}")),
+        line: "orbitaR time scaling".into(),
         note: std::iter::once(format!("least squares over {}", domain(ours)))
             .chain(alphas)
             .collect::<Vec<_>>()
@@ -601,11 +679,8 @@ fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
     Some(Scaling { row, claim, heroes })
 }
 
-fn exponent(alpha: f64) -> String {
-    match alpha.is_finite() {
-        true => cut(alpha),
-        false => "none".into(),
-    }
+fn exponent(alpha: f64) -> Option<String> {
+    alpha.is_finite().then(|| format!("{alpha:.2}"))
 }
 
 fn decade(k: f64) -> String {
@@ -616,16 +691,15 @@ fn decade(k: f64) -> String {
 }
 
 impl Card for Scaling<'_> {
-    fn draw(&self, theme: usize) -> String {
+    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String {
         const TOP: f64 = 350.0;
         const PLOT: f64 = 300.0;
         const LEFT: f64 = PAD + 72.0;
         const RIGHT: f64 = WIDTH - PAD - 96.0;
-        let lines: Vec<String> = (caption(self.row, self.claim).into_iter())
-            .chain(omitted(self.claim, false))
-            .collect();
+        let lines = caption(self.row, self.claim, false, records);
+        let lines: Vec<&str> = lines.iter().flat_map(|s| wrap_caption(s)).collect();
         let bottom = TOP + PLOT;
-        let height = bottom + 84.0 + 20.0 * lines.len() as f64;
+        let height = bottom + 84.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
         svg.head(
             "SCALABILITY",
@@ -823,11 +897,13 @@ fn verification(rows: &[Row]) -> Option<Verification> {
                 {
                     return None;
                 }
-                let (first, second) = row.what.split_once(", ").unwrap_or((&row.what, ""));
                 Drawn {
-                    big: "0 bits".into(),
-                    label: [first.to_owned(), second.to_owned()],
-                    note: format!("case {case} · {} quantities, each 0", row.metrics.len()),
+                    big: "All zero".into(),
+                    label: [
+                        format!("{} measured differences", row.metrics.len()),
+                        row.what.clone(),
+                    ],
+                    note: format!("case {case}"),
                 }
             }
         };
@@ -838,11 +914,21 @@ fn verification(rows: &[Row]) -> Option<Verification> {
 }
 
 impl Card for Verification {
-    fn draw(&self, theme: usize) -> String {
+    fn draw(&self, theme: usize, _: &BTreeMap<String, String>) -> String {
         const TOP: f64 = 152.0;
         const TILE: f64 = 168.0;
         const GAP: f64 = 16.0;
-        let height = TOP + TILE + 84.0;
+        let caption = match self.commits.as_slice() {
+            [commit] => {
+                format!("orbitaR at commit {commit} · verification, separate from accuracy")
+            }
+            commits => format!(
+                "orbitaR at commits {}\nverification, separate from accuracy",
+                commits.join(", ")
+            ),
+        };
+        let lines: Vec<&str> = caption.lines().flat_map(wrap_caption).collect();
+        let height = TOP + TILE + 64.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
         svg.head(
             "VERIFICATION",
@@ -884,13 +970,7 @@ impl Card for Verification {
                 );
             }
         }
-        svg.caption(
-            TOP + TILE + 44.0,
-            &[format!(
-                "orbitaR at commit {} · code verification, separate from accuracy",
-                self.commits.join(", ")
-            )],
-        );
+        svg.caption(TOP + TILE + 44.0, &lines);
         svg.end()
     }
 }

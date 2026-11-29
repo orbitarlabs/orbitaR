@@ -249,10 +249,10 @@ headline = true
 [[case]]
 number = 9
 id = "9_thread_invariance"
-what = "1 vs 4 threads, bit for bit"
+what = "1 vs 4 threads"
 unit = ""
 tier = "pr"
-exact = "bit-identical at 1 and 4 threads"
+exact = "All zero"
 run = "nightly"
 outcome = "pass"
 commit = "631c179424c6f79da323426f4b71dff321dc0103"

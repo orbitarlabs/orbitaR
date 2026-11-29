@@ -450,7 +450,7 @@ fn complete(row: &mut Row, what: &What, case: &Case) {
     row.tier = case.tier();
 }
 
-fn derived(root: &Path, rows: &[Row]) -> Findings {
+fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findings {
     let s11 = |e: String| format!("science: S11 {e}");
     let cases = match active(root) {
         Ok(cases) => cases,
@@ -459,10 +459,6 @@ fn derived(root: &Path, rows: &[Row]) -> Findings {
     let whats = match whats(root, &cases) {
         Ok(whats) => whats,
         Err(e) => return e.into_iter().map(s11).collect(),
-    };
-    let lines = match pinned(root) {
-        Ok(lines) => lines,
-        Err(e) => return vec![s11(e)],
     };
     let mut findings = Vec::new();
     let active: Vec<&str> = cases.values().map(|(id, _)| id.as_str()).collect();
@@ -798,14 +794,14 @@ fn write(rows: &[Row]) -> String {
     out
 }
 
-fn rendered(rows: &[Row]) -> Vec<(&'static str, Option<String>)> {
+fn rendered(rows: &[Row], lines: &BTreeMap<String, String>) -> Vec<(&'static str, Option<String>)> {
     [
         (PAGE, Some(page(rows))),
         (LIGHT, Some(chart(rows, &LIGHT_THEME))),
         (DARK, Some(chart(rows, &DARK_THEME))),
     ]
     .into_iter()
-    .chain(card::cards(rows))
+    .chain(card::cards(rows, lines))
     .collect()
 }
 
@@ -819,16 +815,17 @@ pub(crate) fn render(root: &Path) -> Findings {
         }
         Err(e) => return vec![e],
     };
-    let mut findings: Findings = match pinned(root) {
-        Ok(lines) => (lines.iter())
-            .flat_map(|(id, line)| reused_evidence(id, line))
-            .collect(),
-        Err(e) => vec![e],
+    let lines = match pinned(root) {
+        Ok(lines) => lines,
+        Err(e) => return vec![e],
     };
+    let mut findings: Findings = (lines.iter())
+        .filter_map(|(id, line)| reused_evidence(id, line))
+        .collect();
     if !findings.is_empty() {
         return findings;
     }
-    for (path, body) in rendered(&rows) {
+    for (path, body) in rendered(&rows, &lines) {
         let path = root.join(path);
         let done = match body {
             Some(body) => (path.parent().map_or(Ok(()), fs::create_dir_all))
@@ -857,8 +854,12 @@ pub(crate) fn check(root: &Path) -> Findings {
             })
             .collect();
     };
-    let mut findings = derived(root, &rows);
-    for (path, want) in rendered(&rows) {
+    let lines = match pinned(root) {
+        Ok(lines) => lines,
+        Err(e) => return vec![format!("science: S11 {e}")],
+    };
+    let mut findings = derived(root, &rows, &lines);
+    for (path, want) in rendered(&rows, &lines) {
         let Some(want) = want else {
             if exists(path) {
                 findings.push(format!(

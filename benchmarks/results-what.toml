@@ -43,7 +43,7 @@ metric = ["term_difference_ha"]
 unit = "Ha"
 
 [9]
-what = "1 vs 4 threads, bit for bit"
+what = "1 vs 4 threads"
 metric = [
   "term_difference_ha",
   "fermi_level_difference_ha",
@@ -56,7 +56,7 @@ metric = [
   "scf_step_difference",
 ]
 unit = ""
-exact = "bit-identical at 1 and 4 threads"
+exact = "All zero"
 
 [10]
 what = "ACWF subset vs ABINIT, same datasets"
@@ -64,7 +64,7 @@ metric = ["free_energy_error_ev"]
 unit = "eV"
 
 [11]
-what = "F per atom vs ABINIT; speed vs QE"
+what = "F/atom vs ABINIT, speed vs QE and ABINIT"
 metric = ["free_energy_error_ha_per_atom"]
 unit = "Ha/atom"
 

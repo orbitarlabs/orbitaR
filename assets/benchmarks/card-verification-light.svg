@@ -22,10 +22,9 @@
 <text x="504.0" y="280.0" font-size="12.0" fill="#6b6964">cases 13, 15, 22</text>
 <text x="504.0" y="296.0" font-size="12.0" fill="#6b6964">worst ≤ 31% of its bound</text>
 <rect x="708.0" y="152.0" width="204.0" height="168.0" rx="12" fill="none" stroke="#e3dfd5"/>
-<text x="724.0" y="198.0" font-size="24.0" font-weight="700" fill="#bf6038">0 bits</text>
-<text x="724.0" y="232.0" font-size="14.0" fill="#171817">1 vs 4 threads</text>
-<text x="724.0" y="251.0" font-size="14.0" fill="#171817">bit for bit</text>
+<text x="724.0" y="198.0" font-size="24.0" font-weight="700" fill="#bf6038">All zero</text>
+<text x="724.0" y="232.0" font-size="14.0" fill="#171817">9 measured differences</text>
+<text x="724.0" y="251.0" font-size="14.0" fill="#171817">1 vs 4 threads</text>
 <text x="724.0" y="280.0" font-size="12.0" fill="#6b6964">case 9</text>
-<text x="724.0" y="296.0" font-size="12.0" fill="#6b6964">9 quantities, each 0</text>
-<text x="48.0" y="364.0" font-size="13.0" fill="#6b6964">orbitaR at commit 631c179 · code verification, separate from accuracy</text>
+<text x="48.0" y="364.0" font-size="13.0" fill="#6b6964">orbitaR at commit 631c179 · verification, separate from accuracy</text>
 </svg>

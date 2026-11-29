@@ -1,3 +1,3 @@
-sha256 = "61a476e6ef0a8deeb0bd88b6e95aa821aeeb9605ce6d728acea405e4a9fb7377"
-reviewer = "claude-review2-57-9699101"
-reason = "Align the activation rationale, case test and results page with the recorded evidence"
+sha256 = "c939fdf8f7aa60dd14c9e3679ceed46dff68a99c747f7845b92443ab80bbb0cd"
+reviewer = "captain-after-merge-check-ec19760+339038f"
+reason = "Merge main 339038f into activate-11-12: the file equals git's automatic merge of ec19760 and 339038f (each side reviewed)"
