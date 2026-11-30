@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="814.0" viewBox="0 0 960.0 814.0" font-family="system-ui, sans-serif">
+<rect x="0.5" y="0.5" width="959.0" height="813.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
+<text x="48.0" y="56.0" font-size="13.0" font-weight="700" letter-spacing="1.5" fill="#eb965f">SCALABILITY</text>
+<text x="48.0" y="94.0" font-size="30.0" font-weight="650" fill="#f6f4ef">Time as cells grow</text>
+<text x="48.0" y="122.0" font-size="15.0" fill="#a6a39c">median T(δ) per cell size · log–log axes · lower is better</text>
+<text x="48.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">1.05×</text>
+<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">faster than QE at 128 atoms</text>
+<text x="48.0" y="250.0" font-size="13.0" fill="#a6a39c">ratio (rounded down)</text>
+<text x="48.0" y="268.0" font-size="13.0" fill="#a6a39c">from median T(δ) of si128</text>
+<text x="336.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">16.45×</text>
+<text x="336.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">faster than ABINIT at 128 atoms</text>
+<text x="336.0" y="250.0" font-size="13.0" fill="#a6a39c">ratio (rounded down)</text>
+<text x="336.0" y="268.0" font-size="13.0" fill="#a6a39c">from median T(δ) of si128</text>
+<text x="624.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">N^0.94</text>
+<text x="624.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">orbitaR time scaling</text>
+<text x="624.0" y="250.0" font-size="13.0" fill="#a6a39c">least squares over 2–128 atoms</text>
+<text x="624.0" y="268.0" font-size="13.0" fill="#a6a39c">QE α 0.70 over 2–128 atoms</text>
+<text x="624.0" y="286.0" font-size="13.0" fill="#a6a39c">ABINIT α 1.44 over 2–128 atoms</text>
+<line x1="120.0" y1="650.0" x2="816.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="108.0" y="655.0" font-size="13.0" text-anchor="end" fill="#a6a39c">0.1 s</text>
+<line x1="120.0" y1="575.0" x2="816.0" y2="575.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="108.0" y="580.0" font-size="13.0" text-anchor="end" fill="#a6a39c">1 s</text>
+<line x1="120.0" y1="500.0" x2="816.0" y2="500.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="108.0" y="505.0" font-size="13.0" text-anchor="end" fill="#a6a39c">10 s</text>
+<line x1="120.0" y1="425.0" x2="816.0" y2="425.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="108.0" y="430.0" font-size="13.0" text-anchor="end" fill="#a6a39c">100 s</text>
+<line x1="120.0" y1="350.0" x2="816.0" y2="350.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="108.0" y="355.0" font-size="13.0" text-anchor="end" fill="#a6a39c">1000 s</text>
+<line x1="120.0" y1="350.0" x2="120.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="120.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">2</text>
+<line x1="352.0" y1="350.0" x2="352.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="352.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">8</text>
+<line x1="468.0" y1="350.0" x2="468.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="468.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">16</text>
+<line x1="584.0" y1="350.0" x2="584.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="584.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">32</text>
+<line x1="700.0" y1="350.0" x2="700.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="700.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">64</text>
+<line x1="816.0" y1="350.0" x2="816.0" y2="650.0" stroke="#2c2d2f" stroke-width="1.0"/>
+<text x="816.0" y="672.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">128</text>
+<text x="468.0" y="694.0" font-size="13.0" text-anchor="middle" fill="#a6a39c">atoms per cell</text>
+<polyline points="120.0,578.3 352.0,556.0 468.0,541.9 584.0,507.9 700.0,489.0 816.0,450.7" fill="none" stroke="#eb965f" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="120.0" cy="578.3" r="5" fill="#eb965f"/>
+<circle cx="352.0" cy="556.0" r="5" fill="#eb965f"/>
+<circle cx="468.0" cy="541.9" r="5" fill="#eb965f"/>
+<circle cx="584.0" cy="507.9" r="5" fill="#eb965f"/>
+<circle cx="700.0" cy="489.0" r="5" fill="#eb965f"/>
+<circle cx="816.0" cy="450.7" r="5" fill="#eb965f"/>
+<text x="828.0" y="455.7" font-size="15.0" font-weight="600" fill="#eb965f">orbitaR</text>
+<polyline points="120.0,533.4 352.0,520.5 468.0,506.1 584.0,480.4 700.0,451.1 816.0,448.9" fill="none" stroke="#5cbfb3" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="120.0" cy="533.4" r="5" fill="#5cbfb3"/>
+<circle cx="352.0" cy="520.5" r="5" fill="#5cbfb3"/>
+<circle cx="468.0" cy="506.1" r="5" fill="#5cbfb3"/>
+<circle cx="584.0" cy="480.4" r="5" fill="#5cbfb3"/>
+<circle cx="700.0" cy="451.1" r="5" fill="#5cbfb3"/>
+<circle cx="816.0" cy="448.9" r="5" fill="#5cbfb3"/>
+<text x="828.0" y="453.9" font-size="15.0" font-weight="600" fill="#5cbfb3">QE</text>
+<polyline points="120.0,559.5 352.0,528.2 468.0,511.2 584.0,478.1 700.0,422.5 816.0,359.5" fill="none" stroke="#a0a5e3" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="120.0" cy="559.5" r="5" fill="#a0a5e3"/>
+<circle cx="352.0" cy="528.2" r="5" fill="#a0a5e3"/>
+<circle cx="468.0" cy="511.2" r="5" fill="#a0a5e3"/>
+<circle cx="584.0" cy="478.1" r="5" fill="#a0a5e3"/>
+<circle cx="700.0" cy="422.5" r="5" fill="#a0a5e3"/>
+<circle cx="816.0" cy="359.5" r="5" fill="#a0a5e3"/>
+<text x="828.0" y="364.5" font-size="15.0" font-weight="600" fill="#a0a5e3">ABINIT</text>
+<text x="48.0" y="722.0" font-size="13.0" fill="#a6a39c">8 threads on AMD EPYC 9645 96-Core Processor · one node</text>
+<text x="48.0" y="742.0" font-size="13.0" fill="#a6a39c">case 12 · orbitaR at commit c25f565</text>
+<text x="48.0" y="762.0" font-size="13.0" fill="#a6a39c">δ = 0.1 meV/atom from converged energy · accuracy targets of 1 meV/atom on E(V₁)−E(V₂), 0.1 GPa on pressure</text>
+<text x="48.0" y="782.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
+</svg>

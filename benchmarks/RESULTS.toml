@@ -581,7 +581,357 @@ id = "12_memory_scaling"
 what = "Si 2 to 128 vs QE, ABINIT: terms, T, Pss"
 unit = "Ha"
 tier = "claim"
-outcome = "no record"
+run = "claim"
+outcome = "pass"
+commit = "c25f565d6b1cf72ea239f5189bd42ff1beda6708"
+engine_sha256 = "ff4affd18b017ea07efc5f3074ee8565e611bfc2a9e7c38be97e29e9524cec94"
+record_sha256 = "c9200518f900ad263847155589ea23e3ee351f1e4c63ecf5d0b39cb23285060e"
+
+[[case.metric]]
+name = "fermi_level_difference_ha"
+bound = "max"
+limit = 2e-11
+measured = 4.777012119205892e-13
+ratio = 2.388506059602946e-2
+
+[[case.metric]]
+name = "term_difference_ha_per_cell"
+bound = "max"
+limit = 1e-11
+measured = 7.451816941284051e-13
+ratio = 7.451816941284051e-2
+headline = true
+
+[[case.claim.versus]]
+rival = "qe"
+g = 2.527477121491316e0
+g_ci = [2.458770739490344e0, 2.590879173159568e0]
+r = 1.4400113999922917e0
+
+[[case.claim.versus.pair]]
+input = "input"
+threads = 8
+t_delta_s_rival = 3.589527094e0
+t_delta_s_orbitar = 9.036603190000001e-1
+peak_pss_bytes_rival = 2.4052224e8
+peak_pss_bytes_orbitar = 2.35470848e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si128"
+threads = 8
+t_delta_s_rival = 4.8026828544e1
+t_delta_s_orbitar = 4.5388700453e1
+peak_pss_bytes_rival = 4.480466944e9
+peak_pss_bytes_orbitar = 3.24837888e9
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si16"
+threads = 8
+t_delta_s_rival = 8.299388975e0
+t_delta_s_orbitar = 2.766484622e0
+peak_pss_bytes_rival = 7.4571776e8
+peak_pss_bytes_orbitar = 4.6783488e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si32"
+threads = 8
+t_delta_s_rival = 1.8226843721e1
+t_delta_s_orbitar = 7.850118354e0
+peak_pss_bytes_rival = 1.464059904e9
+peak_pss_bytes_orbitar = 8.46022656e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si64"
+threads = 8
+t_delta_s_rival = 4.482411198e1
+t_delta_s_orbitar = 1.4026419933e1
+peak_pss_bytes_rival = 3.285395456e9
+peak_pss_bytes_orbitar = 1.920421888e9
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si8"
+threads = 8
+t_delta_s_rival = 5.3315899545e0
+t_delta_s_orbitar = 1.7946221119999999e0
+peak_pss_bytes_rival = 4.44187136e8
+peak_pss_bytes_orbitar = 4.06668288e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-si32"
+threads = 8
+t_delta_s_rival = 1.799544839e1
+t_delta_s_orbitar = 7.591401009e0
+peak_pss_bytes_rival = 1.465213952e9
+peak_pss_bytes_orbitar = 8.28685312e8
+in_r = true
+losses = 0
+
+[[case.claim.versus]]
+rival = "abinit"
+g = 3.7480967348118996e0
+g_ci = [3.644325325293752e0, 3.8249169437263535e0]
+r = 1.1020458783101064e0
+
+[[case.claim.versus.pair]]
+input = "input"
+threads = 8
+t_delta_s_rival = 1.611541754e0
+t_delta_s_orbitar = 9.036603190000001e-1
+peak_pss_bytes_rival = 1.9654912e8
+peak_pss_bytes_orbitar = 2.35470848e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si128"
+threads = 8
+t_delta_s_rival = 7.46680245502e2
+t_delta_s_orbitar = 4.5388700453e1
+peak_pss_bytes_rival = 3.642973184e9
+peak_pss_bytes_orbitar = 3.24837888e9
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si16"
+threads = 8
+t_delta_s_rival = 7.095639903e0
+t_delta_s_orbitar = 2.766484622e0
+peak_pss_bytes_rival = 6.21101056e8
+peak_pss_bytes_orbitar = 4.6783488e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si32"
+threads = 8
+t_delta_s_rival = 1.96102717615e1
+t_delta_s_orbitar = 7.850118354e0
+peak_pss_bytes_rival = 1.08016896e9
+peak_pss_bytes_orbitar = 8.46022656e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si64"
+threads = 8
+t_delta_s_rival = 1.0812743723e2
+t_delta_s_orbitar = 1.4026419933e1
+peak_pss_bytes_rival = 1.954695168e9
+peak_pss_bytes_orbitar = 1.920421888e9
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si8"
+threads = 8
+t_delta_s_rival = 4.2099160555e0
+t_delta_s_orbitar = 1.7946221119999999e0
+peak_pss_bytes_rival = 3.81550592e8
+peak_pss_bytes_orbitar = 4.06668288e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-si32"
+threads = 8
+t_delta_s_rival = 2.3206732624e1
+t_delta_s_orbitar = 7.591401009e0
+peak_pss_bytes_rival = 1.079668736e9
+peak_pss_bytes_orbitar = 8.28685312e8
+in_r = true
+losses = 0
+
+[[case.claim.series]]
+code = "orbitar"
+coverage = "full"
+t_delta_exponent = 9.378370653751084e-1
+pss_exponent = 6.424919935371923e-1
+
+[[case.claim.series.point]]
+input = "input"
+atoms = 2
+status = "measured"
+t_delta_s = 9.036603190000001e-1
+peak_pss_bytes = 2.35470848e8
+
+[[case.claim.series.point]]
+input = "si8"
+atoms = 8
+status = "measured"
+t_delta_s = 1.7946221119999999e0
+peak_pss_bytes = 4.06668288e8
+
+[[case.claim.series.point]]
+input = "si16"
+atoms = 16
+status = "measured"
+t_delta_s = 2.766484622e0
+peak_pss_bytes = 4.6783488e8
+
+[[case.claim.series.point]]
+input = "si32"
+atoms = 32
+status = "measured"
+t_delta_s = 7.850118354e0
+peak_pss_bytes = 8.46022656e8
+
+[[case.claim.series.point]]
+input = "si64"
+atoms = 64
+status = "measured"
+t_delta_s = 1.4026419933e1
+peak_pss_bytes = 1.920421888e9
+
+[[case.claim.series.point]]
+input = "si128"
+atoms = 128
+status = "measured"
+t_delta_s = 4.5388700453e1
+peak_pss_bytes = 3.24837888e9
+
+[[case.claim.series]]
+code = "qe"
+coverage = "full"
+t_delta_exponent = 7.04913485408705e-1
+pss_exponent = 7.521913625562394e-1
+
+[[case.claim.series.point]]
+input = "input"
+atoms = 2
+status = "measured"
+t_delta_s = 3.589527094e0
+peak_pss_bytes = 2.4052224e8
+
+[[case.claim.series.point]]
+input = "si8"
+atoms = 8
+status = "measured"
+t_delta_s = 5.3315899545e0
+peak_pss_bytes = 4.44187136e8
+
+[[case.claim.series.point]]
+input = "si16"
+atoms = 16
+status = "measured"
+t_delta_s = 8.299388975e0
+peak_pss_bytes = 7.4571776e8
+
+[[case.claim.series.point]]
+input = "si32"
+atoms = 32
+status = "measured"
+t_delta_s = 1.8226843721e1
+peak_pss_bytes = 1.464059904e9
+
+[[case.claim.series.point]]
+input = "si64"
+atoms = 64
+status = "measured"
+t_delta_s = 4.482411198e1
+peak_pss_bytes = 3.285395456e9
+
+[[case.claim.series.point]]
+input = "si128"
+atoms = 128
+status = "measured"
+t_delta_s = 4.8026828544e1
+peak_pss_bytes = 4.480466944e9
+
+[[case.claim.series]]
+code = "abinit"
+coverage = "full"
+t_delta_exponent = 1.4388325590490336e0
+pss_exponent = 7.099408583973672e-1
+
+[[case.claim.series.point]]
+input = "input"
+atoms = 2
+status = "measured"
+t_delta_s = 1.611541754e0
+peak_pss_bytes = 1.9654912e8
+
+[[case.claim.series.point]]
+input = "si8"
+atoms = 8
+status = "measured"
+t_delta_s = 4.2099160555e0
+peak_pss_bytes = 3.81550592e8
+
+[[case.claim.series.point]]
+input = "si16"
+atoms = 16
+status = "measured"
+t_delta_s = 7.095639903e0
+peak_pss_bytes = 6.21101056e8
+
+[[case.claim.series.point]]
+input = "si32"
+atoms = 32
+status = "measured"
+t_delta_s = 1.96102717615e1
+peak_pss_bytes = 1.08016896e9
+
+[[case.claim.series.point]]
+input = "si64"
+atoms = 64
+status = "measured"
+t_delta_s = 1.0812743723e2
+peak_pss_bytes = 1.954695168e9
+
+[[case.claim.series.point]]
+input = "si128"
+atoms = 128
+status = "measured"
+t_delta_s = 7.46680245502e2
+peak_pss_bytes = 3.642973184e9
+
+[case.claim.node]
+
+[case.claim.node.abinit]
+abinit = "10.0.3 h2b8cb88_2 sha256:d6e50e88abb41ba371118d3ad468665ec00ea8b7256e1e6fc9d23d4e5166f379"
+fftw = "3.3.10 mpi_mpich_h084ba78_11 sha256:2206800d2d50f5f7f25ef8ae30fc96d0be2ad7c70f103350479e2f132bf6ff0b"
+libblas = "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968"
+libopenblas = "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60"
+libxc = "4.3.4 hd8f1df9_4 sha256:3c0a6aa19df8d7c0c803ebc42346ae4354759a5ba51219c23077ef28b41845d8"
+mpich = "4.3.2 h79b1c89_101 sha256:c3f819f0e6986d775140773a840cff2a6c1b6a620f299b2408227a63886c6b16"
+
+[case.claim.node.host]
+core_cpus = ["0", "1", "2", "3", "4", "5", "6", "7"]
+cores = 8
+cpu = "AMD EPYC 9645 96-Core Processor"
+cpus_allowed = "0-7"
+governor = "unknown"
+kernel = "6.8.0-147-generic"
+logical_cpus = 8
+memory_bytes = 16762851328
+microcode = "0xb101058"
+smt = "notsupported"
+
+[case.claim.node.orbitar]
+build = "cargo build --release --locked --package orbitar --bin orbitar"
+
+[case.claim.node.orbitar.profile_release]
+lto = "thin"
+
+[case.claim.node.qe]
+fftw = "3.3.11 nompi_h3b011a4_100 sha256:6fd5d681fba20adaca771f138ac52dbf0a52e0dc2ac31b9ce7406068d102a9a7"
+libblas = "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968"
+libopenblas = "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60"
+openmpi = "5.0.11 hee33aa4_0 sha256:14b0aac9c9253586558fdede5e0ccfaf3a359dd5c702514af642b96e1f3322f0"
+qe = "7.5 h19104ac_2 sha256:4f21a746fcc644d2170caf28e6b620716e993f8a994a9810dce694c49a3f03da"
 
 [[case]]
 number = 13
