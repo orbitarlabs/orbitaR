@@ -4,7 +4,7 @@ use faer::{Col, Mat, Par};
 use std::collections::VecDeque;
 
 const OLDER_RESIDUAL_STEPS: usize = 7;
-const MIXING_DAMPING: f64 = 0.7;
+pub(super) const MIXING_DAMPING: f64 = 0.7;
 const KERKER_SCREENING_LENGTH_BOHR: f64 = 1.0774841;
 const RELATIVE_SINGULAR_VALUE_CUTOFF: f64 = 1e-14;
 
@@ -89,6 +89,11 @@ impl Mixer {
         let damped_residual: Vec<f64> = (0..n)
             .map(|c| self.weights[c].damping * (output[c] - input[c]))
             .collect();
+        self.next_damped(input, damped_residual)
+    }
+
+    pub(super) fn next_damped(&mut self, input: &[f64], damped_residual: Vec<f64>) -> Vec<f64> {
+        let n = self.weights.len();
         if self.history.len() > OLDER_RESIDUAL_STEPS {
             self.history.pop_front();
         }

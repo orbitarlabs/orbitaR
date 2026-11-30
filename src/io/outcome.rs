@@ -40,6 +40,12 @@ pub(super) fn fields(outcome: &Outcome) -> Value {
         if let Some(stress) = &scf.stress_ha_bohr3 {
             map.insert("stress_ha_bohr3".to_owned(), json!(stress));
         }
+        if !outcome.ldos_fallback_steps().is_empty() {
+            map.insert(
+                "ldos_fallback_steps".to_owned(),
+                json!(outcome.ldos_fallback_steps()),
+            );
+        }
     }
     if let (Some(d), Some(map)) = (outcome.discretization(), fields.as_object_mut()) {
         let operations: Vec<Value> = (d.operations.iter())

@@ -211,6 +211,17 @@ fn kerker_damps_long_waves_and_keeps_the_charge() {
     assert!((damping(1e8) - 0.7).abs() < 1e-8);
 }
 
+#[test]
+fn kerker_weights_around_the_crossover_never_equal_half_damping() {
+    let q = 1.0 / (1.0774841_f64 * 1.0774841);
+    let midpoint = q.to_bits();
+    for g2 in (midpoint - 9..=midpoint + 9).map(f64::from_bits) {
+        let damping = Weight::density(g2, 1.0).damping;
+        assert_ne!(damping, 0.5 * 0.7, "g2 = {g2:.17e}");
+        assert_eq!(damping, (0.7 * g2) / (g2 + q), "g2 = {g2:.17e}");
+    }
+}
+
 fn mixed_on_a_diagonal_map(stiffness: &[f64], inputs: &[&[f64]]) -> Vec<f64> {
     let weight = Weight {
         damping: 0.5,
