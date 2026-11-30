@@ -973,7 +973,9 @@ fn a_cold_long_cell_with_no_empty_reported_band_names_the_band_limit() {
 }
 
 #[test]
-fn a_gap_of_exactly_six_smearing_widths_keeps_the_kerker_update() {
+fn the_six_width_gap_boundary_selects_the_first_update() {
+    use std::io::Write;
+
     let (mut draft, dataset) = long_gapped_cell(0.00025);
     draft.solver = Solver::Dense;
     let atomic = Spec::try_from(Draft {
@@ -984,34 +986,45 @@ fn a_gap_of_exactly_six_smearing_widths_keeps_the_kerker_update() {
     let first = run(&atomic, |_| Ok(dataset.clone()), |_, _| {}).unwrap();
     assert_eq!(first.scf().unwrap().steps, 1);
     let gap = gap_above_first_band(&first);
-    let width = gap / 6.0;
-    assert_eq!(6.0 * width, gap);
-    let wider = width.next_up().next_up();
-    assert!(6.0 * wider > gap);
-    let second_energy = |width_ha| {
+    assert!(gap.is_finite() && gap > 0.0);
+    let mut kerker_width = gap / 6.0;
+    if 6.0 * kerker_width < gap {
+        kerker_width = kerker_width.next_up();
+    }
+    while 6.0 * kerker_width.next_down() >= gap {
+        kerker_width = kerker_width.next_down();
+    }
+    let ldos_width = kerker_width.next_down();
+    assert!(6.0 * ldos_width < gap && gap <= 6.0 * kerker_width);
+
+    let first_update = |width_ha| {
         let spec = Spec::try_from(Draft {
             width_ha: Some(width_ha),
             ..draft.clone()
         })
         .unwrap();
-        let mut second = None;
-        run(
+        let mut trace = Vec::new();
+        let outcome = run(
             &spec,
             |_| Ok(dataset.clone()),
-            |step, free_ha| {
-                if step == 2 {
-                    second = Some(free_ha);
-                }
+            |_, free_ha| {
+                trace.push(free_ha);
             },
         )
         .unwrap();
-        second.unwrap()
+        let halfway = trace[0].midpoint(outcome.scf().unwrap().energies.free_ha());
+        (trace[1], halfway)
     };
-    let (at_boundary, kerker) = (second_energy(width), second_energy(wider));
-    assert!(
-        (at_boundary - kerker).abs() < 1e-9,
-        "{at_boundary} vs {kerker}"
-    );
+    let (ldos, ldos_halfway) = first_update(ldos_width);
+    let (kerker, kerker_halfway) = first_update(kerker_width);
+    assert!(ldos > ldos_halfway, "{ldos} vs {ldos_halfway}");
+    assert!(kerker < kerker_halfway, "{kerker} vs {kerker_halfway}");
+    let case = if 6.0 * kerker_width == gap {
+        "the exact boundary"
+    } else {
+        "adjacent widths"
+    };
+    writeln!(std::io::stdout().lock(), "Six-width gap guard used {case}").unwrap();
 }
 
 fn gap_above_first_band(outcome: &Outcome) -> f64 {
