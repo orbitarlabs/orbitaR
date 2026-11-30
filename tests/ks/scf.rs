@@ -1,7 +1,7 @@
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
-use orbitar::model::{Cell, Draft, Solver, Spec};
+use orbitar::model::{Cell, Draft, KPoints, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -952,6 +952,76 @@ fn an_exhausted_ldos_solve_reports_its_kerker_fallback() {
 }
 
 #[test]
+fn a_cold_long_cell_with_no_empty_reported_band_names_the_band_limit() {
+    let (mut draft, dataset) = long_gapped_cell(0.00025);
+    draft.bands = Some(1);
+    let points = (0..15)
+        .map(|i| [f64::from(i) / 320.0, 0.0, 0.0])
+        .chain([[0.5, 0.0, 0.0]])
+        .collect();
+    draft.kpoints = KPoints::list(points).unwrap();
+    let result = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, _| {},
+    );
+    assert!(
+        matches!(&result, Err(Failure::Invalid(message))
+            if message.starts_with("bands.count: the top of 1 bands holds")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_gap_of_exactly_six_smearing_widths_keeps_the_kerker_update() {
+    let (mut draft, dataset) = long_gapped_cell(0.00025);
+    draft.solver = Solver::Dense;
+    let atomic = Spec::try_from(Draft {
+        energy_tolerance_ha: 1e4,
+        ..draft.clone()
+    })
+    .unwrap();
+    let first = run(&atomic, |_| Ok(dataset.clone()), |_, _| {}).unwrap();
+    assert_eq!(first.scf().unwrap().steps, 1);
+    let gap = gap_above_first_band(&first);
+    let width = gap / 6.0;
+    assert_eq!(6.0 * width, gap);
+    let wider = width.next_up().next_up();
+    assert!(6.0 * wider > gap);
+    let second_energy = |width_ha| {
+        let spec = Spec::try_from(Draft {
+            width_ha: Some(width_ha),
+            ..draft.clone()
+        })
+        .unwrap();
+        let mut second = None;
+        run(
+            &spec,
+            |_| Ok(dataset.clone()),
+            |step, free_ha| {
+                if step == 2 {
+                    second = Some(free_ha);
+                }
+            },
+        )
+        .unwrap();
+        second.unwrap()
+    };
+    let (at_boundary, kerker) = (second_energy(width), second_energy(wider));
+    assert!(
+        (at_boundary - kerker).abs() < 1e-9,
+        "{at_boundary} vs {kerker}"
+    );
+}
+
+fn gap_above_first_band(outcome: &Outcome) -> f64 {
+    let bands = &outcome.eigenvalues_ha()[0];
+    let empty = bands.iter().map(|k| k[1]).fold(f64::INFINITY, f64::min);
+    let filled = bands.iter().map(|k| k[0]).fold(f64::NEG_INFINITY, f64::max);
+    empty - filled
+}
+
+#[test]
 fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     let width = 0.015;
     let (mut first, dataset) = long_gapped_cell(width);
@@ -964,14 +1034,10 @@ fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     )
     .unwrap();
     assert_eq!(first.scf().unwrap().steps, 1);
-    let gap = |outcome: &Outcome| {
-        let bands = &outcome.eigenvalues_ha()[0];
-        let empty = bands.iter().map(|k| k[1]).fold(f64::INFINITY, f64::min);
-        let filled = bands.iter().map(|k| k[0]).fold(f64::NEG_INFINITY, f64::max);
-        empty - filled
-    };
     let (cold, trace) = solve_long_gapped_cell(width);
-    assert!(gap(&first) < 6.0 * width && gap(&cold) > 6.0 * width);
+    assert!(
+        gap_above_first_band(&first) < 6.0 * width && gap_above_first_band(&cold) > 6.0 * width
+    );
     let kerker = [
         -25.839_218_570_981_295,
         -22.984_941_525_802_512,
