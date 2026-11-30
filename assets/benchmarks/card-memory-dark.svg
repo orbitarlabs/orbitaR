@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="722.0" viewBox="0 0 960.0 722.0" font-family="system-ui, sans-serif">
-<rect x="0.5" y="0.5" width="959.0" height="721.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="742.0" viewBox="0 0 960.0 742.0" font-family="system-ui, sans-serif">
+<rect x="0.5" y="0.5" width="959.0" height="741.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
 <text x="48.0" y="56.0" font-size="13.0" font-weight="700" letter-spacing="1.5" fill="#eb965f">MEMORY</text>
 <text x="48.0" y="94.0" font-size="30.0" font-weight="650" fill="#f6f4ef">Peak memory at the same accuracy</text>
 <text x="48.0" y="122.0" font-size="15.0" fill="#a6a39c">peak Pss: the median of timed runs · lower is better</text>
@@ -26,11 +26,12 @@
 <rect x="240.0" y="470.0" width="301.7" height="38.0" rx="6.0" fill="#a0a5e3"/>
 <text x="553.7" y="495.0" font-size="17.0" font-weight="600" fill="#f6f4ef">783 MB</text>
 <text x="48.0" y="550.0" font-size="13.0" fill="#a6a39c">8 threads on AMD EPYC 9645 96-Core Processor · one node</text>
-<text x="48.0" y="570.0" font-size="13.0" fill="#a6a39c">case 11 · orbitaR at commit c25f565 · same accuracy target</text>
-<text x="48.0" y="590.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
-<text x="48.0" y="610.0" font-size="13.0" fill="#a6a39c">not timed: QE nio (4 atoms), skipped: no Ni dataset converges NiO in QE (2026-11-06)</text>
-<text x="48.0" y="630.0" font-size="13.0" fill="#a6a39c">not in R against QE: input, too short to sample peak Pss</text>
-<text x="48.0" y="650.0" font-size="13.0" fill="#a6a39c">not in R against QE: held-out-input, too short to sample peak Pss</text>
-<text x="48.0" y="670.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: input, too short to sample peak Pss</text>
-<text x="48.0" y="690.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: held-out-input, too short to sample peak Pss</text>
+<text x="48.0" y="570.0" font-size="13.0" fill="#a6a39c">case 11 · orbitaR at commit c25f565</text>
+<text x="48.0" y="590.0" font-size="13.0" fill="#a6a39c">δ = 0.1 meV/atom from converged energy · accuracy targets of 1 meV/atom on E(V₁)−E(V₂), 0.1 GPa on pressure</text>
+<text x="48.0" y="610.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
+<text x="48.0" y="630.0" font-size="13.0" fill="#a6a39c">not timed: QE nio (4 atoms), skipped: no Ni dataset converges NiO in QE (2026-11-06)</text>
+<text x="48.0" y="650.0" font-size="13.0" fill="#a6a39c">not in R against QE: input, too short to sample peak Pss</text>
+<text x="48.0" y="670.0" font-size="13.0" fill="#a6a39c">not in R against QE: held-out-input, too short to sample peak Pss</text>
+<text x="48.0" y="690.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: input, too short to sample peak Pss</text>
+<text x="48.0" y="710.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: held-out-input, too short to sample peak Pss</text>
 </svg>

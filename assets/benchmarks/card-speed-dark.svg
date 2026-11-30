@@ -1,16 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="642.0" viewBox="0 0 960.0 642.0" font-family="system-ui, sans-serif">
-<rect x="0.5" y="0.5" width="959.0" height="641.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="662.0" viewBox="0 0 960.0 662.0" font-family="system-ui, sans-serif">
+<rect x="0.5" y="0.5" width="959.0" height="661.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
 <text x="48.0" y="56.0" font-size="13.0" font-weight="700" letter-spacing="1.5" fill="#eb965f">SPEED</text>
 <text x="48.0" y="94.0" font-size="30.0" font-weight="650" fill="#f6f4ef">Time to the same accuracy</text>
-<text x="48.0" y="122.0" font-size="15.0" fill="#a6a39c">T(δ): time to the converged energy within δ, the median of timed runs · lower is better</text>
+<text x="48.0" y="122.0" font-size="15.0" fill="#a6a39c">T(δ): time until each code’s energy stays within δ of its converged value · median of timed runs</text>
 <text x="48.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">≥ 6.08×</text>
-<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">faster than QE</text>
-<text x="48.0" y="250.0" font-size="13.0" fill="#a6a39c">95% CI lower bound (rounded down)</text>
-<text x="48.0" y="268.0" font-size="13.0" fill="#a6a39c">geometric mean over 8 of 9 cells</text>
+<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">time to 0.1 meV/atom</text>
+<text x="48.0" y="250.0" font-size="13.0" fill="#a6a39c">faster than QE</text>
+<text x="48.0" y="268.0" font-size="13.0" fill="#a6a39c">95% CI lower bound (rounded down)</text>
+<text x="48.0" y="286.0" font-size="13.0" fill="#a6a39c">geometric mean over 8 of 9 cells</text>
 <text x="336.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">≥ 4.67×</text>
-<text x="336.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">faster than ABINIT</text>
-<text x="336.0" y="250.0" font-size="13.0" fill="#a6a39c">95% CI lower bound (rounded down)</text>
-<text x="336.0" y="268.0" font-size="13.0" fill="#a6a39c">geometric mean over 9 of 9 cells</text>
+<text x="336.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">time to 0.1 meV/atom</text>
+<text x="336.0" y="250.0" font-size="13.0" fill="#a6a39c">faster than ABINIT</text>
+<text x="336.0" y="268.0" font-size="13.0" fill="#a6a39c">95% CI lower bound (rounded down)</text>
+<text x="336.0" y="286.0" font-size="13.0" fill="#a6a39c">geometric mean over 9 of 9 cells</text>
 <text x="48.0" y="322.0" font-size="14.0" font-weight="600" fill="#a6a39c">one representative cell: al2o3</text>
 <text x="48.0" y="342.0" font-size="12.0" fill="#a6a39c">of the cells that every rival ran, the one of least summed |log ratio − log G| over the rivals; ties go to the first by name</text>
 <text x="224.0" y="383.0" font-size="17.0" font-weight="600" text-anchor="end" fill="#f6f4ef">orbitaR</text>
@@ -26,7 +28,8 @@
 <rect x="240.0" y="470.0" width="472.8" height="38.0" rx="6.0" fill="#a0a5e3"/>
 <text x="724.8" y="495.0" font-size="17.0" font-weight="600" fill="#f6f4ef">6.40 s</text>
 <text x="48.0" y="550.0" font-size="13.0" fill="#a6a39c">8 threads on AMD EPYC 9645 96-Core Processor · one node</text>
-<text x="48.0" y="570.0" font-size="13.0" fill="#a6a39c">case 11 · orbitaR at commit c25f565 · same accuracy target</text>
-<text x="48.0" y="590.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
-<text x="48.0" y="610.0" font-size="13.0" fill="#a6a39c">not timed: QE nio (4 atoms), skipped: no Ni dataset converges NiO in QE (2026-11-06)</text>
+<text x="48.0" y="570.0" font-size="13.0" fill="#a6a39c">case 11 · orbitaR at commit c25f565</text>
+<text x="48.0" y="590.0" font-size="13.0" fill="#a6a39c">δ = 0.1 meV/atom from converged energy · accuracy targets of 1 meV/atom on E(V₁)−E(V₂), 0.1 GPa on pressure</text>
+<text x="48.0" y="610.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
+<text x="48.0" y="630.0" font-size="13.0" fill="#a6a39c">not timed: QE nio (4 atoms), skipped: no Ni dataset converges NiO in QE (2026-11-06)</text>
 </svg>
