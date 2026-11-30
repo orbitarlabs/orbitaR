@@ -3,10 +3,12 @@ use super::{
     claim::{Claim, ORBITAR, Pair, Point, Series, Versus},
     escaped, log10, px, sha256,
 };
-use serde_json::Value;
+use crate::harness::{acwf::HARTREE_EV, speed::BlockRecord};
+use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    num::NonZeroUsize,
 };
 
 pub(super) const CARDS: [&str; 8] = [
@@ -73,22 +75,22 @@ pub(super) fn cards(
     records: &BTreeMap<String, String>,
 ) -> Vec<(&'static str, Option<String>)> {
     let drawn: [Option<Box<dyn Card + '_>>; 4] = [
-        bars(rows, Metric::Speed).map(|c| Box::new(c) as Box<dyn Card>),
-        bars(rows, Metric::Memory).map(|c| Box::new(c) as Box<dyn Card>),
-        scaling(rows).map(|c| Box::new(c) as Box<dyn Card>),
+        bars(rows, Metric::Speed, records).map(|c| Box::new(c) as Box<dyn Card>),
+        bars(rows, Metric::Memory, records).map(|c| Box::new(c) as Box<dyn Card>),
+        scaling(rows, records).map(|c| Box::new(c) as Box<dyn Card>),
         verification(rows).map(|c| Box::new(c) as Box<dyn Card>),
     ];
     let mut out = Vec::new();
     for (paths, card) in CARDS.chunks(2).zip(drawn) {
         for (theme, path) in paths.iter().enumerate() {
-            out.push((*path, card.as_ref().map(|c| c.draw(theme, records))));
+            out.push((*path, card.as_ref().map(|c| c.draw(theme))));
         }
     }
     out
 }
 
 trait Card {
-    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String;
+    fn draw(&self, theme: usize) -> String;
 }
 
 fn lower_bound(x: f64) -> String {
@@ -325,30 +327,49 @@ fn wrap_caption(mut line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn recorded_threads(row: &Row, records: &BTreeMap<String, String>) -> Option<BTreeSet<u32>> {
+#[derive(Deserialize)]
+struct RecordedSpeed {
+    speed: Vec<BlockRecord>,
+}
+
+fn recorded_speed(row: &Row, records: &BTreeMap<String, String>) -> Option<Vec<BlockRecord>> {
     let line = records.get(&row.id)?;
     if row.record_sha256.as_ref()? != &sha256(line) {
         return None;
     }
-    let record: Value = serde_json::from_str(line).ok()?;
-    Some(
-        (record["speed"].as_array()?.iter())
-            .filter_map(|block| u32::try_from(block["threads"].as_u64()?).ok())
-            .collect(),
-    )
+    let record: RecordedSpeed = serde_json::from_str(line).ok()?;
+    Some(record.speed)
+}
+
+fn mev(ha: f64) -> String {
+    let mev = ha * (HARTREE_EV * 1e3);
+    format!("{mev:.9}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+fn convergence(speed: &[BlockRecord]) -> Option<String> {
+    speed.iter().find_map(|block| {
+        let atoms = NonZeroUsize::new(block.atoms)?;
+        Some(mev(block.delta_ha / atoms.get() as f64))
+    })
 }
 
 fn caption(
     row: &Row,
     claim: &Claim,
     memory: bool,
-    records: &BTreeMap<String, String>,
+    speed: &[BlockRecord],
+    delta: Option<&str>,
 ) -> Vec<String> {
     let mut threads: BTreeSet<u32> = (claim.versus.iter())
         .flat_map(|v| v.pairs.iter().map(|p| p.threads))
         .collect();
     if threads.is_empty() {
-        threads = recorded_threads(row, records).unwrap_or_default();
+        threads = (speed.iter())
+            .filter_map(|block| u32::try_from(block.threads.get()).ok())
+            .collect();
     }
     let node = claim.cpu().unwrap_or("");
     let list: Vec<String> = threads.iter().map(u32::to_string).collect();
@@ -360,11 +381,23 @@ fn caption(
     let commit = row.commit.as_deref().map_or("", |c| &c[..7]);
     let mut lines = vec![
         format!("{platform} · one node"),
-        format!(
-            "case {} · orbitaR at commit {commit} · same accuracy target",
-            row.number
-        ),
+        format!("case {} · orbitaR at commit {commit}", row.number),
     ];
+    if let Some(delta) = delta {
+        let timing = format!("δ = {delta} meV/atom from converged energy");
+        let targets = speed.iter().find_map(|block| {
+            let accuracy = block.accuracy.as_ref()?;
+            let energy = accuracy["target_energy_difference_ha_per_atom"].as_f64()?;
+            let pressure = accuracy["target_pressure_gpa"].as_f64()?;
+            Some((mev(energy), pressure))
+        });
+        lines.push(match targets {
+            Some((energy, pressure)) => format!(
+                "{timing} · accuracy targets of {energy} meV/atom on E(V₁)−E(V₂), {pressure} GPa on pressure"
+            ),
+            None => timing,
+        });
+    }
     let mut builds = Vec::new();
     for v in &claim.versus {
         if let Ok((version, build)) = claim.package(&v.rival) {
@@ -423,10 +456,9 @@ enum Metric {
     Memory,
 }
 
-struct Bars<'a> {
+struct Bars {
     metric: Metric,
-    row: &'a Row,
-    claim: &'a Claim,
+    caption: Vec<String>,
     input: String,
     heroes: Vec<Hero>,
     bars: Vec<(String, Colour, f64)>,
@@ -436,7 +468,7 @@ fn pair<'a>(v: &'a Versus, input: &str) -> Option<&'a Pair> {
     v.pairs.iter().find(|p| p.input == input)
 }
 
-fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
+fn bars(rows: &[Row], metric: Metric, records: &BTreeMap<String, String>) -> Option<Bars> {
     let (row, claim) = (rows.iter()).find_map(|r| Some((r, r.claim.as_ref()?)))?;
     let first = claim.versus.first()?;
     let read = |p: &Pair| match metric {
@@ -474,6 +506,12 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
         values(pair(first, input)?)[0],
     )];
     let all = declared(claim).len();
+    let speed = recorded_speed(row, records).unwrap_or_default();
+    let delta = convergence(&speed);
+    let time = delta.as_ref().map_or_else(
+        || "time to δ".to_owned(),
+        |d| format!("time to {d} meV/atom"),
+    );
     let mut heroes = Vec::new();
     for v in &claim.versus {
         let label = match claim.package(&v.rival) {
@@ -486,8 +524,11 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
         heroes.push(match metric {
             Metric::Speed => Hero {
                 big: format!("≥ {}×", lower_bound(v.g_ci[0])),
-                line: format!("faster than {}", named(&v.rival)),
-                note: format!("95% CI lower bound (rounded down) · {over}"),
+                line: time.clone(),
+                note: format!(
+                    "faster than {} · 95% CI lower bound (rounded down) · {over}",
+                    named(&v.rival)
+                ),
             },
             Metric::Memory => Hero {
                 big: format!("{}×", lower_bound(v.r)),
@@ -502,24 +543,27 @@ fn bars(rows: &[Row], metric: Metric) -> Option<Bars<'_>> {
     }
     Some(Bars {
         metric,
-        row,
-        claim,
+        caption: caption(
+            row,
+            claim,
+            matches!(metric, Metric::Memory),
+            &speed,
+            delta.as_deref(),
+        ),
         input: stem(input).to_owned(),
         heroes,
         bars,
     })
 }
 
-impl Card for Bars<'_> {
-    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String {
+impl Card for Bars {
+    fn draw(&self, theme: usize) -> String {
         const ROW: f64 = 56.0;
         const BAR: f64 = 38.0;
         const TOP: f64 = 358.0;
         const LEFT: f64 = 240.0;
         const LENGTH: f64 = 540.0;
-        let memory = matches!(self.metric, Metric::Memory);
-        let lines = caption(self.row, self.claim, memory, records);
-        let lines: Vec<&str> = lines.iter().flat_map(|s| wrap_caption(s)).collect();
+        let lines: Vec<&str> = self.caption.iter().flat_map(|s| wrap_caption(s)).collect();
         let bottom = TOP + ROW * self.bars.len() as f64;
         let height = bottom + 36.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
@@ -531,7 +575,7 @@ impl Card for Bars<'_> {
             Metric::Speed => (
                 "SPEED",
                 "Time to the same accuracy",
-                "T(δ): time to the converged energy within δ, the median of timed runs · lower is better",
+                "T(δ): time until each code’s energy stays within δ of its converged value · median of timed runs",
                 "G",
             ),
             Metric::Memory => (
@@ -596,9 +640,9 @@ impl Card for Bars<'_> {
 }
 
 struct Scaling<'a> {
-    row: &'a Row,
     claim: &'a Claim,
     heroes: Vec<Hero>,
+    caption: Vec<String>,
 }
 
 fn measured(s: &Series) -> impl Iterator<Item = (&Point, f64)> {
@@ -616,7 +660,7 @@ fn domain(s: &Series) -> String {
     }
 }
 
-fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
+fn scaling<'a>(rows: &'a [Row], records: &BTreeMap<String, String>) -> Option<Scaling<'a>> {
     let (row, claim, ours) = (rows.iter()).find_map(|r| {
         let claim = r.claim.as_ref()?;
         let ours = claim.series.iter().find(|s| s.code == ORBITAR)?;
@@ -676,7 +720,13 @@ fn scaling(rows: &[Row]) -> Option<Scaling<'_>> {
             .collect::<Vec<_>>()
             .join(" · "),
     });
-    Some(Scaling { row, claim, heroes })
+    let speed = recorded_speed(row, records).unwrap_or_default();
+    let delta = convergence(&speed);
+    Some(Scaling {
+        claim,
+        heroes,
+        caption: caption(row, claim, false, &speed, delta.as_deref()),
+    })
 }
 
 fn exponent(alpha: f64) -> Option<String> {
@@ -691,13 +741,12 @@ fn decade(k: f64) -> String {
 }
 
 impl Card for Scaling<'_> {
-    fn draw(&self, theme: usize, records: &BTreeMap<String, String>) -> String {
+    fn draw(&self, theme: usize) -> String {
         const TOP: f64 = 350.0;
         const PLOT: f64 = 300.0;
         const LEFT: f64 = PAD + 72.0;
         const RIGHT: f64 = WIDTH - PAD - 96.0;
-        let lines = caption(self.row, self.claim, false, records);
-        let lines: Vec<&str> = lines.iter().flat_map(|s| wrap_caption(s)).collect();
+        let lines: Vec<&str> = self.caption.iter().flat_map(|s| wrap_caption(s)).collect();
         let bottom = TOP + PLOT;
         let height = bottom + 84.0 + CAPTION_STEP * lines.len() as f64;
         let mut svg = Svg::new(height, theme);
@@ -914,7 +963,7 @@ fn verification(rows: &[Row]) -> Option<Verification> {
 }
 
 impl Card for Verification {
-    fn draw(&self, theme: usize, _: &BTreeMap<String, String>) -> String {
+    fn draw(&self, theme: usize) -> String {
         const TOP: f64 = 152.0;
         const TILE: f64 = 168.0;
         const GAP: f64 = 16.0;
