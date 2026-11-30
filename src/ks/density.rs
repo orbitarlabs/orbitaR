@@ -2,6 +2,7 @@ use crate::pw::{
     Basis, Complex64, Mat, MatRef, Pairs, SphereFft, c64, kinetic_density, kinetic_density_of_pair,
     per_chunk, per_point,
 };
+use compensated_summation::KahanBabuskaNeumaier;
 
 #[derive(Clone)]
 pub(super) struct Density {
@@ -111,11 +112,16 @@ pub(super) struct Sums {
     pub(super) density: Vec<f64>,
     pub(super) kinetic: Option<Vec<f64>>,
     pub(super) occupancies: Vec<Mat<f64>>,
-    pub(super) kinetic_ha: f64,
+    pub(super) kinetic_ha: KahanBabuskaNeumaier<f64>,
 }
 
 impl Sums {
-    pub(super) fn zero(points: usize, sizes: &[usize], kinetic: bool, kinetic_ha: f64) -> Self {
+    pub(super) fn zero(
+        points: usize,
+        sizes: &[usize],
+        kinetic: bool,
+        kinetic_ha: KahanBabuskaNeumaier<f64>,
+    ) -> Self {
         Self {
             density: vec![0.0; points],
             kinetic: kinetic.then(|| vec![0.0; points]),
@@ -133,9 +139,14 @@ impl Sums {
             .map(|(band, &occupation)| (band, k.weight * occupation))
             .collect();
         for &(band, w) in &occupied {
-            for (g, t) in k.basis.kinetic_ha().iter().enumerate() {
-                self.kinetic_ha += w * t * x.square(g, band);
-            }
+            let band_kinetic_ha = k
+                .basis
+                .kinetic_ha()
+                .iter()
+                .enumerate()
+                .map(|(g, t)| w * t * x.square(g, band))
+                .sum::<f64>();
+            self.kinetic_ha += band_kinetic_ha;
         }
         let tau = self.kinetic.is_some();
         let per_transform = match x {

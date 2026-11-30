@@ -384,6 +384,87 @@ fn an_r2scan_output_holds_the_band_kinetic_energy_in_its_tau() {
 }
 
 #[test]
+fn the_kinetic_energy_agrees_when_the_k_points_are_reversed() {
+    let spec = read_spec(&input(
+        &ONE,
+        "\n[bands]\nsolver = \"dense\"\n\n[xc]\nfunctional = \"r2scan\"\n",
+    ))
+    .unwrap();
+    let mut points: Vec<_> = (0..128).map(|i| [f64::from(i) / 128.0, 0.0, 0.0]).collect();
+    let kinetic = |points| {
+        let mut draft = spec.draft().clone();
+        draft.kpoints = KPoints::list(points).unwrap();
+        let outcome = run(&Spec::try_from(draft).unwrap(), synthetic_meta, |_, _| {}).unwrap();
+        let scf = outcome.scf().unwrap();
+        (
+            scf.energies.kinetic_ha,
+            scf.kinetic_density_integral_ha.unwrap(),
+        )
+    };
+    let (forward, forward_tau) = kinetic(points.clone());
+    points.reverse();
+    let (reverse, reverse_tau) = kinetic(points);
+    let limit = 8.0 * f64::EPSILON * forward.abs();
+    for (a, b) in [
+        (forward, reverse),
+        (forward, forward_tau),
+        (reverse, reverse_tau),
+    ] {
+        let gap = (a - b).abs();
+        assert!(gap <= limit, "{a} vs {b}: {gap:e} > {limit:e}");
+    }
+}
+
+#[test]
+fn the_kinetic_sum_of_repeated_plane_wave_bands_matches_the_analytic_energy() {
+    let delta = 2.0_f64.powi(-23);
+    let points = [[0.25, 0.0, 0.0], [0.5 - delta, 0.0, 0.0]]
+        .into_iter()
+        .flat_map(|k| std::iter::repeat_n(k, 1024))
+        .collect();
+    let cell = Cell::try_from([
+        [std::f64::consts::TAU, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+        [0.0, 0.0, 2.0],
+    ])
+    .unwrap();
+    let mut draft = Draft::required(cell, 3.25, KPoints::list(points).unwrap());
+    draft.atoms = (0..8)
+        .map(|i| (6, [f64::from(i) / 8.0, 0.0, 0.0]))
+        .collect();
+    draft.density_cutoff_ha = Some(3.25);
+    draft.solver = Solver::Dense;
+    let spec = Spec::try_from(draft).unwrap();
+    let dataset = |_| {
+        let mut d = synthetic_draft();
+        d.valence_electrons = 0.5;
+        d.core_electrons = 5.5;
+        d.core_density.iter_mut().for_each(|n| *n *= 2.75);
+        d.pseudo_valence_density
+            .iter_mut()
+            .for_each(|n| *n *= 0.125);
+        d.local_potential.iter_mut().for_each(|v| *v *= 0.125);
+        d.channels.truncate(1);
+        let c = &mut d.channels[0];
+        c.occupation = Some(0.5);
+        c.ae.clone_from(&c.pseudo);
+        c.projector.fill(0.0);
+        d.kinetic_differences = vec![0.0];
+        Ok(Dataset::try_from(d).unwrap())
+    };
+    let outcome = run(&spec, dataset, |_, _| {}).unwrap();
+    let got = outcome.scf().unwrap().energies.kinetic_ha;
+    let analytic = 0.5625 + delta * delta;
+    let unit_roundoff = f64::EPSILON / 2.0;
+    let limit = 40.0 * unit_roundoff * analytic;
+    let gap = (got - analytic).abs();
+    assert!(
+        gap <= limit,
+        "{got:.17e} vs {analytic:.17e}: {gap:e} > {limit:e}"
+    );
+}
+
+#[test]
 fn two_runs_print_the_same_bytes() {
     let text = input(&ONE, "");
     assert_eq!(
