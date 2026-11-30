@@ -4,6 +4,7 @@ use super::claim::{
 };
 use super::{WHAT, cases, commit, read, s11};
 use crate::{has, lever, write};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
@@ -126,13 +127,12 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
             card,
             &[
                 ">8 threads on Stand-in CPU · one node</text>",
-                &format!(
-                    ">case 5 · orbitaR at commit {} · same accuracy target</text>",
-                    &head[..7]
-                ),
+                &format!(">case 5 · orbitaR at commit {}</text>", &head[..7]),
+                ">δ = 0.1 meV/atom from converged energy</text>",
                 ">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>",
             ],
         );
+        assert!(!card.contains("accuracy target"), "{card}");
         assert!(
             card.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960.0\""),
             "{card}"
@@ -156,6 +156,56 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
     let found = s11(&root);
     for path in [CARDS[2], CARDS[5]] {
         assert!(has(&found, &format!("S11 {path} differs")), "{found:?}");
+    }
+}
+
+#[test]
+fn claim_card_captions_report_the_pinned_energy_and_pressure_targets_with_delta() {
+    let root = claim_cases("cards-accuracy-target", &cells(), Claims::Memory);
+    let head = commit(&root, "head");
+    let mut record = claim_record(&root, &head, &cells());
+    let energy = 1.25 / (xtask::harness::acwf::HARTREE_EV * 1e3);
+    record["speed"][0]["accuracy"] = json!({"target_energy_difference_ha_per_atom": energy});
+    record["speed"][1]["accuracy"] = json!({
+        "target_energy_difference_ha_per_atom": energy,
+        "target_pressure_gpa": 0.24,
+    });
+    assert!(collected(&root, &record).is_empty());
+    assert!(lever(&["results", "render"], &root).is_empty());
+    let line = "δ = 0.1 meV/atom from converged energy · accuracy targets of 1.25 meV/atom on E(V₁)−E(V₂), 0.24 GPa on pressure";
+    for card in &cards_of(&root)[..6] {
+        holds(card, &[&format!(">{line}</text>")]);
+    }
+    assert_eq!(s11(&root), Vec::<String>::new());
+}
+
+#[test]
+fn speed_heroes_label_the_time_to_the_pinned_delta_in_both_themes() {
+    let mut zero = cells();
+    zero[0].atoms = 0;
+    let root = claim_cases("cards-time-to-delta", &zero, Claims::Speed);
+    let head = commit(&root, "head");
+    let mut record = measured_record(&head, &zero);
+    record["speed"][0]["e_ref_shift_ha"] = serde_json::Value::Null;
+    record["speed"][0]["rival"] = json!({});
+    let mut record = summed(&root, record);
+    assert!(collected(&root, &record).is_empty());
+    assert!(lever(&["results", "render"], &root).is_empty());
+    for card in &cards_of(&root)[..2] {
+        let svg = roxmltree::Document::parse(card).unwrap();
+        let heroes: Vec<_> = (svg.root_element().children())
+            .filter(|n| n.has_tag_name("text") && n.attribute("y") == Some("228.0"))
+            .filter_map(|n| n.text())
+            .collect();
+        assert_eq!(heroes, ["time to 0.1 meV/atom"; 2]);
+    }
+
+    record["speed"][3]["delta_ha"] = json!(1.0);
+    write(&root, "benchmarks/RECORDS.jsonl", &record.to_string());
+    assert!(lever(&["results", "render"], &root).is_empty());
+    for card in &cards_of(&root)[..2] {
+        holds(card, &[">time to δ</text>"]);
+        assert!(!card.contains("meV/atom"), "{card}");
     }
 }
 
@@ -508,12 +558,12 @@ fn pinned(cards: &[String], head: &str) -> Vec<String> {
 }
 
 const DRAWN_SHA256: [&str; 8] = [
-    "speed-light 190a87337919de737f340f22aa1473a8609c695ea69d0b74bb7fa7f5693877c1",
-    "speed-dark 0766f7176d7c01c2ce04c2954eb40c5e9a540f19bff7e18d9cb6562bef9b5881",
-    "memory-light 2044503ee75f9613313ca6d1ba3da9e5c054bc2dafb2c61d9b528727c89e7af4",
-    "memory-dark b8ccb62e80f863ae70b22c94415f62dda8abb426f380a2a02a19c0bba02b2a0f",
-    "scaling-light 17abc732fc0e661d2fe05b4a75a4dac06a32623b09eef8ae36e02f3a018dc69f",
-    "scaling-dark 05003a54743d2bd04c40ca8aa8fe7083bf34b3f900ccab1b4d9275374d6c41a9",
+    "speed-light 55dcb130067ddc8c3acb873b8e29dfd0ce244fb051a1423251e7c5e23eb5c5fa",
+    "speed-dark 279960751f4fdf60f6e2d7ca64cc60d7422818f6ff363a227da285a262d6fc84",
+    "memory-light e9fb36726d760b6a31ddbb823cfcba4e19130176dd6f2b6f4931e34b7be7a59d",
+    "memory-dark 706301eab3cd02c58f4516628f14b2f68dd1d2dbf9f7a0085e7e49afa6183719",
+    "scaling-light 338932270bc5bda62f07090174b8186fbcd7ecaafc5e4130692ea4b3d41d73be",
+    "scaling-dark 0a1ccfd9431828bcf09b8ac77dbe3f892aff2c442625bfe62791c349f820cd40",
     "verification-light 1448daee1bd2f5e98e94a4e28977894ea21ccc97f9919d0fa936b4dbc1fe1ec0",
     "verification-dark fba71f5efbe8fe48fe4f1347dd735e70204b0002f65fde74ade1d93864bbab36",
 ];

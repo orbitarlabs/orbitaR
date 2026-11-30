@@ -1,3 +1,3 @@
-sha256 = "7b7dbb60d3ca4e22e7b68456fdb460ffa5faadff2502dc375b6e95264c5ed303"
-reviewer = "claude-review2-58-3c93c57"
-reason = "Review benchmark card rounding, caption layout and verification text"
+sha256 = "efc0f3201b87ce3e7a201899e82409d3aea137e8015c95a3bafc0ada1259ee4f"
+reviewer = "PENDING"
+reason = "Render the timing and accuracy targets from the pinned claim record"
