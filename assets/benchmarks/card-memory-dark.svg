@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="722.0" viewBox="0 0 960.0 722.0" font-family="system-ui, sans-serif">
+<rect x="0.5" y="0.5" width="959.0" height="721.0" rx="16" fill="#101112" stroke="#2c2d2f"/>
+<text x="48.0" y="56.0" font-size="13.0" font-weight="700" letter-spacing="1.5" fill="#eb965f">MEMORY</text>
+<text x="48.0" y="94.0" font-size="30.0" font-weight="650" fill="#f6f4ef">Peak memory at the same accuracy</text>
+<text x="48.0" y="122.0" font-size="15.0" fill="#a6a39c">peak Pss: the median of timed runs · lower is better</text>
+<text x="48.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">2.16×</text>
+<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">less peak memory than QE</text>
+<text x="48.0" y="250.0" font-size="13.0" fill="#a6a39c">geometric mean R (rounded down)</text>
+<text x="48.0" y="268.0" font-size="13.0" fill="#a6a39c">over 6 of 9 cells in case 11</text>
+<text x="336.0" y="200.0" font-size="52.0" font-weight="700" fill="#eb965f">1.53×</text>
+<text x="336.0" y="228.0" font-size="16.0" font-weight="600" fill="#f6f4ef">less peak memory than ABINIT</text>
+<text x="336.0" y="250.0" font-size="13.0" fill="#a6a39c">geometric mean R (rounded down)</text>
+<text x="336.0" y="268.0" font-size="13.0" fill="#a6a39c">over 7 of 9 cells in case 11</text>
+<text x="48.0" y="322.0" font-size="14.0" font-weight="600" fill="#a6a39c">one representative cell: si32</text>
+<text x="48.0" y="342.0" font-size="12.0" fill="#a6a39c">of the cells that every rival ran, the one of least summed |log ratio − log R| over the rivals; ties go to the first by name</text>
+<text x="224.0" y="383.0" font-size="17.0" font-weight="600" text-anchor="end" fill="#f6f4ef">orbitaR</text>
+<rect x="240.0" y="358.0" width="540.0" height="38.0" rx="6.0" fill="#1c1d1f"/>
+<rect x="240.0" y="358.0" width="255.6" height="38.0" rx="6.0" fill="#eb965f"/>
+<text x="507.6" y="383.0" font-size="17.0" font-weight="600" fill="#f6f4ef">663 MB</text>
+<text x="224.0" y="439.0" font-size="17.0" font-weight="600" text-anchor="end" fill="#f6f4ef">QE 7.5</text>
+<rect x="240.0" y="414.0" width="540.0" height="38.0" rx="6.0" fill="#1c1d1f"/>
+<rect x="240.0" y="414.0" width="540.0" height="38.0" rx="6.0" fill="#5cbfb3"/>
+<text x="792.0" y="439.0" font-size="17.0" font-weight="600" fill="#f6f4ef">1.40 GB</text>
+<text x="224.0" y="495.0" font-size="17.0" font-weight="600" text-anchor="end" fill="#f6f4ef">ABINIT 10.0.3</text>
+<rect x="240.0" y="470.0" width="540.0" height="38.0" rx="6.0" fill="#1c1d1f"/>
+<rect x="240.0" y="470.0" width="301.7" height="38.0" rx="6.0" fill="#a0a5e3"/>
+<text x="553.7" y="495.0" font-size="17.0" font-weight="600" fill="#f6f4ef">783 MB</text>
+<text x="48.0" y="550.0" font-size="13.0" fill="#a6a39c">8 threads on AMD EPYC 9645 96-Core Processor · one node</text>
+<text x="48.0" y="570.0" font-size="13.0" fill="#a6a39c">case 11 · orbitaR at commit c25f565 · same accuracy target</text>
+<text x="48.0" y="590.0" font-size="13.0" fill="#a6a39c">QE 7.5 (h19104ac_2) · ABINIT 10.0.3 (h2b8cb88_2)</text>
+<text x="48.0" y="610.0" font-size="13.0" fill="#a6a39c">not timed: QE nio (4 atoms), skipped: no Ni dataset converges NiO in QE (2026-11-06)</text>
+<text x="48.0" y="630.0" font-size="13.0" fill="#a6a39c">not in R against QE: input, too short to sample peak Pss</text>
+<text x="48.0" y="650.0" font-size="13.0" fill="#a6a39c">not in R against QE: held-out-input, too short to sample peak Pss</text>
+<text x="48.0" y="670.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: input, too short to sample peak Pss</text>
+<text x="48.0" y="690.0" font-size="13.0" fill="#a6a39c">not in R against ABINIT: held-out-input, too short to sample peak Pss</text>
+</svg>
