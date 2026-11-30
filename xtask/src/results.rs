@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
@@ -21,7 +21,7 @@ pub(crate) const RESULTS: &str = "benchmarks/RESULTS.toml";
 pub(crate) const WHAT: &str = "benchmarks/results-what.toml";
 pub(crate) const PAGE: &str = "benchmarks/README.md";
 pub(crate) const RECORDS: &str = "benchmarks/RECORDS.jsonl";
-const HISTORY: [u64; 1] = [4];
+const HISTORY: [u64; 2] = [4, 5];
 pub(crate) const LIGHT: &str = "assets/benchmarks/results-light.svg";
 pub(crate) const DARK: &str = "assets/benchmarks/results-dark.svg";
 const SCHEMA: u32 = 1;
@@ -178,6 +178,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
         Ok(lines) => lines,
         Err(e) => return vec![e],
     };
+    let mut fresh = BTreeSet::new();
     for tier in chosen {
         let dir = base.join(tier.name());
         let files = jsons(&dir);
@@ -196,11 +197,25 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
             match row(root, tier, line, &cases, &whats) {
                 Ok(Some(row)) => {
                     evidence.insert(row.id.clone(), line.to_owned());
+                    fresh.insert(row.id.clone());
                     rows.insert(row.id.clone(), row);
                 }
                 Ok(None) => {}
                 Err(e) => findings.push(format!("results: {}: {e}", path.display())),
             }
+        }
+    }
+    for (id, kept) in rows.iter_mut().filter(|(id, _)| !fresh.contains(*id)) {
+        let (Some(run), Some(_), Some(line)) = (kept.run, &kept.record_sha256, evidence.get(id))
+        else {
+            continue;
+        };
+        match row(root, run, line, &cases, &whats) {
+            Ok(Some(made)) => *kept = made,
+            Ok(None) => {}
+            Err(e) => findings.push(format!(
+                "results: {RESULTS}: {id}: its kept record in {RECORDS} is refused: {e}"
+            )),
         }
     }
     let mut kept = Vec::new();
@@ -325,6 +340,13 @@ fn row(
             tier.name()
         ));
     }
+    if !tier.includes(case.tier()) {
+        return Err(format!(
+            "{id} is a {} case, which a {} run does not cover",
+            case.tier().name(),
+            tier.name()
+        ));
+    }
     let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     let commit = record["commit"].as_str().unwrap_or("");
     if !hex(commit, 40) {
@@ -384,6 +406,12 @@ fn row(
             "{id} passes without a measure of each bound of its case's [tolerance]"
         ));
     }
+    let claim = match (tier, outcome) {
+        (Tier::Claim, Outcome::Pass) => {
+            Some(claim::read(root, id, case, &record).map_err(|e| format!("{id}: {e}"))?)
+        }
+        _ => None,
+    };
     let mut metrics = Vec::new();
     for (key, limit) in tolerance {
         let (name, bound) = case::bounded(&key).ok_or(format!("{id}: [tolerance].{key}"))?;
@@ -398,12 +426,6 @@ fn row(
         });
     }
     headline(&mut metrics, &whats[&number].metric).map_err(|e| format!("{id}: {e}"))?;
-    let claim = match (tier, outcome) {
-        (Tier::Claim, Outcome::Pass) => {
-            Some(claim::read(root, id, case, &record).map_err(|e| format!("{id}: {e}"))?)
-        }
-        _ => None,
-    };
     Ok(Some(Row {
         number,
         id: id.to_owned(),
@@ -428,7 +450,7 @@ fn complete(row: &mut Row, what: &What, case: &Case) {
     row.tier = case.tier();
 }
 
-fn derived(root: &Path, rows: &[Row]) -> Findings {
+fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findings {
     let s11 = |e: String| format!("science: S11 {e}");
     let cases = match active(root) {
         Ok(cases) => cases,
@@ -437,10 +459,6 @@ fn derived(root: &Path, rows: &[Row]) -> Findings {
     let whats = match whats(root, &cases) {
         Ok(whats) => whats,
         Err(e) => return e.into_iter().map(s11).collect(),
-    };
-    let lines = match pinned(root) {
-        Ok(lines) => lines,
-        Err(e) => return vec![s11(e)],
     };
     let mut findings = Vec::new();
     let active: Vec<&str> = cases.values().map(|(id, _)| id.as_str()).collect();
@@ -776,14 +794,14 @@ fn write(rows: &[Row]) -> String {
     out
 }
 
-fn rendered(rows: &[Row]) -> Vec<(&'static str, Option<String>)> {
+fn rendered(rows: &[Row], lines: &BTreeMap<String, String>) -> Vec<(&'static str, Option<String>)> {
     [
         (PAGE, Some(page(rows))),
         (LIGHT, Some(chart(rows, &LIGHT_THEME))),
         (DARK, Some(chart(rows, &DARK_THEME))),
     ]
     .into_iter()
-    .chain(card::cards(rows))
+    .chain(card::cards(rows, lines))
     .collect()
 }
 
@@ -797,16 +815,17 @@ pub(crate) fn render(root: &Path) -> Findings {
         }
         Err(e) => return vec![e],
     };
-    let mut findings: Findings = match pinned(root) {
-        Ok(lines) => (lines.iter())
-            .flat_map(|(id, line)| reused_evidence(id, line))
-            .collect(),
-        Err(e) => vec![e],
+    let lines = match pinned(root) {
+        Ok(lines) => lines,
+        Err(e) => return vec![e],
     };
+    let mut findings: Findings = (lines.iter())
+        .filter_map(|(id, line)| reused_evidence(id, line))
+        .collect();
     if !findings.is_empty() {
         return findings;
     }
-    for (path, body) in rendered(&rows) {
+    for (path, body) in rendered(&rows, &lines) {
         let path = root.join(path);
         let done = match body {
             Some(body) => (path.parent().map_or(Ok(()), fs::create_dir_all))
@@ -835,8 +854,12 @@ pub(crate) fn check(root: &Path) -> Findings {
             })
             .collect();
     };
-    let mut findings = derived(root, &rows);
-    for (path, want) in rendered(&rows) {
+    let lines = match pinned(root) {
+        Ok(lines) => lines,
+        Err(e) => return vec![format!("science: S11 {e}")],
+    };
+    let mut findings = derived(root, &rows, &lines);
+    for (path, want) in rendered(&rows, &lines) {
         let Some(want) = want else {
             if exists(path) {
                 findings.push(format!(
@@ -900,7 +923,7 @@ fn page(rows: &[Row]) -> String {
     out.push_str("Each row comes from one record; RESULTS.toml keeps its commit, its engine sha256 and every bound.\n");
     out.push_str("A row shows its case's headline metric: of those that results-what.toml names, the nearest to its bound.\n");
     if claimless(rows) {
-        out.push_str("No claim-tier row: these results make no speed or memory claim.\n");
+        out.push_str("No claim-tier record yet. These results make no speed or memory claim.\n");
     }
     out.push_str("\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"../assets/benchmarks/results-dark.svg\">\n");
     out.push_str("  <img alt=\"Each case's measured error against its bound, log scale\" src=\"../assets/benchmarks/results-light.svg\">\n</picture>\n");

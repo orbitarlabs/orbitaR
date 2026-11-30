@@ -1,5 +1,6 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
+use super::mixer::MIXING_DAMPING;
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
@@ -51,6 +52,7 @@ pub(super) struct Ground {
     pub(super) basis_sizes: Vec<usize>,
     pub(super) eigenvalues: Vec<Vec<Vec<f64>>>,
     pub(super) scf: Scf,
+    pub(super) ldos_fallback_steps: Vec<usize>,
     pub(super) diagnosis: Option<Diagnosis>,
     pub(super) discretization: Option<Discretization>,
 }
@@ -107,7 +109,8 @@ pub(super) fn ground_state(
     };
     let fits = |w: &&Warm| w.settings == settings && w.kpoints == crystal.kpoints;
     let mut seeds = 1..;
-    let (mut guesses, mut input): (Vec<Vec<Start>>, _) = match warm.filter(fits) {
+    let warm = warm.filter(fits);
+    let (mut guesses, mut input): (Vec<Vec<Start>>, _) = match warm {
         Some(w) => {
             reported = w.reported;
             let vectors = (w.vectors.iter())
@@ -131,6 +134,17 @@ pub(super) fn ground_state(
     };
     let (_, mixing): (Vec<f64>, Vec<Weight>) = crystal.components(&input).into_iter().unzip();
     let mut mixer = Mixer::damped(&mixing);
+    let valence = (crystal.electrons / 2.0) as usize;
+    let can_use_ldos = warm.is_none()
+        && smearing == Smearing::FermiDirac
+        && crystal.spins == 1
+        && input.kinetic.is_none()
+        && crystal.electrons == 2.0 * valence as f64
+        && mixing
+            .iter()
+            .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
+    let mut use_ldos = false;
+    let mut ldos_fallback_steps = Vec::new();
     let values = |d: &Density| -> Vec<f64> {
         (crystal.components(d).into_iter())
             .map(|(v, _)| v)
@@ -242,6 +256,7 @@ pub(super) fn ground_state(
                     free_dc_ha,
                     kinetic_density_integral_ha: crystal.kinetic_integral_ha(&output),
                 },
+                ldos_fallback_steps,
                 diagnosis: diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output))),
                 discretization: draft.discretization.then(|| crystal.discretization()),
             };
@@ -258,6 +273,17 @@ pub(super) fn ground_state(
             return Ok((ground, next));
         }
         let added = grown - reported;
+        if step == 1 {
+            use_ldos =
+                can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width);
+        }
+        let ldos = if added == 0 && use_ldos {
+            on(pool.as_ref(), || {
+                crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, width)
+            })
+        } else {
+            None
+        };
         if added == 0 {
             smallest = smallest.min(change.0);
             tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest).clamp(
@@ -277,7 +303,20 @@ pub(super) fn ground_state(
             continue;
         }
         input = on(pool.as_ref(), || {
-            crystal.density(&mixer.next(&values(&input), &values(&output)))
+            let (x, y) = (values(&input), values(&output));
+            let damped = ldos
+                .as_deref()
+                .and_then(|l| crystal.ldos_residual(l, &x, &y));
+            let mixed = match damped {
+                Some(damped) => mixer.next_damped(&x, damped),
+                None => {
+                    if use_ldos {
+                        ldos_fallback_steps.push(step);
+                    }
+                    mixer.next(&x, &y)
+                }
+            };
+            crystal.density(&mixed)
         });
     }
     let changes = [
@@ -300,7 +339,7 @@ pub(super) fn ground_state(
         unmet.push("the band count, still growing");
     }
     let last = each.len() - 1;
-    let message = format!(
+    let mut message = format!(
         "scf.max_iterations: {} steps, at {reported} bands, leave {}{}{}; not met: {}",
         draft.max_iterations,
         each[..last].join(", "),
@@ -308,7 +347,21 @@ pub(super) fn ground_state(
         each[last],
         unmet.join(", ")
     );
+    if !ldos_fallback_steps.is_empty() {
+        message.push_str(&format!(
+            ". LDOS fell back to Kerker at steps {ldos_fallback_steps:?}"
+        ));
+    }
     Err(Failure::Unconverged(message))
+}
+
+fn has_band_gap(bands: &[Vec<f64>], valence: usize, width: f64) -> bool {
+    const MINIMUM_GAP_IN_SMEARING_WIDTHS: f64 = 6.0;
+    let (occupied, empty) = bands.iter().fold(
+        (f64::NEG_INFINITY, f64::INFINITY),
+        |(occupied, empty), k| (occupied.max(k[valence - 1]), empty.min(k[valence])),
+    );
+    empty - occupied > MINIMUM_GAP_IN_SMEARING_WIDTHS * width
 }
 
 fn pool(threads: NonZeroUsize) -> Result<Option<Pool>, String> {

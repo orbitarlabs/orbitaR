@@ -913,3 +913,237 @@ fn the_eigensolver_tolerance_that_follows_the_density_change_costs_at_most_one_s
         );
     }
 }
+
+fn long_gapped_cell(width: f64) -> (Draft, Dataset) {
+    let mut draft = synthetic_draft();
+    draft.core_electrons = 4.0;
+    draft.valence_electrons = 2.0;
+    draft.channels[1].occupation = Some(0.0);
+    for density in [&mut draft.core_density, &mut draft.pseudo_core_density] {
+        for value in density {
+            *value *= 2.0;
+        }
+    }
+    let dataset = Dataset::try_from(draft).unwrap();
+    let mut smeared = read_spec(&input(&ONE, "")).unwrap().draft().clone();
+    smeared.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 24.0]]).unwrap();
+    smeared.bands = Some(8);
+    smeared.max_iterations = 240;
+    smeared.width_ha = Some(width);
+    smeared.step_energies = true;
+    (smeared, dataset)
+}
+
+fn solve_long_gapped_cell(width: f64) -> (Outcome, Vec<f64>) {
+    let (draft, dataset) = long_gapped_cell(width);
+    let mut trace = Vec::new();
+    let outcome = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, free_ha| trace.push(free_ha),
+    )
+    .unwrap();
+    (outcome, trace)
+}
+
+#[test]
+fn a_gapped_long_cell_reaches_the_same_ground_state_in_fewer_steps() {
+    let (outcome, _) = solve_long_gapped_cell(0.00025);
+    let scf = outcome.scf().unwrap();
+    let kerker_energy = -15.308_108_741_959_63;
+    assert!(scf.steps <= 18, "{}", scf.steps);
+    let gap = (scf.energies.free_ha() - kerker_energy).abs();
+    assert!(gap < 1e-9, "free energy difference {gap:e}");
+}
+
+#[test]
+fn a_gapped_long_cell_with_two_filled_bands_uses_ldos() {
+    let (mut draft, _) = long_gapped_cell(0.00225);
+    draft.bands = None;
+    let outcome = run(&Spec::try_from(draft).unwrap(), synthetic, |_, _| {}).unwrap();
+    let scf = outcome.scf().unwrap();
+    assert!(scf.steps < 30, "{}", scf.steps);
+    let kerker_energy = -4.065_235_373_712_384;
+    let gap = (scf.energies.free_ha() - kerker_energy).abs();
+    assert!(gap < 1e-9, "free energy difference {gap:e}");
+}
+
+#[test]
+fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
+    let (outcome, trace) = solve_long_gapped_cell(0.003);
+    let expected = [-25.827_529_402_664_254, -15.358_541_276_961_47];
+    for (actual, expected) in trace[..expected.len()].iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+    assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn the_first_update_switches_across_six_smearing_widths() {
+    let screened = (0.001, -15.579_886_183_037_724);
+    let kerker = (0.00115, -24.682_223_815_353_865);
+    for (width, expected) in [screened, kerker] {
+        let (mut draft, dataset) = long_gapped_cell(width);
+        draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 32.0]]).unwrap();
+        draft.bands = Some(16);
+        let mut second = None;
+        let outcome = run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |step, free_ha| {
+                if step == 2 {
+                    second = Some(free_ha);
+                }
+            },
+        )
+        .unwrap();
+        let actual = second.unwrap();
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "{width}: {actual} vs {expected}"
+        );
+        assert!(outcome.ldos_fallback_steps().is_empty());
+    }
+}
+
+#[test]
+fn an_exhausted_ldos_solve_reports_its_kerker_fallback() {
+    let (mut draft, dataset) = long_gapped_cell(0.000065);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 64.0]]).unwrap();
+    draft.bands = Some(16);
+    let solve = |draft| {
+        run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, _| {},
+        )
+    };
+    let outcome = solve(draft.clone()).unwrap();
+    assert_eq!(outcome.ldos_fallback_steps(), &[1]);
+    let json: serde_json::Value = serde_json::from_str(&to_json(&outcome)).unwrap();
+    assert_eq!(json["ldos_fallback_steps"], serde_json::json!([1]));
+
+    draft.max_iterations = 1;
+    let stopped = solve(draft);
+    assert!(
+        matches!(&stopped, Err(Failure::Unconverged(message))
+            if message.ends_with("LDOS fell back to Kerker at steps [1]")),
+        "{stopped:?}"
+    );
+}
+
+#[test]
+fn a_cold_long_cell_with_no_empty_reported_band_names_the_band_limit() {
+    let (mut draft, dataset) = long_gapped_cell(0.00025);
+    draft.bands = Some(1);
+    let points = (0..15)
+        .map(|i| [f64::from(i) / 320.0, 0.0, 0.0])
+        .chain([[0.5, 0.0, 0.0]])
+        .collect();
+    draft.kpoints = KPoints::list(points).unwrap();
+    let result = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, _| {},
+    );
+    assert!(
+        matches!(&result, Err(Failure::Invalid(message))
+            if message.starts_with("bands.count: the top of 1 bands holds")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn the_six_width_gap_boundary_selects_the_first_update() {
+    use std::io::Write;
+
+    let (mut draft, dataset) = long_gapped_cell(0.00025);
+    draft.solver = Solver::Dense;
+    let atomic = Spec::try_from(Draft {
+        energy_tolerance_ha: 1e4,
+        ..draft.clone()
+    })
+    .unwrap();
+    let first = run(&atomic, |_| Ok(dataset.clone()), |_, _| {}).unwrap();
+    assert_eq!(first.scf().unwrap().steps, 1);
+    let gap = gap_above_first_band(&first);
+    assert!(gap.is_finite() && gap > 0.0);
+    let mut kerker_width = gap / 6.0;
+    if 6.0 * kerker_width < gap {
+        kerker_width = kerker_width.next_up();
+    }
+    while 6.0 * kerker_width.next_down() >= gap {
+        kerker_width = kerker_width.next_down();
+    }
+    let ldos_width = kerker_width.next_down();
+    assert!(6.0 * ldos_width < gap && gap <= 6.0 * kerker_width);
+
+    let first_update = |width_ha| {
+        let spec = Spec::try_from(Draft {
+            width_ha: Some(width_ha),
+            ..draft.clone()
+        })
+        .unwrap();
+        let mut trace = Vec::new();
+        let outcome = run(
+            &spec,
+            |_| Ok(dataset.clone()),
+            |_, free_ha| {
+                trace.push(free_ha);
+            },
+        )
+        .unwrap();
+        let halfway = trace[0].midpoint(outcome.scf().unwrap().energies.free_ha());
+        (trace[1], halfway)
+    };
+    let (ldos, ldos_halfway) = first_update(ldos_width);
+    let (kerker, kerker_halfway) = first_update(kerker_width);
+    assert!(ldos > ldos_halfway, "{ldos} vs {ldos_halfway}");
+    assert!(kerker < kerker_halfway, "{kerker} vs {kerker_halfway}");
+    let case = if 6.0 * kerker_width == gap {
+        "the exact boundary"
+    } else {
+        "adjacent widths"
+    };
+    writeln!(std::io::stdout().lock(), "Six-width gap guard used {case}").unwrap();
+}
+
+fn gap_above_first_band(outcome: &Outcome) -> f64 {
+    let bands = &outcome.eigenvalues_ha()[0];
+    let empty = bands.iter().map(|k| k[1]).fold(f64::INFINITY, f64::min);
+    let filled = bands.iter().map(|k| k[0]).fold(f64::NEG_INFINITY, f64::max);
+    empty - filled
+}
+
+#[test]
+fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
+    let width = 0.015;
+    let (mut first, dataset) = long_gapped_cell(width);
+    first.solver = Solver::Dense;
+    first.energy_tolerance_ha = 1e4;
+    let first = run(
+        &Spec::try_from(first).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(first.scf().unwrap().steps, 1);
+    let (cold, trace) = solve_long_gapped_cell(width);
+    assert!(
+        gap_above_first_band(&first) < 6.0 * width && gap_above_first_band(&cold) > 6.0 * width
+    );
+    let kerker = [
+        -25.839_218_570_981_295,
+        -22.984_941_525_802_512,
+        -20.069_651_376_736_303,
+        -17.531_619_517_573_3,
+        -16.519_179_591_355_268,
+        -16.518_208_808_423_07,
+    ];
+    for (actual, expected) in trace[..kerker.len()].iter().zip(kerker) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+    assert!(cold.ldos_fallback_steps().is_empty());
+    let json: serde_json::Value = serde_json::from_str(&to_json(&cold)).unwrap();
+    assert!(json.get("ldos_fallback_steps").is_none());
+}

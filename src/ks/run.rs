@@ -17,6 +17,7 @@ pub struct Outcome {
     basis_sizes: Vec<usize>,
     eigenvalues_ha: Vec<Vec<Vec<f64>>>,
     scf: Option<Scf>,
+    ldos_fallback_steps: Vec<usize>,
     discretization: Option<Discretization>,
 }
 
@@ -58,6 +59,10 @@ impl Outcome {
 
     pub fn scf(&self) -> Option<&Scf> {
         self.scf.as_ref()
+    }
+
+    pub fn ldos_fallback_steps(&self) -> &[usize] {
+        &self.ldos_fallback_steps
     }
 
     pub fn discretization(&self) -> Option<&Discretization> {
@@ -174,6 +179,7 @@ fn solve(
         basis_sizes: ground.basis_sizes,
         eigenvalues_ha: ground.eigenvalues,
         scf: Some(ground.scf),
+        ldos_fallback_steps: ground.ldos_fallback_steps,
         discretization: ground.discretization,
     };
     Ok((outcome, Some(next), ground.diagnosis))
@@ -200,6 +206,7 @@ fn empty_lattice(spec: &Spec, bands: usize) -> Result<Outcome, Failure> {
         basis_sizes,
         eigenvalues_ha: vec![channel],
         scf: None,
+        ldos_fallback_steps: Vec::new(),
         discretization: None,
     })
 }

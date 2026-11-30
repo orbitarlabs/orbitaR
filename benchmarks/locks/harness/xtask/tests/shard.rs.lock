@@ -1,3 +1,3 @@
-sha256 = "816a06f1c6d462443015e08038f795a6bb2b420a195d246e33cb489170f9a16c"
-reviewer = "captain-after-review-1106976"
-reason = "merge of ci-speed into mutants-size: the file holds both sides' tests"
+sha256 = "b9dca68c8ca4af7a6c753967b92b16e07279be90c92c329412458bd1427ca1a5"
+reviewer = "claude-review-pr63-f9f6f8c+captain-preapproved-129-case"
+reason = "Raise changed-line mutants shard capacity to sixteen"

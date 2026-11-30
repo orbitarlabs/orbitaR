@@ -16,9 +16,10 @@ use crate::pw::{
 };
 use crate::xc::Variable;
 use std::collections::HashMap;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, PoisonError};
 
+const LDOS_DAMPING: f64 = 0.5;
 const ITERATIONS: usize = 100;
 const BANDS_PER_THREAD: usize = 4;
 const SOLVES_IN_FLIGHT: usize = 2;
@@ -1291,6 +1292,152 @@ impl<'a> Crystal<'a> {
             onsite,
             kinetic: density.kinetic.as_deref().map(scalar),
         }
+    }
+
+    pub(super) fn thermal_density(
+        &self,
+        bands: &[Vec<Bands>],
+        eigenvalues: &[Vec<f64>],
+        fermi_level: f64,
+        width: f64,
+    ) -> Option<Vec<c64>> {
+        let weights: Vec<Vec<f64>> = eigenvalues
+            .iter()
+            .map(|point| {
+                point
+                    .iter()
+                    .map(|&e| {
+                        let u = (-(e - fermi_level).abs() / width).exp();
+                        2.0 * u / (width * (1.0 + u).powi(2))
+                    })
+                    .collect()
+            })
+            .collect();
+        if weights.iter().flatten().any(|w| !w.is_finite()) {
+            return None;
+        }
+        if weights.iter().flatten().all(|&w| w == 0.0) {
+            return Some(vec![c64::default(); self.sphere.len()]);
+        }
+        let (mut density, _) = self.output(bands, &[weights]);
+        Some(density.smooth.remove(0))
+    }
+
+    pub(super) fn ldos_residual(
+        &self,
+        ldos: &[c64],
+        input: &[f64],
+        output: &[f64],
+    ) -> Option<Vec<f64>> {
+        let delta = |i| output[i] - input[i];
+        let charge: Vec<c64> = (0..self.sphere.len())
+            .map(|g| c64::new(delta(2 * g), delta(2 * g + 1)))
+            .collect();
+        let screened = self.ldos_screened(&charge, ldos)?;
+        let mut damped: Vec<f64> = (0..input.len()).map(|i| LDOS_DAMPING * delta(i)).collect();
+        let (pairs, _) = damped.as_chunks_mut::<2>();
+        for ([real, imaginary], value) in pairs.iter_mut().zip(screened) {
+            *real = LDOS_DAMPING * value.re;
+            *imaginary = LDOS_DAMPING * value.im;
+        }
+        Some(damped)
+    }
+
+    fn ldos_screened(&self, charge: &[c64], ldos: &[c64]) -> Option<Vec<c64>> {
+        const SOLVE_STEPS: usize = 60;
+        const RELATIVE_RESIDUAL_SQUARED: f64 = 1e-12;
+        let slots = || self.sphere.iter().map(|&(slot, _)| slot);
+        let density: Vec<_> = self
+            .coarse
+            .synthesized(slots(), ldos.iter().copied())
+            .into_iter()
+            .map(|l| l.max(0.0))
+            .collect();
+        let sum: f64 = density.iter().sum();
+        if sum == 0.0 {
+            return Some(charge.to_vec());
+        }
+        if !sum.is_finite() {
+            return None;
+        }
+        let diagonal: Vec<_> = self.sphere.iter().map(|&(_, g2)| g2 / (4.0 * PI)).collect();
+        let zero = diagonal
+            .iter()
+            .position(|&d| d == 0.0)
+            .expect("the density sphere holds G = 0");
+        let mean = sum / density.len() as f64;
+        let precondition = |r: &[c64]| -> Vec<c64> {
+            let mut weighted: Vec<_> = r
+                .iter()
+                .zip(&diagonal)
+                .map(|(r, &d)| r / (d + mean))
+                .collect();
+            weighted[zero] = c64::default();
+            weighted
+        };
+        let apply = |potential: &[c64]| -> Vec<c64> {
+            let real = self.coarse.synthesized(slots(), potential.iter().copied());
+            let shift = density.iter().zip(&real).map(|(l, p)| l * p).sum::<f64>() / sum;
+            let response: Vec<_> = density
+                .iter()
+                .zip(real)
+                .map(|(l, p)| l * (p - shift))
+                .collect();
+            let response = self.coarse.coefficients(&response, slots());
+            let mut applied: Vec<_> = potential
+                .iter()
+                .zip(&diagonal)
+                .zip(response)
+                .map(|((p, &d), r)| d * p + r)
+                .collect();
+            applied[zero] = c64::default();
+            applied
+        };
+        let dot =
+            |a: &[c64], b: &[c64]| -> f64 { a.iter().zip(b).map(|(a, b)| (a.conj() * b).re).sum() };
+        let mut residual = charge.to_vec();
+        residual[zero] = c64::default();
+        let norm = dot(&residual, &residual);
+        if norm == 0.0 {
+            return Some(charge.to_vec());
+        }
+        let target = RELATIVE_RESIDUAL_SQUARED * norm;
+        let mut potential = vec![c64::default(); charge.len()];
+        let mut direction = precondition(&residual);
+        let mut inner = dot(&residual, &direction);
+        for _ in 0..SOLVE_STEPS {
+            let applied = apply(&direction);
+            let curvature = dot(&direction, &applied);
+            let step = inner / curvature;
+            if !(0.0_f64.next_up()..f64::INFINITY).contains(&step) {
+                return None;
+            }
+            for ((p, r), (direction, applied)) in potential
+                .iter_mut()
+                .zip(&mut residual)
+                .zip(direction.iter().zip(applied))
+            {
+                *p += step * direction;
+                *r -= step * applied;
+            }
+            if dot(&residual, &residual) <= target {
+                let mut screened: Vec<_> = potential
+                    .iter()
+                    .zip(&diagonal)
+                    .map(|(p, d)| p * d)
+                    .collect();
+                screened[zero] = charge[zero];
+                return Some(screened);
+            }
+            let correction = precondition(&residual);
+            let next_inner = dot(&residual, &correction);
+            let conjugate = next_inner / inner;
+            for (direction, correction) in direction.iter_mut().zip(correction) {
+                *direction = correction + conjugate * *direction;
+            }
+            inner = next_inner;
+        }
+        None
     }
 
     pub(super) fn change(&self, a: &Density, b: &Density) -> (f64, f64, f64) {

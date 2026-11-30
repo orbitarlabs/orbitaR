@@ -249,10 +249,10 @@ headline = true
 [[case]]
 number = 9
 id = "9_thread_invariance"
-what = "1 vs 4 threads, bit for bit"
+what = "1 vs 4 threads"
 unit = ""
 tier = "pr"
-exact = "bit-identical at 1 and 4 threads"
+exact = "All zero"
 run = "nightly"
 outcome = "pass"
 commit = "631c179424c6f79da323426f4b71dff321dc0103"
@@ -329,6 +329,258 @@ id = "10_acwf_subset"
 what = "ACWF subset vs ABINIT, same datasets"
 unit = "eV"
 tier = "node"
+outcome = "no record"
+
+[[case]]
+number = 11
+id = "11_speed_scaling"
+what = "F/atom vs ABINIT, speed vs QE and ABINIT"
+unit = "Ha/atom"
+tier = "claim"
+run = "claim"
+outcome = "pass"
+commit = "c25f565d6b1cf72ea239f5189bd42ff1beda6708"
+engine_sha256 = "ff4affd18b017ea07efc5f3074ee8565e611bfc2a9e7c38be97e29e9524cec94"
+record_sha256 = "44f76e5fd5fa474d583b7ccd817490a2c0ab92f1ad6d84c2d93d1862fed04b98"
+
+[[case.metric]]
+name = "free_energy_error_ha_per_atom"
+bound = "max"
+limit = 2.5e-10
+measured = 4.6483705773425754e-11
+ratio = 1.8593482309370302e-1
+headline = true
+
+[[case.claim.versus]]
+rival = "qe"
+g = 6.261066296754771e0
+g_ci = [6.081469315043664e0, 6.568400350934832e0]
+r = 2.1648641490551963e0
+
+[[case.claim.versus.pair]]
+input = "input"
+threads = 8
+t_delta_s_rival = 2.25317742e0
+t_delta_s_orbitar = 2.723348855e-1
+peak_pss_bytes_rival = 2.32045568e8
+peak_pss_bytes_orbitar = 2.35331584e8
+in_r = false
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "al2o3"
+threads = 8
+t_delta_s_rival = 7.3119721215e0
+t_delta_s_orbitar = 1.3265231095e0
+peak_pss_bytes_rival = 8.81990144e8
+peak_pss_bytes_orbitar = 5.1193344e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "gaas"
+threads = 8
+t_delta_s_rival = 2.12455173595e1
+t_delta_s_orbitar = 2.264114497e0
+peak_pss_bytes_rival = 1.286542336e9
+peak_pss_bytes_orbitar = 4.63318016e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si32"
+threads = 8
+t_delta_s_rival = 9.569330641e0
+t_delta_s_orbitar = 2.747823872e0
+peak_pss_bytes_rival = 1.400927744e9
+peak_pss_bytes_orbitar = 6.6299392e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-al2o3"
+threads = 8
+t_delta_s_rival = 7.3191432125e0
+t_delta_s_orbitar = 1.188139843e0
+peak_pss_bytes_rival = 8.85067264e8
+peak_pss_bytes_orbitar = 5.11182848e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-gaas"
+threads = 8
+t_delta_s_rival = 2.3909777913e1
+t_delta_s_orbitar = 2.306072228e0
+peak_pss_bytes_rival = 1.28714752e9
+peak_pss_bytes_orbitar = 4.53953536e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-input"
+threads = 8
+t_delta_s_rival = 2.222467777e0
+t_delta_s_orbitar = 2.90685788e-1
+peak_pss_bytes_rival = 2.31721984e8
+peak_pss_bytes_orbitar = 2.31165952e8
+in_r = false
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-si32"
+threads = 8
+t_delta_s_rival = 9.6286255505e0
+t_delta_s_orbitar = 2.967278351e0
+peak_pss_bytes_rival = 1.395645952e9
+peak_pss_bytes_orbitar = 6.72836608e8
+in_r = true
+losses = 0
+
+[[case.claim.versus]]
+rival = "abinit"
+g = 4.797280766505352e0
+g_ci = [4.67554642609339e0, 5.023215490080121e0]
+r = 1.537739018420305e0
+
+[[case.claim.versus.pair]]
+input = "input"
+threads = 8
+t_delta_s_rival = 1.007642548e0
+t_delta_s_orbitar = 2.723348855e-1
+peak_pss_bytes_rival = 1.8815488e8
+peak_pss_bytes_orbitar = 2.35331584e8
+in_r = false
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "al2o3"
+threads = 8
+t_delta_s_rival = 6.402417986e0
+t_delta_s_orbitar = 1.3265231095e0
+peak_pss_bytes_rival = 8.58079232e8
+peak_pss_bytes_orbitar = 5.1193344e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "gaas"
+threads = 8
+t_delta_s_rival = 1.0149790618e1
+t_delta_s_orbitar = 2.264114497e0
+peak_pss_bytes_rival = 5.35830528e8
+peak_pss_bytes_orbitar = 4.63318016e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "nio"
+threads = 8
+t_delta_s_rival = 4.5489075519e1
+t_delta_s_orbitar = 1.41568972335e1
+peak_pss_bytes_rival = 4.39315968e9
+peak_pss_bytes_orbitar = 1.133595136e9
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "si32"
+threads = 8
+t_delta_s_rival = 2.06645917815e1
+t_delta_s_orbitar = 2.747823872e0
+peak_pss_bytes_rival = 7.8264576e8
+peak_pss_bytes_orbitar = 6.6299392e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-al2o3"
+threads = 8
+t_delta_s_rival = 6.960160656999999e0
+t_delta_s_orbitar = 1.188139843e0
+peak_pss_bytes_rival = 8.58195456e8
+peak_pss_bytes_orbitar = 5.11182848e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-gaas"
+threads = 8
+t_delta_s_rival = 1.0575552537e1
+t_delta_s_orbitar = 2.306072228e0
+peak_pss_bytes_rival = 5.3491712e8
+peak_pss_bytes_orbitar = 4.53953536e8
+in_r = true
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-input"
+threads = 8
+t_delta_s_rival = 1.07596081e0
+t_delta_s_orbitar = 2.90685788e-1
+peak_pss_bytes_rival = 1.88157952e8
+peak_pss_bytes_orbitar = 2.31165952e8
+in_r = false
+losses = 0
+
+[[case.claim.versus.pair]]
+input = "held-out-si32"
+threads = 8
+t_delta_s_rival = 2.0758305921e1
+t_delta_s_orbitar = 2.967278351e0
+peak_pss_bytes_rival = 7.79769344e8
+peak_pss_bytes_orbitar = 6.72836608e8
+in_r = true
+losses = 0
+
+[[case.claim.skip]]
+code = "qe"
+input = "nio"
+atoms = 4
+kind = "skipped"
+reason = "no Ni dataset converges NiO in QE (2026-11-06)"
+
+[case.claim.node]
+
+[case.claim.node.abinit]
+abinit = "10.0.3 h2b8cb88_2 sha256:d6e50e88abb41ba371118d3ad468665ec00ea8b7256e1e6fc9d23d4e5166f379"
+fftw = "3.3.10 mpi_mpich_h084ba78_11 sha256:2206800d2d50f5f7f25ef8ae30fc96d0be2ad7c70f103350479e2f132bf6ff0b"
+libblas = "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968"
+libopenblas = "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60"
+libxc = "4.3.4 hd8f1df9_4 sha256:3c0a6aa19df8d7c0c803ebc42346ae4354759a5ba51219c23077ef28b41845d8"
+mpich = "4.3.2 h79b1c89_101 sha256:c3f819f0e6986d775140773a840cff2a6c1b6a620f299b2408227a63886c6b16"
+
+[case.claim.node.host]
+core_cpus = ["0", "1", "2", "3", "4", "5", "6", "7"]
+cores = 8
+cpu = "AMD EPYC 9645 96-Core Processor"
+cpus_allowed = "0-7"
+governor = "unknown"
+kernel = "6.8.0-147-generic"
+logical_cpus = 8
+memory_bytes = 16762851328
+microcode = "0xb101058"
+smt = "notsupported"
+
+[case.claim.node.orbitar]
+build = "cargo build --release --locked --package orbitar --bin orbitar"
+
+[case.claim.node.orbitar.profile_release]
+lto = "thin"
+
+[case.claim.node.qe]
+fftw = "3.3.11 nompi_h3b011a4_100 sha256:6fd5d681fba20adaca771f138ac52dbf0a52e0dc2ac31b9ce7406068d102a9a7"
+libblas = "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968"
+libopenblas = "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60"
+openmpi = "5.0.11 hee33aa4_0 sha256:14b0aac9c9253586558fdede5e0ccfaf3a359dd5c702514af642b96e1f3322f0"
+qe = "7.5 h19104ac_2 sha256:4f21a746fcc644d2170caf28e6b620716e993f8a994a9810dce694c49a3f03da"
+
+[[case]]
+number = 12
+id = "12_memory_scaling"
+what = "Si 2 to 128 vs QE, ABINIT: terms, T, Pss"
+unit = "Ha"
+tier = "claim"
 outcome = "no record"
 
 [[case]]
