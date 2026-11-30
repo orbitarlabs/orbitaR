@@ -4,9 +4,10 @@
 <text x="48.0" y="94.0" font-size="30.0" font-weight="650" fill="#171817">Time as cells grow</text>
 <text x="48.0" y="122.0" font-size="15.0" fill="#6b6964">median T(δ) per cell size · log–log axes · lower is better</text>
 <text x="48.0" y="200.0" font-size="52.0" font-weight="700" fill="#bf6038">1.05×</text>
-<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#171817">faster than QE at 128 atoms</text>
-<text x="48.0" y="250.0" font-size="13.0" fill="#6b6964">ratio (rounded down)</text>
-<text x="48.0" y="268.0" font-size="13.0" fill="#6b6964">from median T(δ) of si128</text>
+<text x="48.0" y="228.0" font-size="16.0" font-weight="600" fill="#171817">level with QE at 128 atoms</text>
+<text x="48.0" y="250.0" font-size="13.0" fill="#6b6964">(ranges overlap)</text>
+<text x="48.0" y="268.0" font-size="13.0" fill="#6b6964">ratio (rounded down)</text>
+<text x="48.0" y="286.0" font-size="13.0" fill="#6b6964">from median T(δ) of si128</text>
 <text x="336.0" y="200.0" font-size="52.0" font-weight="700" fill="#bf6038">16.45×</text>
 <text x="336.0" y="228.0" font-size="16.0" font-weight="600" fill="#171817">faster than ABINIT at 128 atoms</text>
 <text x="336.0" y="250.0" font-size="13.0" fill="#6b6964">ratio (rounded down)</text>
@@ -46,7 +47,8 @@
 <circle cx="584.0" cy="507.9" r="5" fill="#bf6038"/>
 <circle cx="700.0" cy="489.0" r="5" fill="#bf6038"/>
 <circle cx="816.0" cy="450.7" r="5" fill="#bf6038"/>
-<text x="828.0" y="455.7" font-size="15.0" font-weight="600" fill="#bf6038">orbitaR</text>
+<line x1="821.0" y1="450.7" x2="826.0" y2="468.9" stroke="#bf6038" stroke-width="1.0"/>
+<text x="828.0" y="473.9" font-size="15.0" font-weight="600" fill="#bf6038">orbitaR</text>
 <polyline points="120.0,533.4 352.0,520.5 468.0,506.1 584.0,480.4 700.0,451.1 816.0,448.9" fill="none" stroke="#2f7f78" stroke-width="3" stroke-linejoin="round"/>
 <circle cx="120.0" cy="533.4" r="5" fill="#2f7f78"/>
 <circle cx="352.0" cy="520.5" r="5" fill="#2f7f78"/>

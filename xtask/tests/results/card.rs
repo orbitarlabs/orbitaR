@@ -6,6 +6,7 @@ use super::{WHAT, cases, commit, read, s11};
 use crate::{has, lever, write};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use statrs::statistics::Statistics as _;
 use std::{fs, path::Path};
 
 const CARDS: [&str; 8] = [
@@ -328,6 +329,141 @@ fn a_ratio_that_shows_no_advantage_is_worded_as_a_plain_quotient() {
         ],
     );
     assert!(!cards[4].contains("faster than QE"), "{}", cards[4]);
+}
+
+#[test]
+fn the_scaling_headline_uses_the_timed_run_ranges_at_the_largest_cell() {
+    let mine = [504.0, 510.0, 512.0, 515.0, 520.0];
+    for (name, theirs, overlap) in [
+        (
+            "cards-ranges-overlap",
+            [515.0, 522.0, 524.0, 527.0, 532.0],
+            true,
+        ),
+        (
+            "cards-ranges-touch",
+            [520.0, 522.0, 524.0, 527.0, 532.0],
+            true,
+        ),
+        (
+            "cards-ranges-apart",
+            [521.0, 522.0, 524.0, 527.0, 532.0],
+            false,
+        ),
+    ] {
+        let inputs = cells();
+        let root = claim_cases(name, &inputs, Claims::Memory);
+        let head = commit(&root, "head");
+        let mut record = measured_record(&head, &inputs);
+        for (code, timed) in [("orbitar", mine), ("qe", theirs)] {
+            let block = record["speed"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|b| b["code"] == code && b["input"] == "d")
+                .unwrap();
+            block["t_delta_s"] = json!(timed);
+            block["wall_s"] = json!(timed.map(|t| t + 1.0));
+            block["range_t_delta_s"] = json!([timed[0], timed[4]]);
+            block["median_t_delta_s"] = json!(timed[2]);
+            let times = timed.as_slice();
+            block["cv_t_delta"] = json!(times.std_dev() / times.mean());
+        }
+        assert!(collected(&root, &summed(&root, record)).is_empty());
+        assert!(lever(&["results", "render"], &root).is_empty());
+        for card in &cards_of(&root)[4..6] {
+            holds(
+                card,
+                &[">1.02×</text>", ">faster than ABINIT at 128 atoms</text>"],
+            );
+            if overlap {
+                holds(
+                    card,
+                    &[
+                        ">level with QE at 128 atoms</text>",
+                        ">(ranges overlap)</text>",
+                    ],
+                );
+                assert!(
+                    !card.contains(">faster than QE at 128 atoms</text>"),
+                    "{name}"
+                );
+            } else {
+                holds(card, &[">faster than QE at 128 atoms</text>"]);
+                assert!(!card.contains(">(ranges overlap)</text>"), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn close_scaling_endpoints_keep_distinct_labels_and_their_measured_positions() {
+    for (name, times, point_y) in [
+        (
+            "cards-close-endpoints",
+            [512.0, 520.0, 1537.536],
+            ["427.4", "427.0", "398.8"],
+        ),
+        (
+            "cards-bottom-endpoints",
+            [0.1, 0.101, 0.102],
+            ["650.0", "649.7", "649.4"],
+        ),
+    ] {
+        let mut inputs = cells();
+        for (run, time) in inputs[3].runs.iter_mut().zip(times) {
+            run.as_mut().unwrap().0 = time;
+        }
+        let cards = rendered(name, &inputs, Claims::Memory);
+        for card in &cards[4..6] {
+            let svg = roxmltree::Document::parse(card).unwrap();
+            let nodes = || svg.root_element().children();
+            let coordinate = |node: roxmltree::Node<'_, '_>, name| {
+                node.attribute(name).unwrap().parse::<f64>().unwrap()
+            };
+            let mut labels: Vec<_> = ["orbitaR", "QE", "ABINIT"]
+                .into_iter()
+                .zip(point_y)
+                .map(|(series, expected_y)| {
+                    let label = nodes()
+                        .find(|n| n.has_tag_name("text") && n.text() == Some(series))
+                        .unwrap();
+                    (expected_y.parse::<f64>().unwrap(), expected_y, label)
+                })
+                .collect();
+            labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let boxes: Vec<_> = labels
+                .iter()
+                .map(|&(_, _, label)| {
+                    let y = coordinate(label, "y");
+                    assert!((355.0..=655.0).contains(&y), "{name}: {card}");
+                    (y - coordinate(label, "font-size"), y + 4.0)
+                })
+                .collect();
+            assert!(
+                boxes.windows(2).all(|pair| pair[0].1 <= pair[1].0),
+                "{name}: overlapping label boxes {boxes:?}"
+            );
+            for (point_y, expected_y, label) in labels {
+                let fill = label.attribute("fill").unwrap();
+                assert!(nodes().any(|n| {
+                    n.has_tag_name("circle")
+                        && n.attribute("fill") == Some(fill)
+                        && n.attribute("cx") == Some("816.0")
+                        && n.attribute("cy") == Some(expected_y)
+                }));
+                let y = coordinate(label, "y") - 5.0;
+                if (y - point_y).abs() > 0.05 {
+                    assert!(nodes().any(|n| {
+                        n.has_tag_name("line")
+                            && n.attribute("stroke") == Some(fill)
+                            && n.attribute("y1") == Some(expected_y)
+                            && (coordinate(n, "y2") - y).abs() < 0.05
+                    }));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -658,7 +794,7 @@ fn a_size_series_flat_at_one_power_of_ten_spans_one_decade_above_it() {
 }
 
 #[test]
-fn a_ratio_of_exactly_one_at_the_largest_size_is_worded_as_a_plain_quotient() {
+fn identical_timing_ranges_at_the_largest_size_are_worded_as_level() {
     let mut even = cells();
     even[3].runs[1] = Some((512.0, 12_864_000_000));
     let cards = rendered("cards-even", &even, Claims::Memory);
@@ -666,7 +802,8 @@ fn a_ratio_of_exactly_one_at_the_largest_size_is_worded_as_a_plain_quotient() {
         &cards[4],
         &[
             ">1.00×</text>",
-            ">QE time ÷ orbitaR time at 128 atoms</text>",
+            ">level with QE at 128 atoms</text>",
+            ">(ranges overlap)</text>",
         ],
     );
     assert!(!cards[4].contains("faster than QE"), "{}", cards[4]);

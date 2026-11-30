@@ -681,6 +681,13 @@ fn scaling<'a>(rows: &'a [Row], records: &BTreeMap<String, String>) -> Option<Sc
         .filter(|c| c.0 == largest)
         .map(|c| c.1)
         .collect();
+    let speed = recorded_speed(row, records).unwrap_or_default();
+    let range = |input: &str, code: &str| {
+        let block = speed
+            .iter()
+            .find(|b| b.input == input && b.code.to_string() == code)?;
+        Some(block.timing.as_ref()?.range_t_delta_s)
+    };
     let mut heroes = Vec::new();
     let mut alphas = Vec::new();
     for s in claim.series.iter().filter(|s| s.code != ORBITAR) {
@@ -703,13 +710,28 @@ fn scaling<'a>(rows: &'a [Row], records: &BTreeMap<String, String>) -> Option<Sc
             continue;
         };
         let ratio = theirs / mine;
+        let ranges = range(input, ORBITAR).zip(range(input, &s.code));
+        let (line, qualifier) = match ranges {
+            Some(([_, our_max], [their_min, _])) if our_max < their_min => {
+                (format!("faster than {name} at {largest} atoms"), "")
+            }
+            Some(([our_min, our_max], [their_min, their_max]))
+                if our_min <= their_max && their_min <= our_max =>
+            {
+                (
+                    format!("level with {name} at {largest} atoms"),
+                    "(ranges overlap) · ",
+                )
+            }
+            _ => (format!("{name} time ÷ orbitaR time at {largest} atoms"), ""),
+        };
         heroes.push(Hero {
             big: format!("{}×", lower_bound(ratio)),
-            line: match ratio > 1.0 {
-                true => format!("faster than {name} at {largest} atoms"),
-                false => format!("{name} time ÷ orbitaR time at {largest} atoms"),
-            },
-            note: format!("ratio (rounded down) · from median T(δ) of {}", stem(input)),
+            line,
+            note: format!(
+                "{qualifier}ratio (rounded down) · from median T(δ) of {}",
+                stem(input)
+            ),
         });
     }
     heroes.push(Hero {
@@ -720,7 +742,6 @@ fn scaling<'a>(rows: &'a [Row], records: &BTreeMap<String, String>) -> Option<Sc
             .collect::<Vec<_>>()
             .join(" · "),
     });
-    let speed = recorded_speed(row, records).unwrap_or_default();
     let delta = convergence(&speed);
     Some(Scaling {
         claim,
@@ -746,6 +767,7 @@ impl Card for Scaling<'_> {
         const PLOT: f64 = 300.0;
         const LEFT: f64 = PAD + 72.0;
         const RIGHT: f64 = WIDTH - PAD - 96.0;
+        const LABEL_HEIGHT: f64 = 20.0;
         let lines: Vec<&str> = self.caption.iter().flat_map(|s| wrap_caption(s)).collect();
         let bottom = TOP + PLOT;
         let height = bottom + 84.0 + CAPTION_STEP * lines.len() as f64;
@@ -758,11 +780,8 @@ impl Card for Scaling<'_> {
         svg.heroes(&self.heroes);
         let points = || self.claim.series.iter().flat_map(measured);
         let sizes: BTreeSet<u32> = points().map(|(p, _)| p.atoms).collect();
-        let (first, last) = (
-            f64::from(*sizes.first().unwrap_or(&1)),
-            f64::from(*sizes.last().unwrap_or(&1)),
-        );
-        let (lo, hi) = (log10(first), log10(last));
+        let (first, last) = (*sizes.first().unwrap_or(&1), *sizes.last().unwrap_or(&1));
+        let (lo, hi) = (log10(f64::from(first)), log10(f64::from(last)));
         let times: Vec<f64> = points().map(|(_, t)| log10(t)).collect();
         let low = times.iter().copied().fold(f64::INFINITY, f64::min).floor();
         let high = times
@@ -807,7 +826,30 @@ impl Card for Scaling<'_> {
             PALETTE.muted,
             "atoms per cell",
         );
-        for s in &self.claim.series {
+        let mut endpoints: Vec<_> = self
+            .claim
+            .series
+            .iter()
+            .map(|s| {
+                let (p, t) = measured(s).last()?;
+                let point_y = y(t);
+                Some((p.atoms, point_y, point_y))
+            })
+            .collect();
+        let mut right_labels: Vec<_> = endpoints
+            .iter_mut()
+            .flatten()
+            .filter_map(|(atoms, _, label_y)| (*atoms == last).then_some(label_y))
+            .collect();
+        right_labels.sort_by(|a, b| a.total_cmp(b));
+        let mut min_y = TOP;
+        let mut max_y = bottom - LABEL_HEIGHT * right_labels.len().saturating_sub(1) as f64;
+        for label_y in right_labels {
+            *label_y = label_y.max(min_y).min(max_y);
+            min_y = *label_y + LABEL_HEIGHT;
+            max_y += LABEL_HEIGHT;
+        }
+        for (s, endpoint) in self.claim.series.iter().zip(endpoints) {
             let fill = colour(&s.code);
             let path: Vec<String> = measured(s)
                 .map(|(p, t)| format!("{},{}", px(x(p.atoms)), px(y(t))))
@@ -827,10 +869,19 @@ impl Card for Scaling<'_> {
                     fill[theme]
                 );
             }
-            if let Some((p, t)) = measured(s).last() {
+            if let Some((atoms, point_y, label_y)) = endpoint {
+                let point_x = x(atoms);
+                if label_y != point_y {
+                    svg.line(
+                        (point_x + 5.0, point_y),
+                        (point_x + 10.0, label_y),
+                        fill,
+                        1.0,
+                    );
+                }
                 svg.text(
-                    x(p.atoms) + 12.0,
-                    y(t) + 5.0,
+                    point_x + 12.0,
+                    label_y + 5.0,
                     15.0,
                     " font-weight=\"600\"",
                     fill,
