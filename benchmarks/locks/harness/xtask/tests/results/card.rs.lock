@@ -1,3 +1,3 @@
 sha256 = "ad564480a6da53b6678a27eca0d75588e907e2e7df82d593cd86b926887a1dae"
-reviewer = "PENDING"
-reason = "Account for lost timed runs and verify scaling leader coordinates"
+reviewer = "claude-review2-68-99f7110"
+reason = "Separate scaling labels, qualify speed wording by timed run ranges, and count lost runs"
