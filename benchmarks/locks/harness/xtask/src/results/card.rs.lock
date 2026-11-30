@@ -1,3 +1,3 @@
-sha256 = "4fc71023a68e889d8a13e8dfca73b1c3aa06c40939e1b91e6456e25124606f16"
+sha256 = "ce8ff665da521e23131e198d0d1260bc10dc5122087777278197540d708f4467"
 reviewer = "PENDING"
-reason = "Separate scaling labels and qualify speed wording by timed run ranges"
+reason = "Account for lost timed runs and verify scaling leader coordinates"

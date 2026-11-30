@@ -686,7 +686,11 @@ fn scaling<'a>(rows: &'a [Row], records: &BTreeMap<String, String>) -> Option<Sc
         let block = speed
             .iter()
             .find(|b| b.input == input && b.code.to_string() == code)?;
-        Some(block.timing.as_ref()?.range_t_delta_s)
+        let mut range = block.timing.as_ref()?.range_t_delta_s;
+        if code == ORBITAR && !block.losses.is_empty() {
+            range[1] = f64::INFINITY;
+        }
+        Some(range)
     };
     let mut heroes = Vec::new();
     let mut alphas = Vec::new();

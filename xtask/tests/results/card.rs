@@ -397,6 +397,58 @@ fn the_scaling_headline_uses_the_timed_run_ranges_at_the_largest_cell() {
 }
 
 #[test]
+fn a_lost_orbitar_run_prevents_a_faster_headline_at_the_largest_cell() {
+    let inputs = cells();
+    let root = claim_cases("cards-orbitar-loss", &inputs, Claims::Memory);
+    let head = commit(&root, "head");
+    let mut record = measured_record(&head, &inputs);
+    let block = record["speed"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|b| b["code"] == "orbitar" && b["input"] == "d")
+        .unwrap();
+    let timed = [
+        450.0, 512.0, 570.0, 512.0, 512.0, 512.0, 512.0, 512.0, 512.0,
+    ];
+    let times = timed.as_slice();
+    block["t_delta_s"] = json!(timed);
+    block["wall_s"] = json!(timed.map(|t| t + 1.0));
+    for key in ["peak_rss_bytes", "peak_pss_bytes", "steps"] {
+        let samples = block[key].as_array_mut().unwrap();
+        samples.resize(timed.len(), samples[0].clone());
+    }
+    block["losses"] = json!(["orbitar: lost"]);
+    block["range_t_delta_s"] = json!([450.0, 570.0]);
+    block["cv_t_delta"] = json!(times.std_dev() / times.mean());
+    for key in ["load", "during"] {
+        let readings = block[key].as_array_mut().unwrap();
+        readings.resize(timed.len() + 2, readings[0].clone());
+    }
+    for key in ["runs_s", "peak_rss_bytes"] {
+        let samples = record[key].as_array_mut().unwrap();
+        samples.resize(samples.len() + timed.len() - 5, samples[0].clone());
+    }
+    assert_eq!(
+        collected(&root, &summed(&root, record)),
+        Vec::<String>::new()
+    );
+    assert!(lever(&["results", "render"], &root).is_empty());
+    for card in &cards_of(&root)[4..6] {
+        holds(
+            card,
+            &[
+                ">8.02×</text>",
+                ">level with QE at 128 atoms</text>",
+                ">level with ABINIT at 128 atoms</text>",
+                ">(ranges overlap)</text>",
+            ],
+        );
+        assert!(!card.contains("faster than"), "{card}");
+    }
+}
+
+#[test]
 fn close_scaling_endpoints_keep_distinct_labels_and_their_measured_positions() {
     for (name, times, point_y) in [
         (
@@ -457,6 +509,8 @@ fn close_scaling_endpoints_keep_distinct_labels_and_their_measured_positions() {
                     assert!(nodes().any(|n| {
                         n.has_tag_name("line")
                             && n.attribute("stroke") == Some(fill)
+                            && n.attribute("x1") == Some("821.0")
+                            && n.attribute("x2") == Some("826.0")
                             && n.attribute("y1") == Some(expected_y)
                             && (coordinate(n, "y2") - y).abs() < 0.05
                     }));
