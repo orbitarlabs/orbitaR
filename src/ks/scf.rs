@@ -273,17 +273,22 @@ pub(super) fn ground_state(
             return Ok((ground, next));
         }
         let added = grown - reported;
-        if step == 1 {
-            use_ldos =
-                can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width);
-        }
-        let ldos = if added == 0 && use_ldos {
+        let eligible = if step == 1 {
+            can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
+        } else {
+            use_ldos
+        };
+        let mut ldos = if added == 0 && eligible {
             on(pool.as_ref(), || {
                 crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, width)
             })
         } else {
             None
         };
+        if step == 1 {
+            ldos = ldos.filter(|l| crystal.has_long_wave_ldos(l));
+            use_ldos = ldos.is_some();
+        }
         if added == 0 {
             smallest = smallest.min(change.0);
             tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest).clamp(

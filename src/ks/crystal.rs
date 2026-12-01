@@ -2,6 +2,7 @@ pub(super) use super::density::Density;
 use super::density::{Columns, Occupied, Sums};
 use super::diagnosis::{Diagnosis, SphereState};
 pub(super) use super::field::Field;
+use super::mixer::MIXING_DAMPING;
 use super::run::Discretization;
 use super::{
     Failure, Hamiltonian, Local, Nonlocal, Weight, ewald_energy_ha, ewald_forces_ha_bohr,
@@ -1321,6 +1322,21 @@ impl<'a> Crystal<'a> {
         }
         let (mut density, _) = self.output(bands, &[weights]);
         Some(density.smooth.remove(0))
+    }
+
+    pub(super) fn has_long_wave_ldos(&self, ldos: &[c64]) -> bool {
+        let volume = self.spec.draft().cell.volume();
+        let mut mean = 0.0;
+        let mut variation = 0.0_f64;
+        for (&(_, g2), value) in self.sphere.iter().zip(ldos) {
+            if g2 == 0.0 {
+                mean = value.re;
+            } else {
+                let damping = Weight::density(g2, volume).damping / MIXING_DAMPING;
+                variation = variation.hypot((1.0 - damping) * value.norm());
+            }
+        }
+        variation > mean
     }
 
     pub(super) fn ldos_residual(

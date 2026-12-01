@@ -1,7 +1,7 @@
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
-use orbitar::model::{Cell, Draft, KPoints, Solver, Spec};
+use orbitar::model::{Cell, Draft, KPoints, Smearing, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -976,6 +976,45 @@ fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
         assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
     }
     assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn a_gapped_long_cell_without_thermal_response_keeps_the_kerker_update() {
+    let (smeared, dataset) = long_gapped_cell(1e-8);
+    assert_first_update_is_kerker(smeared, &dataset);
+}
+
+#[test]
+fn a_gapped_supercell_with_repeated_thermal_response_keeps_the_kerker_update() {
+    let (mut smeared, dataset) = long_gapped_cell(0.0002);
+    smeared.atoms = (0..4)
+        .map(|layer| (6, [0.0, 0.0, f64::from(layer) / 4.0]))
+        .collect();
+    smeared.bands = Some(12);
+    smeared.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    smeared.solver = Solver::Dense;
+    assert_first_update_is_kerker(smeared, &dataset);
+}
+
+fn assert_first_update_is_kerker(smeared: Draft, dataset: &Dataset) {
+    let fixed = Draft {
+        smearing: Some(Smearing::Fixed),
+        width_ha: None,
+        ..smeared.clone()
+    };
+    let trace = |mut draft: Draft| {
+        draft.max_iterations = 2;
+        let mut trace = Vec::new();
+        let result = run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, free_ha| trace.push(free_ha),
+        );
+        assert!(matches!(result, Err(Failure::Unconverged(_))));
+        assert_eq!(trace.len(), 2);
+        trace
+    };
+    assert_eq!(trace(smeared), trace(fixed));
 }
 
 #[test]
