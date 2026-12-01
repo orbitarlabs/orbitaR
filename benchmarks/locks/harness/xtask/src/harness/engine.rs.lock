@@ -1,3 +1,3 @@
 sha256 = "ca5d713edb975ae95167a3d1b54b3e42dbf65b9f7a6e72504eaa0bf91e58d9a4"
-reviewer = "PENDING"
-reason = "Rule ldos_fallback_steps as an SCF-trajectory diagnostic: under rigid rotation its value and presence may differ, like scf_steps"
+reviewer = "claude-review1-69-a8bc443"
+reason = "Rule ldos_fallback_steps as an SCF-trajectory diagnostic: under rigid rotation its value and presence may differ (scf_steps: value only); Transform::Files becomes Exact(label) for datasets"
