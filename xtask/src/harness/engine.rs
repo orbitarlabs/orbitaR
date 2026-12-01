@@ -67,7 +67,7 @@ enum Transform {
     Tensor,
     Occupations,
     Steps,
-    Files,
+    Exact(&'static str),
     Discrete,
 }
 
@@ -95,7 +95,7 @@ const FIELDS: [(&str, Transform); 25] = [
     ("forces_ha_bohr", Transform::Vectors),
     ("stress_ha_bohr3", Transform::Tensor),
     ("scf_steps", Transform::Steps),
-    ("datasets", Transform::Files),
+    ("datasets", Transform::Exact("read other files")),
     ("discretization", Transform::Discrete),
 ];
 
@@ -927,7 +927,19 @@ pub(crate) fn deviation(
 ) -> Result<Change, Failure> {
     let parse = |s: &str| -> Result<serde_json::Map<String, Value>, Failure> {
         match serde_json::from_str(s) {
-            Ok(Value::Object(map)) => Ok(map),
+            Ok(Value::Object(mut map)) => {
+                if let Some(steps) = map.remove("ldos_fallback_steps")
+                    && !steps
+                        .as_array()
+                        .is_some_and(|steps| steps.iter().all(Value::is_u64))
+                {
+                    return Err(Failure::Engine(
+                        "invariance: `ldos_fallback_steps` must be an array of non-negative integers"
+                            .into(),
+                    ));
+                }
+                Ok(map)
+            }
             Ok(_) => Err(Failure::Engine("engine stdout is not a JSON object".into())),
             Err(e) => Err(Failure::Engine(format!("engine stdout is not JSON: {e}"))),
         }
@@ -949,12 +961,13 @@ pub(crate) fn deviation(
                     .map_err(|e| Failure::Engine(format!("invariance: `{key}`: {e}")))?;
             }
         }
-        if let Transform::Files | Transform::Discrete = transform {
+        let exact = match transform {
+            Transform::Exact(what) => Some(*what),
+            Transform::Discrete => Some("made other discrete choices"),
+            _ => None,
+        };
+        if let Some(what) = exact {
             if value != other {
-                let what = match transform {
-                    Transform::Files => "read other files",
-                    _ => "made other discrete choices",
-                };
                 return Err(Failure::Engine(format!(
                     "invariance: the rotated run {what}: `{key}` {other}"
                 )));
@@ -967,7 +980,7 @@ pub(crate) fn deviation(
             Transform::Invariant
             | Transform::Occupations
             | Transform::Steps
-            | Transform::Files
+            | Transform::Exact(_)
             | Transform::Discrete => Some(value.clone()),
         };
         let change = (expected.as_ref())
@@ -975,7 +988,7 @@ pub(crate) fn deviation(
             .ok_or_else(|| Failure::Engine(format!("invariance: `{key}` changed shape")))?;
         let bound = ROTATION_ABS + ROTATION_REL * magnitude(value);
         worst.add(match transform {
-            Transform::Steps | Transform::Files | Transform::Discrete => continue,
+            Transform::Steps | Transform::Exact(_) | Transform::Discrete => continue,
             Transform::Occupations => occupations(input, (&a, &b), bound)?,
             Transform::Invariant | Transform::Vectors | Transform::Tensor => Change {
                 max: change,
