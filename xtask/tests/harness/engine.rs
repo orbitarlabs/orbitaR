@@ -57,20 +57,34 @@ fn a_rotated_step_count_must_still_be_a_number() {
 }
 
 #[test]
-fn a_rotated_run_must_fall_back_at_the_same_ldos_steps() {
-    for (turned, pass) in [("[1, 4]", true), ("[1, 5]", false)] {
-        let body = format!(
-            "{UPRIGHT}\n[ \"$c\" = \"$up\" ] && s='[1, 4]' || s='{turned}'\nprintf '{{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"ldos_fallback_steps\": %s}}' \"$s\""
+fn a_rotated_run_may_change_or_omit_ldos_fallback_steps() {
+    for (original, turned) in [("[1, 5]", "[2]"), ("[1, 5]", ""), ("", "[2]")] {
+        assert_eq!(
+            ldos_fallbacks(original, turned),
+            Outcome::Pass,
+            "{original:?} -> {turned:?}"
         );
-        let (outcome, _) = run_case("engine-ldos-fallback", CASE, INPUT, &body, honest);
-        match pass {
-            true => assert_eq!(outcome, Outcome::Pass),
-            false => assert!(
-                matches!(&outcome, Outcome::Fail(why) if why.contains("invariance: the rotated run changed: `ldos_fallback_steps` [1,5]")),
-                "{outcome:?}"
-            ),
-        }
     }
+}
+
+#[test]
+fn ldos_fallback_steps_must_list_non_negative_integers() {
+    for (original, turned) in [("1", ""), ("", "1"), ("[1]", "[1, -1]"), ("[1.5]", "[1]")] {
+        let outcome = ldos_fallbacks(original, turned);
+        assert!(
+            matches!(&outcome, Outcome::Fail(why) if why.contains("invariance: `ldos_fallback_steps` must be an array of non-negative integers")),
+            "{original:?} -> {turned:?}: {outcome:?}"
+        );
+    }
+}
+
+fn ldos_fallbacks(original: &str, turned: &str) -> Outcome {
+    let body = format!(
+        "{UPRIGHT}\n[ \"$c\" = \"$up\" ] && s='{original}' || s='{turned}'\n\
+         [ -z \"$s\" ] || s=\", \\\"ldos_fallback_steps\\\": $s\"\n\
+         printf '{{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1]%s}}' \"$s\""
+    );
+    run_case("engine-ldos-fallback", CASE, INPUT, &body, honest).0
 }
 
 #[test]

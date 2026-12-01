@@ -71,7 +71,7 @@ enum Transform {
     Discrete,
 }
 
-const FIELDS: [(&str, Transform); 26] = [
+const FIELDS: [(&str, Transform); 25] = [
     ("eigenvalues_ha", Transform::Invariant),
     ("basis_sizes", Transform::Invariant),
     ("ewald_energy_ha", Transform::Invariant),
@@ -95,7 +95,6 @@ const FIELDS: [(&str, Transform); 26] = [
     ("forces_ha_bohr", Transform::Vectors),
     ("stress_ha_bohr3", Transform::Tensor),
     ("scf_steps", Transform::Steps),
-    ("ldos_fallback_steps", Transform::Exact("changed")),
     ("datasets", Transform::Exact("read other files")),
     ("discretization", Transform::Discrete),
 ];
@@ -928,7 +927,19 @@ pub(crate) fn deviation(
 ) -> Result<Change, Failure> {
     let parse = |s: &str| -> Result<serde_json::Map<String, Value>, Failure> {
         match serde_json::from_str(s) {
-            Ok(Value::Object(map)) => Ok(map),
+            Ok(Value::Object(mut map)) => {
+                if let Some(steps) = map.remove("ldos_fallback_steps")
+                    && !steps
+                        .as_array()
+                        .is_some_and(|steps| steps.iter().all(Value::is_u64))
+                {
+                    return Err(Failure::Engine(
+                        "invariance: `ldos_fallback_steps` must be an array of non-negative integers"
+                            .into(),
+                    ));
+                }
+                Ok(map)
+            }
             Ok(_) => Err(Failure::Engine("engine stdout is not a JSON object".into())),
             Err(e) => Err(Failure::Engine(format!("engine stdout is not JSON: {e}"))),
         }

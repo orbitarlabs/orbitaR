@@ -1,3 +1,3 @@
-sha256 = "9d13f04f4c1945ecb7bf3c09f0560ace16e89182ccebfeb67200758ce977790c"
+sha256 = "344b1dfaa07b3f3b398d35ef878ed305a377367396fea93eb54db790ae7dca43"
 reviewer = "PENDING"
-reason = "Check LDOS fallback step lists exactly under rigid rotation and cover the rule through the harness API"
+reason = "Rule ldos_fallback_steps as an SCF-trajectory diagnostic: under rigid rotation its value and presence may differ, like scf_steps"
