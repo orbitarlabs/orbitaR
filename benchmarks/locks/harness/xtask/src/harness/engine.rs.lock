@@ -1,3 +1,3 @@
-sha256 = "4abd19b08657bd27628fd0e7262bf03a4ce22c9e5b23629826a12ca63bb8488e"
-reviewer = "captain-after-merge-check-61b43a8+ddce4a9"
-reason = "Merge main ddce4a9 into rival-reuse: the file equals git's automatic merge of 61b43a8 and ddce4a9 (each side reviewed)"
+sha256 = "172813403b148dd859316d7b92379f2e0f2c4dd66eff5bc686f919c6474e47bc"
+reviewer = "PENDING"
+reason = "Check LDOS fallback step lists exactly under rigid rotation and cover the rule through the harness API"

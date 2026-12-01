@@ -57,6 +57,23 @@ fn a_rotated_step_count_must_still_be_a_number() {
 }
 
 #[test]
+fn a_rotated_run_must_fall_back_at_the_same_ldos_steps() {
+    for (turned, pass) in [("[1, 4]", true), ("[1, 5]", false)] {
+        let body = format!(
+            "{UPRIGHT}\n[ \"$c\" = \"$up\" ] && s='[1, 4]' || s='{turned}'\nprintf '{{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"ldos_fallback_steps\": %s}}' \"$s\""
+        );
+        let (outcome, _) = run_case("engine-ldos-fallback", CASE, INPUT, &body, honest);
+        match pass {
+            true => assert_eq!(outcome, Outcome::Pass),
+            false => assert!(
+                matches!(&outcome, Outcome::Fail(why) if why.contains("invariance: the rotated run changed: `ldos_fallback_steps` [1,5]")),
+                "{outcome:?}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn a_rotated_run_may_not_add_a_field() {
     let body = format!(
         "{UPRIGHT}\n[ \"$c\" = \"$up\" ] && {GOOD} || printf '{{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"spin\": 0}}'"
