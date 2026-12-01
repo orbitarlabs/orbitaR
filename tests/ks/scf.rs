@@ -1043,6 +1043,34 @@ fn a_gapped_cell_can_switch_to_ldos_after_a_kerker_start() {
 }
 
 #[test]
+fn a_gapped_cell_waits_for_hartree_residual_dominance_before_switching() {
+    let (mut draft, dataset) = long_gapped_cell(0.002);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 19.0]]).unwrap();
+    draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.5])];
+    draft.bands = Some(10);
+    draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    draft.solver = Solver::Dense;
+    let mut trace = Vec::new();
+    run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, energy| trace.push(energy),
+    )
+    .unwrap();
+    for (step, expected) in [
+        (9, -61.492_793_298_791_38),
+        (11, -61.492_966_832_755_286),
+        (14, -61.492_966_923_189_81),
+    ] {
+        let actual = trace[step - 1];
+        assert!(
+            (actual - expected).abs() < 1e-10,
+            "step {step}: {actual} vs {expected}"
+        );
+    }
+}
+
+#[test]
 fn the_first_update_switches_across_six_smearing_widths() {
     let screened = (0.001, -15.579_886_183_037_724);
     let kerker = (0.00115, -24.682_223_815_353_865);
