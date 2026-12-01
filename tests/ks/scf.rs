@@ -1025,13 +1025,22 @@ fn a_gapped_cell_can_switch_to_ldos_after_a_kerker_start() {
     draft.bands = Some(10);
     draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
     draft.solver = Solver::Dense;
-    let mut trace = Vec::new();
-    let outcome = run(
-        &Spec::try_from(draft).unwrap(),
-        |_| Ok(dataset.clone()),
-        |_, energy| trace.push(energy),
-    )
-    .unwrap();
+    let solve = |threads| {
+        let mut draft = draft.clone();
+        draft.threads = std::num::NonZeroUsize::new(threads);
+        let mut trace = Vec::new();
+        let outcome = run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, energy| trace.push(energy),
+        )
+        .unwrap();
+        (outcome, trace)
+    };
+    let (outcome, trace) = solve(1);
+    let (parallel, parallel_trace) = solve(3);
+    assert_eq!(trace, parallel_trace);
+    assert_eq!(to_json(&outcome), to_json(&parallel));
     for (actual, expected) in [
         (trace[7], -50.375_213_079_928_08),
         (trace[8], -50.346_133_172_072_854),

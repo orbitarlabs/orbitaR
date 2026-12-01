@@ -15,6 +15,7 @@ const ATOMS_PER_BAND: usize = 2;
 const MOMENT_PER_EXTRA_BAND: f64 = 2.0;
 const BAND_GROWTH_DIVISOR: usize = 5;
 const EMPTY: f64 = 1e-14;
+const LDOS_CONFIRMATION_STEPS: usize = 2;
 const DENSITY_RESIDUAL_TOLERANCE_DIVISOR: f64 = 100.0;
 const ONSITE_RESIDUAL_TOLERANCE_DIVISOR: f64 = 10.0;
 const KINETIC_RESIDUAL_TOLERANCE_DIVISOR: f64 = 100.0;
@@ -145,7 +146,7 @@ pub(super) fn ground_state(
             .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
     let mut use_ldos = false;
     let mut try_late_ldos = false;
-    let mut was_long_wave = false;
+    let mut long_wave_steps = 0;
     let mut ldos_fallback_steps = Vec::new();
     let values = |d: &Density| -> Vec<f64> {
         (crystal.components(d).into_iter())
@@ -281,8 +282,13 @@ pub(super) fn ground_state(
                 has_band_gap(&eigenvalues[0], valence, width)
                     .then(|| crystal.kerker_hartree_powers(&input, &output))
             });
-        let switch_ldos = now_long_wave && was_long_wave && mixer.has_older_residuals();
-        was_long_wave = now_long_wave;
+        long_wave_steps = if now_long_wave {
+            long_wave_steps + 1
+        } else {
+            0
+        };
+        let switch_ldos =
+            long_wave_steps >= LDOS_CONFIRMATION_STEPS && mixer.has_full_older_residual_window();
         let eligible = if step == 1 {
             can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
         } else {
@@ -334,7 +340,7 @@ pub(super) fn ground_state(
                     mixer.next_damped(&x, damped)
                 }
                 None => {
-                    if use_ldos {
+                    if use_ldos || switch_ldos {
                         ldos_fallback_steps.push(step);
                     }
                     mixer.next(&x, &y)

@@ -80,7 +80,7 @@ impl Mixer {
         }
     }
 
-    pub(super) fn has_older_residuals(&self) -> bool {
+    pub(super) fn has_full_older_residual_window(&self) -> bool {
         self.history.len() >= OLDER_RESIDUAL_STEPS
     }
 
