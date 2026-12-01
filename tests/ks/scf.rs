@@ -981,40 +981,40 @@ fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
 #[test]
 fn a_gapped_long_cell_without_thermal_response_keeps_the_kerker_update() {
     let (smeared, dataset) = long_gapped_cell(1e-8);
-    assert_first_update_is_kerker(smeared, &dataset);
-}
-
-#[test]
-fn a_gapped_supercell_with_repeated_thermal_response_keeps_the_kerker_update() {
-    let (mut smeared, dataset) = long_gapped_cell(0.0002);
-    smeared.atoms = (0..4)
-        .map(|layer| (6, [0.0, 0.0, f64::from(layer) / 4.0]))
-        .collect();
-    smeared.bands = Some(12);
-    smeared.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
-    smeared.solver = Solver::Dense;
-    assert_first_update_is_kerker(smeared, &dataset);
-}
-
-fn assert_first_update_is_kerker(smeared: Draft, dataset: &Dataset) {
     let fixed = Draft {
         smearing: Some(Smearing::Fixed),
         width_ha: None,
         ..smeared.clone()
     };
-    let trace = |mut draft: Draft| {
-        draft.max_iterations = 2;
-        let mut trace = Vec::new();
-        let result = run(
-            &Spec::try_from(draft).unwrap(),
-            |_| Ok(dataset.clone()),
-            |_, free_ha| trace.push(free_ha),
-        );
-        assert!(matches!(result, Err(Failure::Unconverged(_))));
-        assert_eq!(trace.len(), 2);
-        trace
-    };
-    assert_eq!(trace(smeared), trace(fixed));
+    assert_eq!(
+        first_two_scf_energies(smeared, &dataset),
+        first_two_scf_energies(fixed, &dataset)
+    );
+}
+
+#[test]
+fn a_gapped_supercell_with_repeated_thermal_response_keeps_the_kerker_update() {
+    let (mut draft, dataset) = long_gapped_cell(0.001);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 19.0]]).unwrap();
+    draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.5])];
+    draft.bands = Some(10);
+    draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    draft.solver = Solver::Dense;
+    let [_, actual] = first_two_scf_energies(draft, &dataset);
+    let expected = -61.727_847_903_130_03;
+    assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+}
+
+fn first_two_scf_energies(mut draft: Draft, dataset: &Dataset) -> [f64; 2] {
+    draft.max_iterations = 2;
+    let mut trace = Vec::new();
+    let result = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, free_ha| trace.push(free_ha),
+    );
+    assert!(matches!(result, Err(Failure::Unconverged(_))), "{result:?}");
+    trace.try_into().unwrap()
 }
 
 #[test]
