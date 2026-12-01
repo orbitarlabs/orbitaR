@@ -30,6 +30,11 @@ const ORTHOGONAL: f64 = 1e-10;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
+fn kerker_shares(g2: f64) -> (f64, f64) {
+    let retained = Weight::density(g2, 1.0).damping / MIXING_DAMPING;
+    (1.0 - retained, retained)
+}
+
 fn fnv(millers: impl Iterator<Item = [i32; 3]>) -> u64 {
     let mut hash = FNV_OFFSET;
     for byte in millers.flatten().flat_map(i32::to_le_bytes) {
@@ -1324,16 +1329,37 @@ impl<'a> Crystal<'a> {
         Some(density.smooth.remove(0))
     }
 
+    pub(super) fn kerker_suppresses_hartree_residual(
+        &self,
+        input: &Density,
+        output: &Density,
+    ) -> bool {
+        let (mut removed, mut retained) = (0.0, 0.0);
+        for ((&(_, g2), x), y) in self
+            .sphere
+            .iter()
+            .zip(&input.smooth[0])
+            .zip(&output.smooth[0])
+        {
+            if g2 > 0.0 {
+                let (removed_share, retained_share) = kerker_shares(g2);
+                let power = (y - x).norm_sqr() / g2;
+                removed += removed_share.powi(2) * power;
+                retained += retained_share.powi(2) * power;
+            }
+        }
+        removed > retained
+    }
+
     pub(super) fn has_long_wave_ldos(&self, ldos: &[c64]) -> bool {
-        let volume = self.spec.draft().cell.volume();
         let mut mean = 0.0;
         let mut variation = 0.0_f64;
         for (&(_, g2), value) in self.sphere.iter().zip(ldos) {
             if g2 == 0.0 {
                 mean = value.re;
             } else {
-                let damping = Weight::density(g2, volume).damping / MIXING_DAMPING;
-                variation = variation.hypot((1.0 - damping) * value.norm());
+                let (removed_share, _) = kerker_shares(g2);
+                variation = variation.hypot(removed_share * value.norm());
             }
         }
         variation > mean

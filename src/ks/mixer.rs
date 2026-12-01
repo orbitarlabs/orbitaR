@@ -80,6 +80,10 @@ impl Mixer {
         }
     }
 
+    pub(super) fn has_older_residuals(&self) -> bool {
+        self.history.len() >= OLDER_RESIDUAL_STEPS
+    }
+
     pub fn next(&mut self, input: &[f64], output: &[f64]) -> Vec<f64> {
         let n = self.weights.len();
         assert!(
