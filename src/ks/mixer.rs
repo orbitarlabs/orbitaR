@@ -84,6 +84,15 @@ impl Mixer {
         self.history.len() >= OLDER_RESIDUAL_STEPS
     }
 
+    pub fn residual_favors_ldos(
+        density_norm: f64,
+        smallest_density_norm: f64,
+        removed_and_retained_powers: impl FnOnce() -> Option<(f64, f64)>,
+    ) -> bool {
+        density_norm < smallest_density_norm
+            && removed_and_retained_powers().is_some_and(|(removed, retained)| removed > retained)
+    }
+
     pub fn next(&mut self, input: &[f64], output: &[f64]) -> Vec<f64> {
         let n = self.weights.len();
         assert!(

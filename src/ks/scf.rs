@@ -277,9 +277,10 @@ pub(super) fn ground_state(
         let added = grown - reported;
         let now_long_wave = try_late_ldos
             && added == 0
-            && change.0 < smallest
-            && has_band_gap(&eigenvalues[0], valence, width)
-            && crystal.kerker_suppresses_hartree_residual(&input, &output);
+            && Mixer::residual_favors_ldos(change.0, smallest, || {
+                has_band_gap(&eigenvalues[0], valence, width)
+                    .then(|| crystal.kerker_hartree_powers(&input, &output))
+            });
         let switch_ldos = now_long_wave && was_long_wave && mixer.has_older_residuals();
         was_long_wave = now_long_wave;
         let eligible = if step == 1 {

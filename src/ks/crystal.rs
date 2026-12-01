@@ -1329,11 +1329,7 @@ impl<'a> Crystal<'a> {
         Some(density.smooth.remove(0))
     }
 
-    pub(super) fn kerker_suppresses_hartree_residual(
-        &self,
-        input: &Density,
-        output: &Density,
-    ) -> bool {
+    pub(super) fn kerker_hartree_powers(&self, input: &Density, output: &Density) -> (f64, f64) {
         let (mut removed, mut retained) = (0.0, 0.0);
         for ((&(_, g2), x), y) in self
             .sphere
@@ -1348,7 +1344,7 @@ impl<'a> Crystal<'a> {
                 retained += retained_share.powi(2) * power;
             }
         }
-        removed > retained
+        (removed, retained)
     }
 
     pub(super) fn has_long_wave_ldos(&self, ldos: &[c64]) -> bool {

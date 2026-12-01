@@ -1,5 +1,17 @@
 use orbitar::ks::{Mixer, Weight};
 
+#[test]
+fn a_density_norm_equal_to_its_minimum_does_not_evaluate_hartree_powers() {
+    assert!(!Mixer::residual_favors_ldos(1.0, 1.0, || {
+        panic!("the density norm did not contract")
+    }));
+}
+
+#[test]
+fn equal_removed_and_retained_hartree_powers_keep_kerker() {
+    assert!(!Mixer::residual_favors_ldos(0.5, 1.0, || Some((2.0, 2.0))));
+}
+
 fn plain(n: usize) -> Vec<Weight> {
     vec![
         Weight {
