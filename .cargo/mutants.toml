@@ -48,7 +48,7 @@ exclude_re = [
   "replace > with >= in holds_charge$",
   # Rounding to half damping in 0.7*g2/(g2+q) requires g2 within nine binary64 ulps of q = 1/(1.0774841^2).
   # The 19 floats in that interval miss exact half. The zero mode and other weights use 0.7 directly.
-  "^src/ks/scf\\.rs:145:42: replace < with <= in ground_state$",
+  "^src/ks/scf\\.rs:154:42: replace < with <= in ground_state$",
   # An Ewald G-list estimate of exactly MOST_VECTORS = 2e7 cannot be produced on purpose; tests/ks/ewald.rs runs both
   # sides (1.25e7 summed, 2.6e7 Unsupported).
   "replace > with >= in too_many$",

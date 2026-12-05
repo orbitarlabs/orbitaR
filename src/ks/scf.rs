@@ -6,6 +6,7 @@ use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
 use crate::pw::Pool;
 use std::num::NonZeroUsize;
+use std::ops::RangeFrom;
 
 const FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE: f64 = 2.5e-2;
 const EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE: f64 = 0.02;
@@ -61,10 +62,48 @@ pub(super) struct Ground {
 pub(super) struct Warm {
     settings: Draft,
     kpoints: KPoints,
+    free: Density,
+    solution: Solution,
+}
+
+struct Solution {
     reported: usize,
     vectors: Vec<Vec<Vectors>>,
     output: Density,
-    free: Density,
+}
+
+struct Iteration {
+    step: usize,
+    reported: usize,
+    guesses: Vec<Vec<Start>>,
+    input: Density,
+    mixer: Mixer,
+    tolerance: f64,
+    smallest: f64,
+    use_ldos: bool,
+    try_late_ldos: bool,
+    long_wave_steps: usize,
+    ldos_fallback_steps: Vec<usize>,
+    seeds: RangeFrom<u64>,
+    change: (f64, f64, f64),
+    bands_converged: bool,
+    still_growing: bool,
+}
+
+struct Cycle<'a> {
+    crystal: Crystal<'a>,
+    pool: Option<Pool>,
+    draft: &'a Draft,
+    thinnest: usize,
+    fewest: usize,
+    mixing: Vec<Weight>,
+    can_use_ldos: bool,
+    stops: (f64, f64, f64),
+}
+
+enum Advance {
+    Continue(Iteration),
+    Done(Box<Ground>, Solution),
 }
 
 pub(super) fn ground_state(
@@ -78,8 +117,7 @@ pub(super) fn ground_state(
     let pool = pool(spec.threads()).map_err(Failure::Unsupported)?;
     let crystal = on(pool.as_ref(), || Crystal::assembled(spec, datasets))?;
     let smeared = draft.smearing.is_some_and(|s| s != Smearing::Fixed);
-    let adaptive = draft.bands.is_none() && smeared;
-    let mut reported = match draft.bands {
+    let reported = match draft.bands {
         Some(n) => n,
         None if !smeared => (crystal.electrons / 2.0).ceil() as usize,
         None => {
@@ -97,71 +135,150 @@ pub(super) fn ground_state(
             "bands.count: {reported} bands and {EXTRA_BANDS_AT_REPORTED_EDGE} above them, but k-point {thinnest} has {fewest} plane waves"
         )));
     }
-    let most = fewest - EXTRA_BANDS_AT_REPORTED_EDGE;
-    let weights = crystal.kpoints.weights();
-    let (smearing, width) = (
-        draft.smearing.unwrap_or(Smearing::Fixed),
-        draft.width_ha.unwrap_or(0.0),
-    );
     let free = on(pool.as_ref(), || crystal.guess());
     let settings = Draft {
         atoms: draft.atoms.iter().map(|&(z, _)| (z, [0.0; 3])).collect(),
         ..draft.clone()
     };
     let fits = |w: &&Warm| w.settings == settings && w.kpoints == crystal.kpoints;
-    let mut seeds = 1..;
     let warm = warm.filter(fits);
-    let (mut guesses, mut input): (Vec<Vec<Start>>, _) = match warm {
-        Some(w) => {
-            reported = w.reported;
-            let vectors = (w.vectors.iter())
-                .map(|spin| spin.iter().map(|v| Start::Warm(v.clone())).collect())
-                .collect();
-            (vectors, w.output.moved(&w.free, &free))
-        }
-        None => {
-            let atomic = (0..crystal.spins)
-                .map(|_| {
-                    (crystal.points.iter().zip(seeds.by_ref()))
-                        .map(|(_, seed)| Start::Atoms {
-                            columns: reported + EXTRA_BANDS_AT_REPORTED_EDGE,
-                            seed,
-                        })
-                        .collect()
-                })
-                .collect();
-            (atomic, free.clone())
-        }
-    };
-    let (_, mixing): (Vec<f64>, Vec<Weight>) = crystal.components(&input).into_iter().unzip();
-    let mut mixer = Mixer::damped(&mixing);
+    let (mut it, mixing) = Iteration::fresh(&crystal, reported, warm, &free);
     let valence = (crystal.electrons / 2.0) as usize;
     let can_use_ldos = warm.is_none()
-        && smearing == Smearing::FermiDirac
+        && draft.smearing == Some(Smearing::FermiDirac)
         && crystal.spins == 1
-        && input.kinetic.is_none()
+        && it.input.kinetic.is_none()
         && crystal.electrons == 2.0 * valence as f64
         && mixing
             .iter()
             .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
-    let mut use_ldos = false;
-    let mut try_late_ldos = false;
-    let mut long_wave_steps = 0;
-    let mut ldos_fallback_steps = Vec::new();
-    let values = |d: &Density| -> Vec<f64> {
-        (crystal.components(d).into_iter())
-            .map(|(v, _)| v)
-            .collect()
-    };
-    let (mut tolerance, mut smallest) = (FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE, f64::INFINITY);
-    let (density_stop, onsite_stop, kinetic_stop) = (
+    let stops = (
         draft.energy_tolerance_ha / DENSITY_RESIDUAL_TOLERANCE_DIVISOR,
         draft.energy_tolerance_ha / ONSITE_RESIDUAL_TOLERANCE_DIVISOR,
         draft.energy_tolerance_ha / KINETIC_RESIDUAL_TOLERANCE_DIVISOR,
     );
-    let mut change = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
-    let (mut bands_converged, mut still_growing) = (false, false);
-    for step in 1..=draft.max_iterations {
+    let cycle = Cycle {
+        crystal,
+        pool,
+        draft,
+        thinnest,
+        fewest,
+        mixing,
+        can_use_ldos,
+        stops,
+    };
+    let (ground, solution) = loop {
+        if it.step == draft.max_iterations {
+            return Err(it.unconverged(cycle.stops));
+        }
+        match cycle.advance(it, diagnose, &mut on_step)? {
+            Advance::Continue(next) => it = next,
+            Advance::Done(ground, solution) => break (*ground, solution),
+        }
+    };
+    let next = Warm {
+        settings,
+        kpoints: cycle.crystal.kpoints.clone(),
+        free,
+        solution,
+    };
+    Ok((ground, next))
+}
+
+impl Iteration {
+    fn fresh(
+        crystal: &Crystal<'_>,
+        mut reported: usize,
+        warm: Option<&Warm>,
+        free: &Density,
+    ) -> (Self, Vec<Weight>) {
+        let mut seeds = 1..;
+        let (guesses, input): (Vec<Vec<Start>>, _) = match warm {
+            Some(w) => {
+                reported = w.solution.reported;
+                let vectors = (w.solution.vectors.iter())
+                    .map(|spin| spin.iter().map(|v| Start::Warm(v.clone())).collect())
+                    .collect();
+                (vectors, w.solution.output.moved(&w.free, free))
+            }
+            None => {
+                let atomic = (0..crystal.spins)
+                    .map(|_| {
+                        (crystal.points.iter().zip(seeds.by_ref()))
+                            .map(|(_, seed)| Start::Atoms {
+                                columns: reported + EXTRA_BANDS_AT_REPORTED_EDGE,
+                                seed,
+                            })
+                            .collect()
+                    })
+                    .collect();
+                (atomic, free.clone())
+            }
+        };
+        let (_, mixing): (Vec<f64>, Vec<Weight>) = crystal.components(&input).into_iter().unzip();
+        let mixer = Mixer::damped(&mixing);
+        (
+            Self {
+                step: 0,
+                reported,
+                guesses,
+                input,
+                mixer,
+                seeds,
+                tolerance: FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE,
+                smallest: f64::INFINITY,
+                use_ldos: false,
+                try_late_ldos: false,
+                long_wave_steps: 0,
+                ldos_fallback_steps: Vec::new(),
+                change: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                bands_converged: false,
+                still_growing: false,
+            },
+            mixing,
+        )
+    }
+}
+
+impl Cycle<'_> {
+    fn advance(
+        &self,
+        it: Iteration,
+        diagnose: bool,
+        on_step: &mut impl FnMut(usize, f64),
+    ) -> Result<Advance, Failure> {
+        let Iteration {
+            step,
+            reported,
+            guesses,
+            mut input,
+            mut mixer,
+            mut seeds,
+            mut tolerance,
+            mut smallest,
+            mut use_ldos,
+            mut try_late_ldos,
+            mut long_wave_steps,
+            mut ldos_fallback_steps,
+            ..
+        } = it;
+        let step = step + 1;
+        let crystal = &self.crystal;
+        let pool = &self.pool;
+        let draft = self.draft;
+        let most = self.fewest - EXTRA_BANDS_AT_REPORTED_EDGE;
+        let (thinnest, fewest) = (self.thinnest, self.fewest);
+        let weights = crystal.kpoints.weights();
+        let smearing = draft.smearing.unwrap_or(Smearing::Fixed);
+        let width = draft.width_ha.unwrap_or(0.0);
+        let smeared = smearing != Smearing::Fixed;
+        let adaptive = draft.bands.is_none() && smeared;
+        let valence = (crystal.electrons / 2.0) as usize;
+        let values = |d: &Density| -> Vec<f64> {
+            (crystal.components(d).into_iter())
+                .map(|(v, _)| v)
+                .collect()
+        };
         let field = on(pool.as_ref(), || {
             crystal.field(&input, &crystal.fine(&input))
         });
@@ -185,12 +302,10 @@ pub(super) fn ground_state(
             false => reported,
         };
         let (output, kinetic_ha) = on(pool.as_ref(), || crystal.output(&bands, &counted));
-        change = crystal.change(&input, &output);
+        let change = crystal.change(&input, &output);
         let converged = bands.iter().flatten().all(|b| b.converged);
         let growing = adaptive && short && reported < most;
-        (bands_converged, still_growing) = (converged, growing);
-        let done =
-            below(change, (density_stop, onsite_stop, kinetic_stop)) && converged && !growing;
+        let done = below(change, self.stops) && converged && !growing;
         let terms = |of: &Field| Energies {
             kinetic_ha,
             hartree_ha: of.hartree_ha,
@@ -263,17 +378,14 @@ pub(super) fn ground_state(
                 diagnosis: diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output))),
                 discretization: draft.discretization.then(|| crystal.discretization()),
             };
-            let next = Warm {
-                settings,
-                kpoints: crystal.kpoints.clone(),
+            let solution = Solution {
                 reported,
                 vectors: (bands.into_iter())
                     .map(|spin| spin.into_iter().map(|b| b.vectors).collect())
                     .collect(),
                 output,
-                free,
             };
-            return Ok((ground, next));
+            return Ok(Advance::Done(Box::new(ground), solution));
         }
         let added = grown - reported;
         let now_long_wave = try_late_ldos
@@ -290,7 +402,7 @@ pub(super) fn ground_state(
         let switch_ldos =
             long_wave_steps >= LDOS_CONFIRMATION_STEPS && mixer.has_full_older_residual_window();
         let eligible = if step == 1 {
-            can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
+            self.can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
         } else {
             use_ldos || switch_ldos
         };
@@ -315,74 +427,103 @@ pub(super) fn ground_state(
                 EIGENSOLVER_TOLERANCE_BOUNDS[1],
             );
         }
-        guesses = (bands.into_iter())
+        let guesses = (bands.into_iter())
             .map(|spin| {
                 (spin.into_iter().zip(seeds.by_ref()))
                     .map(|(b, seed)| Start::Warm(b.vectors.widened(added, seed)))
                     .collect()
             })
             .collect();
-        reported = grown;
-        if added > 0 {
-            continue;
+        if added == 0 {
+            input = on(pool.as_ref(), || {
+                let (x, y) = (values(&input), values(&output));
+                let damped = ldos
+                    .as_deref()
+                    .and_then(|l| crystal.ldos_residual(l, &x, &y));
+                let mixed = match damped {
+                    Some(damped) => {
+                        if switch_ldos {
+                            use_ldos = true;
+                            mixer = Mixer::damped(&self.mixing);
+                        }
+                        mixer.next_damped(&x, damped)
+                    }
+                    None => {
+                        if use_ldos || switch_ldos {
+                            ldos_fallback_steps.push(step);
+                        }
+                        mixer.next(&x, &y)
+                    }
+                };
+                crystal.density(&mixed)
+            });
         }
-        input = on(pool.as_ref(), || {
-            let (x, y) = (values(&input), values(&output));
-            let damped = ldos
-                .as_deref()
-                .and_then(|l| crystal.ldos_residual(l, &x, &y));
-            let mixed = match damped {
-                Some(damped) => {
-                    if switch_ldos {
-                        use_ldos = true;
-                        mixer = Mixer::damped(&mixing);
-                    }
-                    mixer.next_damped(&x, damped)
-                }
-                None => {
-                    if use_ldos || switch_ldos {
-                        ldos_fallback_steps.push(step);
-                    }
-                    mixer.next(&x, &y)
-                }
-            };
-            crystal.density(&mixed)
-        });
+        Ok(Advance::Continue(Iteration {
+            step,
+            reported: grown,
+            guesses,
+            input,
+            mixer,
+            seeds,
+            tolerance,
+            smallest,
+            use_ldos,
+            try_late_ldos,
+            long_wave_steps,
+            ldos_fallback_steps,
+            change,
+            bands_converged: converged,
+            still_growing: growing,
+        }))
     }
-    let changes = [
-        ("‖Δñ‖", change.0, density_stop),
-        ("max |Δρ_ij|", change.1, onsite_stop),
-        ("‖Δτ̃‖", change.2, kinetic_stop),
-    ];
-    let changes = &changes[..if input.kinetic.is_some() { 3 } else { 2 }];
-    let each: Vec<String> = (changes.iter())
-        .map(|(name, value, limit)| format!("{name} = {value:.1e} (limit {limit:.0e})"))
-        .collect();
-    let mut unmet: Vec<&str> = (changes.iter())
-        .filter(|&&(_, value, limit)| !below_limit(value, limit))
-        .map(|&(name, _, _)| name)
-        .collect();
-    if !bands_converged {
-        unmet.push("the bands' convergence");
+}
+
+impl Iteration {
+    fn unconverged(&self, (density_stop, onsite_stop, kinetic_stop): (f64, f64, f64)) -> Failure {
+        let Self {
+            change,
+            input,
+            reported,
+            bands_converged,
+            still_growing,
+            ldos_fallback_steps,
+            ..
+        } = self;
+        let changes = [
+            ("‖Δñ‖", change.0, density_stop),
+            ("max |Δρ_ij|", change.1, onsite_stop),
+            ("‖Δτ̃‖", change.2, kinetic_stop),
+        ];
+        let changes = &changes[..if input.kinetic.is_some() { 3 } else { 2 }];
+        let each: Vec<String> = (changes.iter())
+            .map(|(name, value, limit)| format!("{name} = {value:.1e} (limit {limit:.0e})"))
+            .collect();
+        let mut unmet: Vec<&str> = (changes.iter())
+            .filter(|&&(_, value, limit)| !below_limit(value, limit))
+            .map(|&(name, _, _)| name)
+            .collect();
+        if !bands_converged {
+            unmet.push("the bands' convergence");
+        }
+        if *still_growing {
+            unmet.push("the band count, still growing");
+        }
+        let last = each.len() - 1;
+        let mut message = format!(
+            "scf.max_iterations: {} steps, at {reported} bands, leave {}{}{}; not met: {}",
+            self.step,
+            each[..last].join(", "),
+            if last > 1 { ", and " } else { " and " },
+            each[last],
+            unmet.join(", ")
+        );
+        if !ldos_fallback_steps.is_empty() {
+            message.push_str(&format!(
+                ". LDOS fell back to Kerker at steps {ldos_fallback_steps:?}"
+            ));
+        }
+        Failure::Unconverged(message)
     }
-    if still_growing {
-        unmet.push("the band count, still growing");
-    }
-    let last = each.len() - 1;
-    let mut message = format!(
-        "scf.max_iterations: {} steps, at {reported} bands, leave {}{}{}; not met: {}",
-        draft.max_iterations,
-        each[..last].join(", "),
-        if last > 1 { ", and " } else { " and " },
-        each[last],
-        unmet.join(", ")
-    );
-    if !ldos_fallback_steps.is_empty() {
-        message.push_str(&format!(
-            ". LDOS fell back to Kerker at steps {ldos_fallback_steps:?}"
-        ));
-    }
-    Err(Failure::Unconverged(message))
 }
 
 fn has_band_gap(bands: &[Vec<f64>], valence: usize, width: f64) -> bool {
