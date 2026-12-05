@@ -15,6 +15,7 @@ const ATOMS_PER_BAND: usize = 2;
 const MOMENT_PER_EXTRA_BAND: f64 = 2.0;
 const BAND_GROWTH_DIVISOR: usize = 5;
 const EMPTY: f64 = 1e-14;
+const LDOS_CONFIRMATION_STEPS: usize = 2;
 const DENSITY_RESIDUAL_TOLERANCE_DIVISOR: f64 = 100.0;
 const ONSITE_RESIDUAL_TOLERANCE_DIVISOR: f64 = 10.0;
 const KINETIC_RESIDUAL_TOLERANCE_DIVISOR: f64 = 100.0;
@@ -144,6 +145,8 @@ pub(super) fn ground_state(
             .iter()
             .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
     let mut use_ldos = false;
+    let mut try_late_ldos = false;
+    let mut long_wave_steps = 0;
     let mut ldos_fallback_steps = Vec::new();
     let values = |d: &Density| -> Vec<f64> {
         (crystal.components(d).into_iter())
@@ -273,17 +276,38 @@ pub(super) fn ground_state(
             return Ok((ground, next));
         }
         let added = grown - reported;
-        if step == 1 {
-            use_ldos =
-                can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width);
-        }
-        let ldos = if added == 0 && use_ldos {
+        let now_long_wave = try_late_ldos
+            && added == 0
+            && Mixer::residual_favors_ldos(change.0, smallest, || {
+                has_band_gap(&eigenvalues[0], valence, width)
+                    .then(|| crystal.kerker_hartree_powers(&input, &output))
+            });
+        long_wave_steps = if now_long_wave {
+            long_wave_steps + 1
+        } else {
+            0
+        };
+        let switch_ldos =
+            long_wave_steps >= LDOS_CONFIRMATION_STEPS && mixer.has_full_older_residual_window();
+        let eligible = if step == 1 {
+            can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
+        } else {
+            use_ldos || switch_ldos
+        };
+        let mut ldos = if added == 0 && eligible {
             on(pool.as_ref(), || {
                 crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, width)
             })
         } else {
             None
         };
+        if step == 1 {
+            ldos = ldos.filter(|l| crystal.has_long_wave_ldos(l));
+            use_ldos = ldos.is_some();
+            try_late_ldos = eligible && !use_ldos;
+        } else if switch_ldos {
+            try_late_ldos = false;
+        }
         if added == 0 {
             smallest = smallest.min(change.0);
             tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest).clamp(
@@ -308,9 +332,15 @@ pub(super) fn ground_state(
                 .as_deref()
                 .and_then(|l| crystal.ldos_residual(l, &x, &y));
             let mixed = match damped {
-                Some(damped) => mixer.next_damped(&x, damped),
+                Some(damped) => {
+                    if switch_ldos {
+                        use_ldos = true;
+                        mixer = Mixer::damped(&mixing);
+                    }
+                    mixer.next_damped(&x, damped)
+                }
                 None => {
-                    if use_ldos {
+                    if use_ldos || switch_ldos {
                         ldos_fallback_steps.push(step);
                     }
                     mixer.next(&x, &y)
