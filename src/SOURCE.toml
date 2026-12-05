@@ -5,7 +5,7 @@ FNV_PRIME = "Fowler, Noll, Vo: the 64-bit FNV prime 2⁴⁰ + 2⁸ + 0xb3 (IETF 
 ["src/ks/mixer.rs"]
 KERKER_SCREENING_LENGTH_BOHR = "ABINIT 10.0.3 m_invars1.F90 dielng."
 MIXING_DAMPING = "ABINIT 10.0.3 diemix for PAW (m_invars1.F90): the damping of each residual."
-OLDER_RESIDUAL_STEPS = "ABINIT 10.0.3 npulayit (m_invars1.F90): the steps that one mixing step combines, besides the newest."
+OLDER_RESIDUAL_STEPS = "ABINIT 10.0.3 npulayit (m_invars1.F90): the steps that one mixing step combines, besides the newest. Late LDOS uses a populated Kerker history as its minimum wait, giving short-wave residuals one Pulay window to contract."
 
 ["src/ks/occupations.rs"]
 DENSITY_AND_ENERGY_OCCUPATION_THRESHOLD = "ABINIT 10.0.3 tol8, kept where `abs(occ) > tol8` in the occopt 3 path: m_mkrho.F90:452, 457 (ñ), m_paw_occupancies.F90:415, 420 (ρ_ij), m_vtorho.F90:1583 (T and Σ f ε)."
@@ -15,6 +15,7 @@ RELATIVE_ELECTRON_COUNT_TOLERANCE = "ABINIT 10.0.3 m_occ.F90 (tol14): the relati
 ["src/ks/scf.rs"]
 ATOMS_PER_BAND = "DFTK 8128675 src/scf/nbands_algorithm.jl AdaptiveBands (MIT): solve few bands, add more while the top ones hold charge."
 FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE = "DFTK 8128675 src/scf/scf_callbacks.jl (MIT): the eigensolver’s residual tolerance on the first step."
+LDOS_CONFIRMATION_STEPS = "Two consecutive contracting steps give the shortest check that long-wave Hartree dominance persists beyond a single update."
 MOMENT_PER_EXTRA_BAND = "ABINIT 10.0.3 m_invars1.F90 mband_upper adds ⌈½ Σ m_a⌉ bands for spin."
 
 ["src/paw/dataset.rs"]

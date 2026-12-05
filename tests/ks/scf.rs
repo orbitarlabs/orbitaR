@@ -1,7 +1,7 @@
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
-use orbitar::model::{Cell, Draft, KPoints, Solver, Spec};
+use orbitar::model::{Cell, Draft, KPoints, Smearing, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -976,6 +976,107 @@ fn a_narrow_gap_uses_the_projected_ldos_solve_on_the_first_update() {
         assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
     }
     assert!(outcome.ldos_fallback_steps().is_empty());
+}
+
+#[test]
+fn a_gapped_long_cell_without_thermal_response_keeps_the_kerker_update() {
+    let (smeared, dataset) = long_gapped_cell(1e-8);
+    let fixed = Draft {
+        smearing: Some(Smearing::Fixed),
+        width_ha: None,
+        ..smeared.clone()
+    };
+    assert_eq!(
+        first_two_scf_energies(smeared, &dataset),
+        first_two_scf_energies(fixed, &dataset)
+    );
+}
+
+#[test]
+fn a_gapped_supercell_with_repeated_thermal_response_keeps_the_kerker_update() {
+    let (mut draft, dataset) = long_gapped_cell(0.001);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 19.0]]).unwrap();
+    draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.5])];
+    draft.bands = Some(10);
+    draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    draft.solver = Solver::Dense;
+    let [_, actual] = first_two_scf_energies(draft, &dataset);
+    let expected = -61.727_847_903_130_03;
+    assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+}
+
+fn first_two_scf_energies(mut draft: Draft, dataset: &Dataset) -> [f64; 2] {
+    draft.max_iterations = 2;
+    let mut trace = Vec::new();
+    let result = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, free_ha| trace.push(free_ha),
+    );
+    assert!(matches!(result, Err(Failure::Unconverged(_))), "{result:?}");
+    trace.try_into().unwrap()
+}
+
+#[test]
+fn a_gapped_cell_can_switch_to_ldos_after_a_kerker_start() {
+    let (mut draft, dataset) = long_gapped_cell(0.001);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 26.0]]).unwrap();
+    draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.53])];
+    draft.bands = Some(10);
+    draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    draft.solver = Solver::Dense;
+    let solve = |threads| {
+        let mut draft = draft.clone();
+        draft.threads = std::num::NonZeroUsize::new(threads);
+        let mut trace = Vec::new();
+        let outcome = run(
+            &Spec::try_from(draft).unwrap(),
+            |_| Ok(dataset.clone()),
+            |_, energy| trace.push(energy),
+        )
+        .unwrap();
+        (outcome, trace)
+    };
+    let (outcome, trace) = solve(1);
+    let (parallel, parallel_trace) = solve(3);
+    assert_eq!(trace, parallel_trace);
+    assert_eq!(to_json(&outcome), to_json(&parallel));
+    for (actual, expected) in [
+        (trace[7], -50.375_213_079_928_08),
+        (trace[8], -50.346_133_172_072_854),
+    ] {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+    let free = outcome.scf().unwrap().energies.free_ha();
+    assert!((free + 50.340_059_592_764_94).abs() < 1e-9, "{free}");
+}
+
+#[test]
+fn a_gapped_cell_waits_for_hartree_residual_dominance_before_switching() {
+    let (mut draft, dataset) = long_gapped_cell(0.002);
+    draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 19.0]]).unwrap();
+    draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.5])];
+    draft.bands = Some(10);
+    draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
+    draft.solver = Solver::Dense;
+    let mut trace = Vec::new();
+    run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, energy| trace.push(energy),
+    )
+    .unwrap();
+    for (step, expected) in [
+        (9, -61.492_793_298_791_38),
+        (11, -61.492_966_832_755_286),
+        (14, -61.492_966_923_189_81),
+    ] {
+        let actual = trace[step - 1];
+        assert!(
+            (actual - expected).abs() < 1e-10,
+            "step {step}: {actual} vs {expected}"
+        );
+    }
 }
 
 #[test]
