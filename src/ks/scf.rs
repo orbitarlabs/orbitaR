@@ -79,10 +79,8 @@ struct Iteration {
     input: Density,
     mixer: Mixer,
     tolerance: f64,
-    smallest: f64,
-    use_ldos: bool,
-    try_late_ldos: bool,
-    long_wave_steps: usize,
+    smallest_density_change: f64,
+    ldos_mode: LdosMode,
     ldos_fallback_steps: Vec<usize>,
     seeds: RangeFrom<u64>,
     change: (f64, f64, f64),
@@ -90,20 +88,22 @@ struct Iteration {
     still_growing: bool,
 }
 
-struct Cycle<'a> {
-    crystal: Crystal<'a>,
+struct ScfProblem<'a> {
+    crystal: &'a Crystal<'a>,
     pool: Option<Pool>,
     draft: &'a Draft,
     thinnest: usize,
     fewest: usize,
     mixing: Vec<Weight>,
+    smearing: Smearing,
+    smeared: bool,
+    width: f64,
+    adaptive: bool,
+    valence: usize,
+    most: usize,
+    weights: &'a [f64],
     can_use_ldos: bool,
     stops: (f64, f64, f64),
-}
-
-enum Advance {
-    Continue(Iteration),
-    Done(Box<Ground>, Solution),
 }
 
 pub(super) fn ground_state(
@@ -116,7 +116,8 @@ pub(super) fn ground_state(
     let draft = spec.draft();
     let pool = pool(spec.threads()).map_err(Failure::Unsupported)?;
     let crystal = on(pool.as_ref(), || Crystal::assembled(spec, datasets))?;
-    let smeared = draft.smearing.is_some_and(|s| s != Smearing::Fixed);
+    let smearing = draft.smearing.unwrap_or(Smearing::Fixed);
+    let smeared = smearing != Smearing::Fixed;
     let reported = match draft.bands {
         Some(n) => n,
         None if !smeared => (crystal.electrons / 2.0).ceil() as usize,
@@ -140,12 +141,11 @@ pub(super) fn ground_state(
         atoms: draft.atoms.iter().map(|&(z, _)| (z, [0.0; 3])).collect(),
         ..draft.clone()
     };
-    let fits = |w: &&Warm| w.settings == settings && w.kpoints == crystal.kpoints;
-    let warm = warm.filter(fits);
+    let warm = warm.filter(|w| w.settings == settings && w.kpoints == crystal.kpoints);
     let (mut it, mixing) = Iteration::fresh(&crystal, reported, warm, &free);
     let valence = (crystal.electrons / 2.0) as usize;
     let can_use_ldos = warm.is_none()
-        && draft.smearing == Some(Smearing::FermiDirac)
+        && smearing == Smearing::FermiDirac
         && crystal.spins == 1
         && it.input.kinetic.is_none()
         && crystal.electrons == 2.0 * valence as f64
@@ -157,8 +157,15 @@ pub(super) fn ground_state(
         draft.energy_tolerance_ha / ONSITE_RESIDUAL_TOLERANCE_DIVISOR,
         draft.energy_tolerance_ha / KINETIC_RESIDUAL_TOLERANCE_DIVISOR,
     );
-    let cycle = Cycle {
-        crystal,
+    let problem = ScfProblem {
+        crystal: &crystal,
+        smearing,
+        smeared,
+        width: draft.width_ha.unwrap_or(0.0),
+        adaptive: draft.bands.is_none() && smeared,
+        valence,
+        most: fewest - EXTRA_BANDS_AT_REPORTED_EDGE,
+        weights: crystal.kpoints.weights(),
         pool,
         draft,
         thinnest,
@@ -168,21 +175,33 @@ pub(super) fn ground_state(
         stops,
     };
     let (ground, solution) = loop {
-        if it.step == draft.max_iterations {
-            return Err(it.unconverged(cycle.stops));
+        if it.step >= draft.max_iterations {
+            return Err(it.unconverged(problem.stops));
         }
-        match cycle.advance(it, diagnose, &mut on_step)? {
+        match problem.advance(it, diagnose, &mut on_step)? {
             Advance::Continue(next) => it = next,
             Advance::Done(ground, solution) => break (*ground, solution),
         }
     };
     let next = Warm {
         settings,
-        kpoints: cycle.crystal.kpoints.clone(),
+        kpoints: crystal.kpoints.clone(),
         free,
         solution,
     };
     Ok((ground, next))
+}
+
+enum Advance {
+    Continue(Iteration),
+    Done(Box<Ground>, Solution),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LdosMode {
+    Off,
+    Watching(usize),
+    On,
 }
 
 impl Iteration {
@@ -226,10 +245,8 @@ impl Iteration {
                 mixer,
                 seeds,
                 tolerance: FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE,
-                smallest: f64::INFINITY,
-                use_ldos: false,
-                try_late_ldos: false,
-                long_wave_steps: 0,
+                smallest_density_change: f64::INFINITY,
+                ldos_mode: LdosMode::Off,
                 ldos_fallback_steps: Vec::new(),
                 change: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
                 bands_converged: false,
@@ -240,7 +257,15 @@ impl Iteration {
     }
 }
 
-impl Cycle<'_> {
+impl ScfProblem<'_> {
+    fn density_values(&self, density: &Density) -> Vec<f64> {
+        self.crystal
+            .components(density)
+            .into_iter()
+            .map(|(value, _)| value)
+            .collect()
+    }
+
     fn advance(
         &self,
         it: Iteration,
@@ -255,30 +280,15 @@ impl Cycle<'_> {
             mut mixer,
             mut seeds,
             mut tolerance,
-            mut smallest,
-            mut use_ldos,
-            mut try_late_ldos,
-            mut long_wave_steps,
+            mut smallest_density_change,
+            mut ldos_mode,
             mut ldos_fallback_steps,
             ..
         } = it;
         let step = step + 1;
-        let crystal = &self.crystal;
+        let crystal = self.crystal;
         let pool = &self.pool;
         let draft = self.draft;
-        let most = self.fewest - EXTRA_BANDS_AT_REPORTED_EDGE;
-        let (thinnest, fewest) = (self.thinnest, self.fewest);
-        let weights = crystal.kpoints.weights();
-        let smearing = draft.smearing.unwrap_or(Smearing::Fixed);
-        let width = draft.width_ha.unwrap_or(0.0);
-        let smeared = smearing != Smearing::Fixed;
-        let adaptive = draft.bands.is_none() && smeared;
-        let valence = (crystal.electrons / 2.0) as usize;
-        let values = |d: &Density| -> Vec<f64> {
-            (crystal.components(d).into_iter())
-                .map(|(v, _)| v)
-                .collect()
-        };
         let field = on(pool.as_ref(), || {
             crystal.field(&input, &crystal.fine(&input))
         });
@@ -290,21 +300,27 @@ impl Cycle<'_> {
                     .collect()
             })
             .collect();
-        let occupied = occupy(smearing, width, &eigenvalues, weights, crystal.electrons)
-            .map_err(Failure::Invalid)?;
+        let occupied = occupy(
+            self.smearing,
+            self.width,
+            &eigenvalues,
+            self.weights,
+            crystal.electrons,
+        )
+        .map_err(Failure::Invalid)?;
         let top = top_share(&occupied.occupations, crystal.spins);
         let counted = occupied.counted();
-        let short = smeared && holds_charge(top);
-        let grown = match short && adaptive && step > 1 {
+        let short = self.smeared && holds_charge(top);
+        let grown = match short && self.adaptive && step > 1 {
             true => (reported
                 + EXTRA_BANDS_AT_REPORTED_EDGE.max(reported.div_ceil(BAND_GROWTH_DIVISOR)))
-            .min(most),
+            .min(self.most),
             false => reported,
         };
         let (output, kinetic_ha) = on(pool.as_ref(), || crystal.output(&bands, &counted));
         let change = crystal.change(&input, &output);
         let converged = bands.iter().flatten().all(|b| b.converged);
-        let growing = adaptive && short && reported < most;
+        let growing = self.adaptive && short && reported < self.most;
         let done = below(change, self.stops) && converged && !growing;
         let terms = |of: &Field| Energies {
             kinetic_ha,
@@ -332,7 +348,8 @@ impl Cycle<'_> {
         if let Some(energies) = energies {
             let free_dc_ha =
                 terms(&field).free_ha() + crystal.first_order_ha(&field, &input, &output);
-            if short && adaptive {
+            if short && self.adaptive {
+                let (thinnest, fewest) = (self.thinnest, self.fewest);
                 return Err(Failure::Invalid(format!(
                     "smearing: the top of {reported} bands holds {top:.1e} of a state, above {EMPTY:.0e}; k-point \
                      {thinnest} has {fewest} plane waves, so no more bands fit; raise cutoff_ha"
@@ -345,7 +362,7 @@ impl Cycle<'_> {
                 )));
             }
             let held = |spin: &[Vec<f64>]| -> f64 {
-                (spin.iter().zip(weights))
+                (spin.iter().zip(self.weights))
                     .map(|(k, w)| w * k.iter().sum::<f64>())
                     .sum()
             };
@@ -388,41 +405,48 @@ impl Cycle<'_> {
             return Ok(Advance::Done(Box::new(ground), solution));
         }
         let added = grown - reported;
-        let now_long_wave = try_late_ldos
-            && added == 0
-            && Mixer::residual_favors_ldos(change.0, smallest, || {
-                has_band_gap(&eigenvalues[0], valence, width)
-                    .then(|| crystal.kerker_hartree_powers(&input, &output))
-            });
-        long_wave_steps = if now_long_wave {
-            long_wave_steps + 1
-        } else {
-            0
+        let switch_ldos = match &mut ldos_mode {
+            LdosMode::Watching(long_wave_steps) => {
+                let long_wave = added == 0
+                    && Mixer::residual_favors_ldos(change.0, smallest_density_change, || {
+                        has_band_gap(&eigenvalues[0], self.valence, self.width)
+                            .then(|| crystal.kerker_hartree_powers(&input, &output))
+                    });
+                *long_wave_steps = if long_wave { *long_wave_steps + 1 } else { 0 };
+                *long_wave_steps >= LDOS_CONFIRMATION_STEPS
+                    && mixer.has_full_older_residual_window()
+            }
+            _ => false,
         };
-        let switch_ldos =
-            long_wave_steps >= LDOS_CONFIRMATION_STEPS && mixer.has_full_older_residual_window();
         let eligible = if step == 1 {
-            self.can_use_ldos && valence < reported && has_band_gap(&eigenvalues[0], valence, width)
+            self.can_use_ldos
+                && self.valence < reported
+                && has_band_gap(&eigenvalues[0], self.valence, self.width)
         } else {
-            use_ldos || switch_ldos
+            ldos_mode == LdosMode::On || switch_ldos
         };
         let mut ldos = if added == 0 && eligible {
             on(pool.as_ref(), || {
-                crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, width)
+                crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)
             })
         } else {
             None
         };
         if step == 1 {
             ldos = ldos.filter(|l| crystal.has_long_wave_ldos(l));
-            use_ldos = ldos.is_some();
-            try_late_ldos = eligible && !use_ldos;
+            ldos_mode = if ldos.is_some() {
+                LdosMode::On
+            } else if eligible {
+                LdosMode::Watching(0)
+            } else {
+                LdosMode::Off
+            };
         } else if switch_ldos {
-            try_late_ldos = false;
+            ldos_mode = LdosMode::Off;
         }
         if added == 0 {
-            smallest = smallest.min(change.0);
-            tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest).clamp(
+            smallest_density_change = smallest_density_change.min(change.0);
+            tolerance = (EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE * smallest_density_change).clamp(
                 EIGENSOLVER_TOLERANCE_BOUNDS[0],
                 EIGENSOLVER_TOLERANCE_BOUNDS[1],
             );
@@ -436,20 +460,20 @@ impl Cycle<'_> {
             .collect();
         if added == 0 {
             input = on(pool.as_ref(), || {
-                let (x, y) = (values(&input), values(&output));
+                let (x, y) = (self.density_values(&input), self.density_values(&output));
                 let damped = ldos
                     .as_deref()
                     .and_then(|l| crystal.ldos_residual(l, &x, &y));
                 let mixed = match damped {
                     Some(damped) => {
                         if switch_ldos {
-                            use_ldos = true;
+                            ldos_mode = LdosMode::On;
                             mixer = Mixer::damped(&self.mixing);
                         }
                         mixer.next_damped(&x, damped)
                     }
                     None => {
-                        if use_ldos || switch_ldos {
+                        if ldos_mode == LdosMode::On || switch_ldos {
                             ldos_fallback_steps.push(step);
                         }
                         mixer.next(&x, &y)
@@ -466,10 +490,8 @@ impl Cycle<'_> {
             mixer,
             seeds,
             tolerance,
-            smallest,
-            use_ldos,
-            try_late_ldos,
-            long_wave_steps,
+            smallest_density_change,
+            ldos_mode,
             ldos_fallback_steps,
             change,
             bands_converged: converged,
