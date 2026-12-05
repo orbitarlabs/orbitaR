@@ -15,7 +15,7 @@ pub(crate) trait CheckpointFiles {
     fn load(&self) -> Option<Vec<u8>>;
     fn due(&self) -> bool;
     fn save(&mut self, snapshot: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()>;
-    fn clear(&self) -> io::Result<()>;
+    fn clear(&self);
 }
 
 const INTEGER_LIMIT: u64 = 1 << f64::MANTISSA_DIGITS;

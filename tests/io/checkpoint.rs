@@ -222,6 +222,7 @@ fn a_damaged_snapshot_and_an_invalid_sealed_shape_start_fresh() {
         unknown_mode,
     ];
     for (at, n) in [
+        (0, 0),
         (0, 1_u64 << 53),
         (16, 1_u64 << 53),
         (8, rows as u64),
@@ -234,19 +235,73 @@ fn a_damaged_snapshot_and_an_invalid_sealed_shape_start_fresh() {
         reseal(&mut invalid);
         cases.push(invalid);
     }
+    let mut excess_fallbacks = valid.clone();
+    let n = get(0) + 1;
+    let entries = start + fallback_offset + 8;
+    excess_fallbacks.splice(
+        entries..entries + 8 * fallbacks,
+        (0..n).flat_map(|_| 1_u64.to_le_bytes()),
+    );
+    put(&mut excess_fallbacks, fallback_offset, n as u64);
+    reseal(&mut excess_fallbacks);
+    cases.push(excess_fallbacks);
     for bytes in cases {
         std::fs::write(&path, bytes).unwrap();
         let (result, steps) = execute(&root, &(settings(100, 3600) + OUTPUTS));
         assert_eq!(steps.first(), Some(&1));
         assert!(result.unwrap().get("resumed_at_step").is_none());
     }
-    std::fs::write(&path, &valid).unwrap();
-    std::fs::write(root.join("ckpt/scf-dead.partial"), &valid[..middle]).unwrap();
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "leave an interrupted write next to the last sealed save"
+)]
+#[test]
+fn opening_a_store_removes_abandoned_partials_and_keeps_the_last_save_usable() {
+    let root = fixture("checkpoint-partials");
+    let path = save(&root);
+    let dir = path.parent().unwrap();
+    let partial = dir.join("scf-dead.partial");
+    let unrelated = dir.join("other.partial");
+    let other_scf_file = dir.join("scf-other.data");
+    let subdirectory = dir.join("scf-directory.partial");
+    std::fs::create_dir(&subdirectory).unwrap();
+    for file in [&partial, &unrelated, &other_scf_file] {
+        std::fs::write(file, b"unfinished").unwrap();
+    }
     let (result, steps) = execute(&root, &(settings(100, 3600) + OUTPUTS));
     assert_eq!(steps.first(), Some(&3));
     assert_eq!(result.unwrap()["resumed_at_step"], 2);
+    assert!(!partial.exists());
+    assert!(subdirectory.is_dir());
+    for file in [unrelated, other_scf_file] {
+        assert_eq!(std::fs::read(file).unwrap(), b"unfinished");
+    }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "make retiring the checkpoint fail even with elevated permissions"
+)]
+#[test]
+fn failure_to_remove_a_checkpoint_preserves_the_converged_result() {
+    let root = fixture("checkpoint-retire");
+    let reference = execute(&root, OUTPUTS).0.unwrap();
+    let path = root.join("input.toml");
+    std::fs::write(&path, deck(&(settings(100, 3600) + OUTPUTS))).unwrap();
+    std::fs::create_dir_all(root.join("ckpt/scf.save")).unwrap();
+    let (code, stdout, stderr) = crate::main::orbitar(&["run", path.to_str().unwrap()], "");
+    assert_eq!(code, 0);
+    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), reference);
+    assert!(stderr.contains("checkpoint: could not retire"));
+    assert!(stderr.contains("ckpt/scf.save"));
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "compare the complete save before and after exhausting the budget"
+)]
 #[test]
 fn a_resume_at_or_above_its_budget_reports_the_saved_step_without_repeating_it() {
     let root = fixture("checkpoint-budget");
@@ -254,10 +309,13 @@ fn a_resume_at_or_above_its_budget_reports_the_saved_step_without_repeating_it()
     let (first, steps) = execute(&root, &opts);
     assert!(matches!(first, Err(Failure::Unconverged(_))));
     assert_eq!(steps, [1, 2]);
+    let path = root.join("ckpt/scf.save");
+    let saved = std::fs::read(&path).unwrap();
     for budget in [2, 1] {
         let (again, steps) = execute(&root, &(settings(budget, 0) + OUTPUTS));
         assert_eq!(again, first);
         assert!(steps.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
     }
 }
 

@@ -210,7 +210,7 @@ pub(super) fn ground_state(
         }
     };
     if let Some(store) = store {
-        store.clear().map_err(io_error)?;
+        store.clear();
     }
     ground.resumed_at_step = resumed_at_step;
     let next = Warm {

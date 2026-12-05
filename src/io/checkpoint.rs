@@ -108,10 +108,15 @@ impl Drop for Partial {
 
 #[expect(
     clippy::disallowed_types,
-    reason = "synchronize renames and deletions in the checkpoint directory"
+    reason = "serialize partial-file creation and collection in one directory"
 )]
+fn locked_directory(path: &Path) -> io::Result<std::fs::File> {
+    let directory = std::fs::File::open(path)?;
+    directory.lock()?;
+    Ok(directory)
+}
+
 pub(crate) struct Store {
-    parent: std::fs::File,
     directory: PathBuf,
     path: PathBuf,
     key: Hash,
@@ -136,15 +141,24 @@ impl OpenCheckpoint for Checkpoint {
 impl Store {
     #[expect(
         clippy::disallowed_methods,
-        clippy::disallowed_types,
-        reason = "open and verify the directory named in the checkpoint setting"
+        reason = "clean interrupted writes and verify the checkpoint directory"
     )]
     fn at(directory: &Path, key: Hash, every_seconds: u64) -> io::Result<Self> {
         std::fs::create_dir_all(directory)?;
-        let parent = std::fs::File::open(directory)?;
+        let _lock = locked_directory(directory)?;
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.as_encoded_bytes();
+            if name.starts_with(b"scf-")
+                && name.ends_with(b".partial")
+                && entry.file_type()?.is_file()
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
         drop(Partial::at(directory)?);
         Ok(Self {
-            parent,
             directory: directory.to_owned(),
             path: directory.join("scf.save"),
             key,
@@ -189,6 +203,7 @@ impl CheckpointFiles for Store {
         reason = "publish the sealed and synchronized temporary file atomically"
     )]
     fn save(&mut self, snapshot: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+        let parent = locked_directory(&self.directory)?;
         let mut part = Partial::at(&self.directory)?;
         part.file.write_all(HEADER)?;
         part.file.write_all(&self.key)?;
@@ -204,7 +219,7 @@ impl CheckpointFiles for Store {
         part.file.write_all(&digest)?;
         part.file.sync_all()?;
         std::fs::rename(&part.path, &self.path)?;
-        self.parent.sync_all()?;
+        parent.sync_all()?;
         self.last_save = Instant::now();
         Ok(())
     }
@@ -213,11 +228,19 @@ impl CheckpointFiles for Store {
         clippy::disallowed_methods,
         reason = "a converged calculation retires its last saved step"
     )]
-    fn clear(&self) -> io::Result<()> {
-        match std::fs::remove_file(&self.path) {
-            Ok(()) => self.parent.sync_all(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
+    fn clear(&self) {
+        let result = locked_directory(&self.directory).and_then(|parent| {
+            std::fs::remove_file(&self.path)?;
+            parent.sync_all()
+        });
+        if let Err(error) = result
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "checkpoint: could not retire {}: {error}",
+                self.path.display()
+            );
         }
     }
 }
