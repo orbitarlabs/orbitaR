@@ -45,7 +45,7 @@ A row shows its case's headline metric: of those that results-what.toml names, t
 | case | what | metric | measured | bound | unit | outcome | commit |
 |---|---|---|---|---|---|---|---|
 | 11 `speed_scaling` | F/atom vs ABINIT, speed vs QE and ABINIT | `free_energy_error_ha_per_atom` | 4.6e-11 | ≤ 2.5e-10 | Ha/atom | pass | c25f565 |
-| 12 `memory_scaling` | Si 2 to 128 vs QE, ABINIT: terms, T, Pss |  | |  | Ha | no record | none |
+| 12 `memory_scaling` | Si 2 to 128 vs QE, ABINIT: terms, T, Pss | `term_difference_ha_per_cell` | 7.5e-13 | ≤ 1e-11 | Ha | pass | c25f565 |
 
 ## node tier
 
