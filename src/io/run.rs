@@ -1,4 +1,4 @@
-use super::{Family, read_dataset_for, spec::symbol};
+use super::{Family, spec::symbol};
 use crate::ks::{Failure, Outcome, paw_probe, probe, run};
 use crate::model::Spec;
 use crate::paw::Dataset;
@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 pub fn run_file(path: &str, on_step: impl FnMut(usize, f64)) -> Result<String, Failure> {
     let text = read(Path::new(path)).map_err(Failure::Invalid)?;
-    let spec = super::read_spec(&text).map_err(Failure::Invalid)?;
-    let directory = (Path::new(path).parent())
-        .unwrap_or(Path::new(""))
-        .join(&spec.draft().dataset_directory);
+    let mut spec = super::read_spec(&text).map_err(Failure::Invalid)?;
+    let parent = Path::new(path).parent().unwrap_or(Path::new(""));
+    spec.resolve_checkpoint(parent);
+    let directory = parent.join(&spec.draft().dataset_directory);
     let mut datasets = DatasetFiles::at(&spec, &directory);
     let probed = match paw_probe(&spec, |z| datasets.read(z))? {
         Some(probed) => Some(probed),
@@ -70,9 +70,8 @@ impl<'a> DatasetFiles<'a> {
                 ),
             })
         })?;
-        let sha256: String = (Sha256::digest(text.as_bytes()).iter())
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let digest = Sha256::digest(text.as_bytes());
+        let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         if let Some(pin) = pinned.filter(|pin| *pin != sha256) {
             return Err(Failure::Invalid(format!(
                 "datasets.family: {}: sha256 {sha256}, but {family} pins {pin} for {element}; put the pinned file \
@@ -81,7 +80,8 @@ impl<'a> DatasetFiles<'a> {
             )));
         }
         let invalid = |e: String| Failure::Invalid(format!("{key}: {}: {e}", path.display()));
-        let dataset = read_dataset_for(&text, self.spec.functional()).map_err(invalid)?;
+        let dataset = super::paw_xml::read(&text, Some(self.spec.functional()), digest.into())
+            .map_err(invalid)?;
         let held = dataset.draft().z;
         if held != f64::from(z) {
             return Err(invalid(format!("holds Z = {held}, not {element}")));

@@ -225,3 +225,54 @@ impl Sums {
         }
     }
 }
+
+impl Density {
+    pub(super) fn snapshot(&self, w: &mut super::snapshot::Writer<'_>) -> std::io::Result<()> {
+        let channels = |w: &mut super::snapshot::Writer<'_>, spins: &[Vec<c64>]| {
+            w.array(spins, |w, values| w.array(values, |w, &x| w.complex(x)))
+        };
+        channels(w, &self.smooth)?;
+        w.array(&self.onsite, |w, atom| {
+            w.array(atom, |w, m| w.matrix(m, |w, &x| w.float(x)))
+        })?;
+        w.flag(self.kinetic.is_some())?;
+        if let Some(kinetic) = &self.kinetic {
+            channels(w, kinetic)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn restored(&self, r: &mut super::snapshot::Reader<'_>) -> Option<Self> {
+        let channels = |r: &mut super::snapshot::Reader<'_>, shape: &[Vec<c64>]| {
+            r.exact(shape.len())?;
+            shape
+                .iter()
+                .map(|spin| r.array(spin.len(), |r| r.complex()))
+                .collect::<Option<Vec<_>>>()
+        };
+        let smooth = channels(r, &self.smooth)?;
+        r.exact(self.onsite.len())?;
+        let onsite = self
+            .onsite
+            .iter()
+            .map(|atom| {
+                r.exact(atom.len())?;
+                atom.iter()
+                    .map(|m| r.matrix(m.nrows(), m.ncols()..=m.ncols(), |r| r.float()))
+                    .collect()
+            })
+            .collect::<Option<_>>()?;
+        if r.flag()? != self.kinetic.is_some() {
+            return None;
+        }
+        let kinetic = match &self.kinetic {
+            Some(shape) => Some(channels(r, shape)?),
+            None => None,
+        };
+        Some(Self {
+            smooth,
+            onsite,
+            kinetic,
+        })
+    }
+}

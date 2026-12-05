@@ -31,6 +31,9 @@ pub(super) fn fields(outcome: &Outcome) -> Value {
         ] {
             map.insert(key.to_owned(), value);
         }
+        if let Some(step) = outcome.resumed_at_step() {
+            map.insert("resumed_at_step".to_owned(), json!(step));
+        }
         if let Some(moment) = scf.magnetization_bohr_magneton {
             map.insert("magnetization_bohr_magneton".to_owned(), json!(moment));
         }

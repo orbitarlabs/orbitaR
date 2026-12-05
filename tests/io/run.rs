@@ -33,7 +33,7 @@ pub(super) fn carbon(extra: &str) -> String {
     clippy::disallowed_methods,
     reason = "the test lays out an input file and its datasets as a user does"
 )]
-pub(super) fn directory(name: &str, files: &[(&str, String)]) -> PathBuf {
+pub(crate) fn directory(name: &str, files: &[(&str, String)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("orbitar-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     for (path, text) in files {

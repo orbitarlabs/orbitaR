@@ -1040,14 +1040,19 @@ fn first_two_scf_energies(mut draft: Draft, dataset: &Dataset) -> [f64; 2] {
     trace.try_into().unwrap()
 }
 
-#[test]
-fn a_gapped_cell_can_switch_to_ldos_after_a_kerker_start() {
+pub(super) fn late_switch_cell() -> (Draft, Dataset) {
     let (mut draft, dataset) = long_gapped_cell(0.001);
     draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 26.0]]).unwrap();
     draft.atoms = vec![(6, [0.0, 0.0, 0.0]), (6, [0.0, 0.0, 0.53])];
     draft.bands = Some(10);
     draft.kpoints = KPoints::mesh([2, 1, 1], [0.0; 3]).unwrap();
     draft.solver = Solver::Dense;
+    (draft, dataset)
+}
+
+#[test]
+fn a_gapped_cell_can_switch_to_ldos_after_a_kerker_start() {
+    let (draft, dataset) = late_switch_cell();
     let solve = |threads| {
         let mut draft = draft.clone();
         draft.threads = std::num::NonZeroUsize::new(threads);

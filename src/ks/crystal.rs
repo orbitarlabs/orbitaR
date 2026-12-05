@@ -1582,3 +1582,32 @@ fn spins(fields: &[Vec<f64>]) -> Spins<'_> {
         _ => unreachable!("one or two spins"),
     }
 }
+
+impl Vectors {
+    pub(super) fn snapshot(&self, w: &mut super::snapshot::Writer<'_>) -> std::io::Result<()> {
+        w.flag(matches!(self, Self::Real(_)))?;
+        match self {
+            Self::Complex(m) => w.matrix(m, |w, &x| w.complex(x)),
+            Self::Real(m) => w.matrix(m, |w, &x| w.float(x)),
+        }
+    }
+}
+
+impl Point {
+    pub(super) fn restored_vectors(
+        &self,
+        r: &mut super::snapshot::Reader<'_>,
+        reported: usize,
+    ) -> Option<Vectors> {
+        let real = r.flag()?;
+        let rows = self.fft.len();
+        let columns = reported..=rows;
+        if real {
+            self.real.as_ref()?;
+            r.matrix(rows, columns, |r| r.float()).map(Vectors::Real)
+        } else {
+            r.matrix(rows, columns, |r| r.complex())
+                .map(Vectors::Complex)
+        }
+    }
+}

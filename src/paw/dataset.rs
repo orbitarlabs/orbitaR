@@ -81,7 +81,10 @@ pub struct DatasetDraft {
 }
 
 #[derive(Clone, Debug)]
-pub struct Dataset(DatasetDraft);
+pub struct Dataset {
+    draft: DatasetDraft,
+    pub(crate) source_sha256: Option<[u8; 32]>,
+}
 
 const RADIUS_DIGITS: f64 = 1e-12;
 
@@ -183,16 +186,19 @@ impl TryFrom<DatasetDraft> for Dataset {
         {
             draft.pseudo_core_density.fill(0.0);
         }
-        Ok(Self(draft))
+        Ok(Self {
+            draft,
+            source_sha256: None,
+        })
     }
 }
 
 impl Dataset {
     pub fn draft(&self) -> &DatasetDraft {
-        &self.0
+        &self.draft
     }
 
     pub fn has_pseudo_core(&self) -> bool {
-        self.0.pseudo_core_density.iter().any(|&x| x != 0.0)
+        self.draft.pseudo_core_density.iter().any(|&x| x != 0.0)
     }
 }
