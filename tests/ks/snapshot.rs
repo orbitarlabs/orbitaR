@@ -1,4 +1,4 @@
-use super::scf::{ONE, input, late_switch_cell, synthetic, synthetic_meta};
+use super::scf::{ONE, exhausted_ldos_cell, input, late_switch_cell, synthetic, synthetic_meta};
 use crate::io::run::directory;
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
@@ -102,4 +102,12 @@ fn a_snapshot_preserves_the_spin_and_kinetic_channels() {
 fn a_snapshot_continues_after_the_gapped_cells_ldos_switch() {
     let (draft, dataset) = late_switch_cell();
     replay("checkpoint-ldos", draft, dataset, false, |_| vec![7, 9]);
+}
+
+#[test]
+fn a_checkpoint_resumes_when_every_completed_step_has_an_ldos_fallback() {
+    let (draft, dataset) = exhausted_ldos_cell();
+    replay("checkpoint-first-fallback", draft, dataset, false, |_| {
+        vec![1]
+    });
 }

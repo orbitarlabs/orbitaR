@@ -173,6 +173,43 @@ fn reseal(bytes: &mut [u8]) {
 
 #[expect(
     clippy::disallowed_methods,
+    reason = "change only the reported band count in an otherwise valid sealed save"
+)]
+#[test]
+fn a_checkpoint_accepts_the_last_reportable_band_and_refuses_counts_outside_the_range() {
+    let root = fixture("checkpoint-reported-bands");
+    let reference = execute(&root, OUTPUTS).0.unwrap();
+    let rows = reference["basis_sizes"][0].as_u64().unwrap();
+    let most = rows - 3;
+    let options = settings(1, 0) + OUTPUTS + &format!("[bands]\ncount = {most}\n");
+    let (stopped, steps) = execute(&root, &options);
+    assert!(matches!(stopped, Err(Failure::Unconverged(_))));
+    assert_eq!(steps, [1]);
+    let path = root.join("ckpt/scf.save");
+    let saved = std::fs::read(&path).unwrap();
+    let start = HEADER.len() + 32 + 8;
+    assert_eq!(&saved[start..start + 8], &most.to_le_bytes());
+    let (restored, steps) = execute(&root, &options);
+    assert_eq!(restored, stopped);
+    assert!(steps.is_empty());
+
+    for reported in [0, most + 1] {
+        let mut bytes = saved.clone();
+        bytes[start..start + 8].copy_from_slice(&reported.to_le_bytes());
+        reseal(&mut bytes);
+        std::fs::write(&path, bytes).unwrap();
+        let (fresh, steps) = execute(&root, &options);
+        assert_eq!(fresh, stopped);
+        assert_eq!(
+            steps,
+            [1],
+            "reported {reported} with {rows} available columns"
+        );
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
     reason = "damage the file between independent public API runs"
 )]
 #[test]

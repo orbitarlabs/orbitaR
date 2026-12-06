@@ -1135,11 +1135,16 @@ fn the_first_update_switches_across_six_smearing_widths() {
     }
 }
 
-#[test]
-fn an_exhausted_ldos_solve_reports_its_kerker_fallback() {
+pub(super) fn exhausted_ldos_cell() -> (Draft, Dataset) {
     let (mut draft, dataset) = long_gapped_cell(0.000065);
     draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 64.0]]).unwrap();
     draft.bands = Some(16);
+    (draft, dataset)
+}
+
+#[test]
+fn an_exhausted_ldos_solve_reports_its_kerker_fallback() {
+    let (mut draft, dataset) = exhausted_ldos_cell();
     let solve = |draft| {
         run(
             &Spec::try_from(draft).unwrap(),
