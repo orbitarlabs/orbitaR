@@ -1,4 +1,4 @@
-use orbitar::model::{Cell, Draft, Functional, KPoints, Mixer, Probe, Smearing, Spec};
+use orbitar::model::{Cell, Checkpoint, Draft, Functional, KPoints, Mixer, Probe, Smearing, Spec};
 
 fn cube() -> Draft {
     let cell = [[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 6.0]];
@@ -143,6 +143,19 @@ fn a_probe_has_no_species_and_no_bands() {
     for draft in [with_bands, with_atoms] {
         assert!(error(draft).starts_with("probe:"));
     }
+}
+
+#[test]
+fn a_checkpoint_needs_an_scf_calculation() {
+    let mut empty = cube();
+    empty.checkpoint = Some(Checkpoint::at("save"));
+    let mut probe = probing(Probe::Ewald(vec![(1.0, [0.0; 3])]));
+    probe.checkpoint = Some(Checkpoint::at("save"));
+    for draft in [empty.clone(), probe] {
+        assert!(error(draft).starts_with("checkpoint:"));
+    }
+    empty.atoms = vec![(14, [0.0; 3])];
+    assert!(Spec::try_from(empty).is_ok());
 }
 
 #[test]
