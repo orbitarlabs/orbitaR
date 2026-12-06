@@ -1,3 +1,3 @@
-sha256 = "180ca73f0cc9dbc21a483c8919c37a79f0328e3be696680fc8edeb07508d17c0"
-reviewer = "claude-review2-73-f4fd8c4"
-reason = "Exclude the single-executable identity replacement and keep the half-damping comparison exclusion tied to its named function."
+sha256 = "7265fbb72e77b713a0a2e0702035320fd27721412bc14856d6bfb27b74faa529"
+reviewer = "claude-sonnet-fixcheck-73-f6d15ab"
+reason = "Exclude the single-executable identity replacement and the seal's flush (it wraps only a File and io::sink, whose flush writes nothing), and keep the half-damping comparison exclusion tied to its named function."
