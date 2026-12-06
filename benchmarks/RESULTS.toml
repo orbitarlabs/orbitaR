@@ -1059,3 +1059,30 @@ bound = "max"
 limit = 1e-3
 measured = 1.8855978582976718e-5
 ratio = 1.8855978582976718e-2
+
+[[case]]
+number = 23
+id = "23_scf_checkpoint"
+what = "SCF energies with and without saves"
+unit = "Ha"
+tier = "push"
+run = "push"
+outcome = "pass"
+commit = "3736d0cbaaf4db9e2b38ed1fe984d843095b3d4b"
+engine_sha256 = "c6e8f2316f1199722d2c6a80871ce4710d8c0cc4c68a35e6207cf05b28ddb259"
+record_sha256 = "a0189c8358fc156d9791e16d5c3b70dea4fcd1be916f91208101a7254994cfc0"
+
+[[case.metric]]
+name = "scf_step_difference"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "term_difference_ha"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+headline = true
