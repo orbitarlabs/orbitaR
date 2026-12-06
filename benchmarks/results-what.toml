@@ -151,3 +151,8 @@ metric = [
   "fe_stress_difference_ha_bohr3",
 ]
 unit = "Ha/Bohr³"
+
+[23]
+what = "SCF energies with and without saves"
+metric = ["term_difference_ha"]
+unit = "Ha"

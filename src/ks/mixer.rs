@@ -206,3 +206,34 @@ fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Mat<f64> {
     );
     pinv
 }
+
+impl Mixer {
+    pub(super) fn snapshot(&self, w: &mut super::snapshot::Writer<'_>) -> std::io::Result<()> {
+        w.count(self.history.len())?;
+        for step in &self.history {
+            w.array(&step.input, |w, &x| w.float(x))?;
+            w.array(&step.damped_residual, |w, &x| w.float(x))?;
+            w.flag(step.stalled)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn restored(
+        r: &mut super::snapshot::Reader<'_>,
+        weights: &[Weight],
+    ) -> Option<Self> {
+        let n = r.count()?;
+        if n > OLDER_RESIDUAL_STEPS + 1 {
+            return None;
+        }
+        let mut mixer = Self::damped(weights);
+        for _ in 0..n {
+            mixer.history.push_back(MixingStep {
+                input: r.array(weights.len(), |r| r.float())?,
+                damped_residual: r.array(weights.len(), |r| r.float())?,
+                stalled: r.flag()?,
+            });
+        }
+        Some(mixer)
+    }
+}

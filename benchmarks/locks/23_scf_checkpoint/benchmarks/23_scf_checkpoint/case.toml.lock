@@ -1,0 +1,3 @@
+sha256 = "1cf66e5469f009dee93440ddf8c1e5e2008c9e8c85e9e774327a19f1f92ec3fa"
+reviewer = "claude-review2-73-f4fd8c4"
+reason = "Register the push-tier Si comparison with zero tolerance for both energy terms and SCF step count."

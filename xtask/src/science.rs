@@ -85,7 +85,7 @@ const CONTAINMENT: [&str; 5] = [
     "style",
     "all",
 ];
-const LIFTS: [&str; 2] = ["src/main.rs", "src/io/run.rs"];
+const LIFTS: [&str; 3] = ["src/main.rs", "src/io/run.rs", "src/io/checkpoint.rs"];
 const OUTSIDE: [&str; 5] = ["fs", "process", "env", "net", "os"];
 
 pub(crate) fn check(root: &Path, base: Option<&str>) -> Findings {
@@ -256,7 +256,7 @@ fn sealed(file: &str, trees: &[Tree], scope: Scope, findings: &mut Findings) {
             && (group || !LIFTS.contains(&file))
         {
             findings.push(format!(
-                "science: {file}:{line}: S3 an attribute names `clippy::{lint}`; only src/main.rs and src/io/run.rs lift a containment lint, by name"
+                "science: {file}:{line}: S3 an attribute names `clippy::{lint}`; only src/main.rs, src/io/run.rs and src/io/checkpoint.rs lift a containment lint, by name"
             ));
         }
         if syntax::idents(body)
@@ -402,7 +402,8 @@ fn scan(
                             t.text == "[" || matches!(t.kind, Kind::Number { .. } | Kind::Str(_))
                         })
                 };
-                if hides && (!io || literal()) {
+                let checkpoint_bytes = file == "src/ks/snapshot.rs" && name == "from_le_bytes";
+                if hides && ((!io && !checkpoint_bytes) || literal()) {
                     findings.push(format!(
                         "{at}: S2 {name} hides a constant; write a named const in {SOURCE_TABLE}"
                     ));

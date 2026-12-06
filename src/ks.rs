@@ -9,6 +9,9 @@ mod occupations;
 mod probe;
 mod run;
 mod scf;
+mod snapshot;
+
+pub(crate) use snapshot::{CheckpointFiles, OpenCheckpoint};
 
 pub use diagnosis::{Diagnosis, GridGap};
 pub use ewald::{ewald_energy_ha, ewald_forces_ha_bohr, ewald_stress_ha_bohr3};

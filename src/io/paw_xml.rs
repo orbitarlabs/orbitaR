@@ -2,17 +2,26 @@ use crate::model::Functional;
 use crate::paw::{Channel, CoreKinetic, Dataset, DatasetDraft, RadialGrid, Shape};
 use crate::xc::Variable;
 use roxmltree::{Document, Node};
+use sha2::{Digest, Sha256};
 use std::{f64::consts::PI, str::FromStr};
 
 pub fn read_dataset(text: &str) -> Result<Dataset, String> {
-    read(text, None)
+    read(text, None, Sha256::digest(text.as_bytes()).into())
 }
 
 pub fn read_dataset_for(text: &str, requested: Functional) -> Result<Dataset, String> {
-    read(text, Some(requested))
+    read(
+        text,
+        Some(requested),
+        Sha256::digest(text.as_bytes()).into(),
+    )
 }
 
-fn read(text: &str, requested: Option<Functional>) -> Result<Dataset, String> {
+pub(super) fn read(
+    text: &str,
+    requested: Option<Functional>,
+    hash: [u8; 32],
+) -> Result<Dataset, String> {
     let document = Document::parse(text).map_err(|e| format!("PAW-XML: {e}"))?;
     let root = document.root_element();
     let all = |tag: &'static str| root.children().filter(move |n| n.has_tag_name(tag));
@@ -124,7 +133,7 @@ fn read(text: &str, requested: Option<Functional>) -> Result<Dataset, String> {
     };
     let atom = one("atom")?;
     let pseudo_core_density = spherical("pseudo_core_density")?;
-    Dataset::try_from(DatasetDraft {
+    let mut dataset = Dataset::try_from(DatasetDraft {
         z: number(atom, "Z")?,
         core_electrons: number(atom, "core")?,
         valence_electrons: number(atom, "valence")?,
@@ -139,7 +148,9 @@ fn read(text: &str, requested: Option<Functional>) -> Result<Dataset, String> {
         pseudo_valence_density: spherical("pseudo_valence_density")?,
         local_potential: spherical("blochl_local_ionic_potential")?,
         core_kinetic,
-    })
+    })?;
+    dataset.source_sha256 = Some(hash);
+    Ok(dataset)
 }
 
 fn number<T: FromStr>(node: Node, key: &str) -> Result<T, String> {

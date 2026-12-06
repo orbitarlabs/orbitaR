@@ -1,6 +1,13 @@
 # cargo-mutants (CI job `mutants`): mutants that cannot change a result. Each entry names why. A small function in
 # src/ can exist only so that an entry names its operator.
 exclude_re = [
+  # One executable supplies all integration runs in a test process. Replacing its digest with a constant
+  # cannot distinguish those runs. A foreign key is exercised by the checkpoint file tests.
+  "^src/io/checkpoint\\.rs:.*replace engine_id -> ",
+  # Sealed wraps only a File and io::sink. Neither one buffers, so each flush writes nothing and `flush -> Ok(())`
+  # leaves every saved byte the same. The checkpoint file tests read each save back.
+  "^src/io/checkpoint\\.rs:.*replace <impl Write for Sealed<W>>::flush -> ",
+
   # The guard only keeps a variable above the rung off the jet (cost); jets then sets that slot to +0 either way.
   "replace match guard rung.reads\\(v\\) with true in jets$",
   # The packaging levers' process wrappers: each only starts docker, uv, or a full engine build and collects what it
@@ -48,7 +55,7 @@ exclude_re = [
   "replace > with >= in holds_charge$",
   # Rounding to half damping in 0.7*g2/(g2+q) requires g2 within nine binary64 ulps of q = 1/(1.0774841^2).
   # The 19 floats in that interval miss exact half. The zero mode and other weights use 0.7 directly.
-  "^src/ks/scf\\.rs:154:42: replace < with <= in ground_state$",
+  "^src/ks/scf\\.rs:.*replace < with <= in strongly_damped$",
   # An Ewald G-list estimate of exactly MOST_VECTORS = 2e7 cannot be produced on purpose; tests/ks/ewald.rs runs both
   # sides (1.25e7 summed, 2.6e7 Unsupported).
   "replace > with >= in too_many$",

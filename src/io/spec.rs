@@ -1,4 +1,6 @@
-use crate::model::{Cell, Draft, Functional, KPoints, Mixer, Probe, Smearing, Solver, Spec};
+use crate::model::{
+    Cell, Checkpoint, Draft, Functional, KPoints, Mixer, Probe, Smearing, Solver, Spec,
+};
 use crate::xc::Rung;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -32,7 +34,15 @@ struct Input {
     outputs: OutputKeys,
     #[serde(default)]
     parallel: ParallelKeys,
+    checkpoint: Option<CheckpointKeys>,
     probe: Option<ProbeKeys>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointKeys {
+    directory: String,
+    every_seconds: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -173,6 +183,13 @@ pub fn read_spec(text: &str) -> Result<Spec, String> {
     let cell = Cell::try_from(structure.cell_bohr)?;
     let mut draft = Draft::required(cell, input.basis.cutoff_ha, kpoints);
     let (xc, occupations, scf, outputs) = (input.xc, input.occupations, input.scf, input.outputs);
+    draft.checkpoint = input.checkpoint.map(|keys| {
+        let mut setting = Checkpoint::at(keys.directory);
+        if let Some(seconds) = keys.every_seconds {
+            setting.every_seconds = seconds;
+        }
+        setting
+    });
     draft.atoms = atoms;
     draft.density_cutoff_ha = input.basis.density_cutoff_ha;
     draft.bands = input.bands.count;

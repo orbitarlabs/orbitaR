@@ -120,6 +120,18 @@ fn s2_in_io_catches_a_decoded_literal_but_not_a_decoded_runtime_value() {
         let f = engine(&format!("s2-io-literal-{n}"), "src/io/ipi.rs", literal);
         assert!(has(&f, "S2 from_"), "{literal}: {f:?}");
     }
+    let file = "src/ks/snapshot.rs";
+    let f = engine("s2-snapshot-runtime", file, decode);
+    assert!(!has(&f, "S2"), "{f:?}");
+    for (n, literal) in literals.iter().enumerate() {
+        let f = engine(&format!("s2-snapshot-literal-{n}"), file, literal);
+        assert!(has(&f, "S2 from_"), "{f:?}");
+    }
+    let forbidden = decode.replace("from_le_bytes", "from_be_bytes");
+    assert!(has(
+        &engine("s2-snapshot-endian", file, &forbidden),
+        "S2 from_be_bytes"
+    ));
     let f = engine("s2-ks-runtime", "src/ks/m.rs", decode);
     assert!(has(&f, "S2 from_le_bytes"), "{f:?}");
 }
@@ -475,12 +487,13 @@ fn s3_catches_embedded_files_and_attribute_paths() {
 }
 
 #[test]
-fn s3_lets_only_two_files_lift_a_containment_lint() {
+fn s3_limits_containment_exceptions_to_the_cli_and_its_io_boundaries() {
     let lift =
         "#[expect(clippy::disallowed_methods, reason = \"reads the input\")]\npub fn r() {}\n";
     let files = [
         ("src/ks/q.rs", lift),
         ("src/io/run.rs", lift),
+        ("src/io/checkpoint.rs", lift),
         (
             "src/main.rs",
             "#[expect(clippy::style, reason = \"x\")]\nfn main() {}\n",
@@ -510,6 +523,7 @@ fn s3_lets_only_two_files_lift_a_containment_lint() {
         assert!(has(&f, needle), "{needle}: {f:?}");
     }
     assert!(!has(&f, "science: src/io/run.rs"), "{f:?}");
+    assert!(!has(&f, "science: src/io/checkpoint.rs"), "{f:?}");
 }
 
 #[test]

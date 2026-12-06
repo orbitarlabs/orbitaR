@@ -9,3 +9,4 @@ mod occupations;
 mod probe;
 mod run;
 mod scf;
+mod snapshot;
