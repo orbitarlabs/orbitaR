@@ -4,6 +4,9 @@ exclude_re = [
   # One executable supplies all integration runs in a test process. Replacing its digest with a constant
   # cannot distinguish those runs. A foreign key is exercised by the checkpoint file tests.
   "^src/io/checkpoint\\.rs:.*replace engine_id -> ",
+  # Sealed wraps only a File and io::sink. Neither one buffers, so each flush writes nothing and `flush -> Ok(())`
+  # leaves every saved byte the same. The checkpoint file tests read each save back.
+  "^src/io/checkpoint\\.rs:.*replace <impl Write for Sealed<W>>::flush -> ",
 
   # The guard only keeps a variable above the rung off the jet (cost); jets then sets that slot to +0 either way.
   "replace match guard rung.reads\\(v\\) with true in jets$",
