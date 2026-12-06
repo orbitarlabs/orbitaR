@@ -993,6 +993,29 @@ fn a_gapped_long_cell_without_thermal_response_keeps_the_kerker_update() {
 }
 
 #[test]
+fn a_compact_gapped_cell_keeps_the_kerker_update_for_a_localized_response() {
+    let (mut draft, dataset) = long_gapped_cell(0.05);
+    draft.cell = Cell::try_from([[6.7, 0.0, 0.0], [0.0, 6.7, 0.0], [0.0, 0.0, 6.7]]).unwrap();
+    draft.kpoints = KPoints::list(vec![[0.0; 3]]).unwrap();
+    draft.solver = Solver::Dense;
+    let mut atom = dataset.draft().clone();
+    for (potential, &r) in atom.local_potential.iter_mut().zip(atom.grid.radii()) {
+        *potential -= 15.0 * (-r * r).exp();
+    }
+    let dataset = Dataset::try_from(atom).unwrap();
+    let fixed = Draft {
+        smearing: Some(Smearing::Fixed),
+        width_ha: None,
+        ..draft.clone()
+    };
+    let kerker = first_two_scf_energies(fixed, &dataset);
+    let smeared = first_two_scf_energies(draft, &dataset);
+    for (actual, expected) in smeared.into_iter().zip(kerker) {
+        assert!((actual - expected).abs() < 1e-8, "{actual} vs {expected}");
+    }
+}
+
+#[test]
 fn a_gapped_supercell_with_repeated_thermal_response_keeps_the_kerker_update() {
     let (mut draft, dataset) = long_gapped_cell(0.001);
     draft.cell = Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 19.0]]).unwrap();
