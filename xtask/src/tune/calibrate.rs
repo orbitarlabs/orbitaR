@@ -166,7 +166,9 @@ fn measure(
             .free_energy_ha;
         Ok(Ran {
             e,
-            sample: (mode == Mode::Stress).then(|| rivals.stress_sample(&job, jth, STOP_HA, &run)),
+            sample: (mode == Mode::Stress).then(|| {
+                rivals.stress_sample(&job, jth, STOP_HA, &run, rivals.pressure_observable())
+            }),
             mixing: job.mixing,
             moments: code.adapter().moments(&run.stdout),
             seconds: run.seconds,
@@ -232,7 +234,7 @@ fn measure(
                     jth,
                     coarse,
                     None,
-                    crate::harness::reference::Observable::Pressure,
+                    rivals.pressure_observable(),
                     (Clocks::Warning, TIMEOUT),
                 )
             });

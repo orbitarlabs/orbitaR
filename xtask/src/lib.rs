@@ -270,7 +270,7 @@ enum Cli {
     },
     /// On the claim node: write its [host] and [orbitar] blocks, and with the rivals [qe] and [abinit], into benchmarks/NODE.toml
     Node,
-    /// rivals <job> [code …] [--cell <path> …]: on the claim node, freeze rival settings or measure live references
+    /// rivals <job> [code …] [--cell <path> …] [--stress-bound-gpa <GPa>]: on the claim node, freeze rival settings or measure live references
     Rivals {
         job: tune::Job,
         /// The rivals to tune; every one when none is named. The others keep what TUNED.toml holds.

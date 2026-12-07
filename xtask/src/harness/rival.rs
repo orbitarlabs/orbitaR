@@ -991,13 +991,11 @@ impl Rivals {
                 .pair
                 .pressure(budget)
         };
-        let consistent =
-            |a: f64, b: f64| (a - b).abs() <= 4.0 * f64::EPSILON * a.abs().max(b.abs()).max(1.0);
         let current = pressure(row[0]);
         let high = pressure(self.settings.setup(code).converged_ha);
         if !current
             .zip(high)
-            .is_some_and(|(p, h)| consistent(p, row[4]) && consistent((p - h).abs(), row[2]))
+            .is_some_and(|(p, h)| p == row[4] && (p - h).abs() == row[2])
         {
             row[2] = f64::NAN;
             row[4] = f64::NAN;

@@ -4,7 +4,7 @@ pub(crate) mod engine;
 pub mod eos;
 pub(crate) mod load;
 pub(crate) mod record;
-pub mod reference;
+pub(crate) mod reference;
 pub mod relax;
 pub(crate) mod reuse;
 pub(crate) mod rival;
@@ -1010,7 +1010,8 @@ fn accuracies(
             ))
         });
         let d_p = measured.as_ref().ok().map(|(o, a, _)| (o - a).abs());
-        let holds_p = (d_p.zip(e_p)).map(|(d_p, e_p)| 2.0 * d_p + e_p <= target_p);
+        let holds_p =
+            (d_p.zip(e_p)).map(|(d_p, e_p)| reference::pressure_score(d_p, e_p) <= target_p);
         timed[i].record.accuracy = Some(json!({
             "d_ha_per_atom": d,
             "d_e1_ha_per_atom": d_e1,
@@ -1050,7 +1051,7 @@ fn accuracies(
             )),
         }
         match measured.as_ref().map(|&(o, a, e_p)| ((o - a).abs(), e_p)) {
-            Ok((d_p, e_p)) if 2.0 * d_p + e_p <= target_p => {}
+            Ok((d_p, e_p)) if reference::pressure_score(d_p, e_p) <= target_p => {}
             Ok((d_p, e_p)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · {d_p:e} + {e_p:e} GPa is past the target {target_p:e}",
                 b.input
@@ -1569,9 +1570,16 @@ impl Session {
                         let at = (b.code(), b.index);
                         if let (Some(job), Some(rivals)) = (&b.rival, &rivals) {
                             if pass == speed::Pass::Reference {
-                                samples
-                                    .borrow_mut()
-                                    .insert(at, rivals.stress_sample(job, b.datasets, stop, &ran));
+                                samples.borrow_mut().insert(
+                                    at,
+                                    rivals.stress_sample(
+                                        job,
+                                        b.datasets,
+                                        stop,
+                                        &ran,
+                                        rivals.pressure_observable(),
+                                    ),
+                                );
                             } else {
                                 let coarse = samples
                                     .borrow_mut()
@@ -1582,8 +1590,8 @@ impl Session {
                                         job,
                                         b.datasets,
                                         s,
-                                        Some(&ran),
-                                        reference::Observable::Pressure,
+                                        Some((stop, &ran)),
+                                        rivals.pressure_observable(),
                                         (rival::Clocks::Loss, timeout),
                                     )
                                 });

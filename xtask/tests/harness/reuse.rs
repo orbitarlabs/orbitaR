@@ -769,7 +769,27 @@ fn a_library_that_the_rivals_own_loader_cannot_find_keeps_that_rival_from_reuse(
 
 #[test]
 fn a_saved_live_pressure_without_its_pair_requires_a_fresh_reference() {
-    let (root, earlier) = reusable("reuse-pressure-pair");
+    damaged_pressure_is_rerun("reuse-pressure-pair", |b| {
+        assert!(
+            b.as_object_mut()
+                .unwrap()
+                .remove("pressure_reference")
+                .unwrap()
+                .is_object()
+        );
+    });
+}
+
+#[test]
+fn a_tampered_pressure_beside_a_valid_pair_requires_a_fresh_reference() {
+    damaged_pressure_is_rerun("reuse-tampered-pressure", |b| {
+        assert!(b["pressure_reference"].is_object());
+        b["p_ref_gpa"] = json!(0.001);
+    });
+}
+
+fn damaged_pressure_is_rerun(name: &str, damage: impl FnOnce(&mut Value)) {
+    let (root, earlier) = reusable(name);
     write(
         &root,
         "benchmarks/1_a/inputs/b.toml",
@@ -790,14 +810,12 @@ fn a_saved_live_pressure_without_its_pair_requires_a_fresh_reference() {
         .find(|r| r["input"] == "b" && r["code"] == "abinit")
         .unwrap();
     assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
-    assert!(
-        block
-            .as_object_mut()
-            .unwrap()
-            .remove("pressure_reference")
-            .unwrap()
-            .is_object()
-    );
+    let pair = &block["pressure_reference"];
+    let decks = &block["reuse_key"]["decks"];
+    assert_eq!(decks["reference"], pair["coarse"]["deck_sha256"]);
+    assert_eq!(decks["check"], pair["tight"]["deck_sha256"]);
+    assert_ne!(decks["check"], decks["reference"]);
+    damage(block);
     std::fs::write(earlier.join("prior.json"), saved.to_string()).unwrap();
     let (_, second) = claim(&root, Some(&earlier));
     let block = rivals(&second)

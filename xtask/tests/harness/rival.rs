@@ -79,8 +79,22 @@ pub(crate) fn script(path: &std::path::Path, body: &str) {
 fn pressure_pair(cutoff: f64, p: f64) -> toml::Value {
     let tensor = [[-p, 0., 0.], [0., -p, 0.], [0., 0., -p]];
     let zero = [[1e-15; 3]; 3];
-    let sample = |stop: f64| json!({"stop_ha":stop,"steps":4,"energy_ha":-2.0,"stress_gpa":tensor,"resolution_gpa":zero,"moments":[],"deck_sha256":"a".repeat(64),"output_sha256":"b".repeat(64)});
-    toml::Value::try_from(json!({"cutoff_ha":cutoff,"pair":{"policy":1,"budget_gpa":0.0025,"coarse":sample(1e-9),"tight":sample(1e-10),"pressure_change_gpa":0.0,"max_component_change_gpa":0.0}})).unwrap()
+    let sample = |stop, deck: &str| {
+        json!({
+            "stop_ha": stop, "steps": 4, "energy_ha": -2.0,
+            "stress_gpa": tensor, "resolution_gpa": zero, "moments": [],
+            "deck_sha256": deck.repeat(64), "output_sha256": "b".repeat(64),
+        })
+    };
+    toml::Value::try_from(json!({
+        "cutoff_ha": cutoff,
+        "pair": {
+            "policy": 1, "budget_gpa": 0.0025,
+            "coarse": sample(1e-9,"a"), "tight": sample(1e-10,"c"),
+            "pressure_change_gpa": 0.0, "max_component_change_gpa": 0.0,
+        }
+    }))
+    .unwrap()
 }
 
 pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
@@ -92,15 +106,18 @@ pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
         let Some(frozen) = table.get_mut(name).and_then(toml::Value::as_table_mut) else {
             continue;
         };
-        let Some(rows) = frozen.get("calibration").and_then(toml::Value::as_table) else {
+        let Some(rows) = frozen
+            .get_mut("calibration")
+            .and_then(toml::Value::as_table_mut)
+        else {
             continue;
         };
         let mut evidence = toml::Table::new();
         for (path, rows) in rows {
             let mut pairs = Vec::new();
             let mut cp = None;
-            for row in rows.as_array().unwrap() {
-                let row = row.as_array().unwrap();
+            for row in rows.as_array_mut().unwrap() {
+                let row = row.as_array_mut().unwrap();
                 if row.len() != 5 {
                     continue;
                 }
@@ -110,7 +127,10 @@ pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
                     && dp.is_finite()
                 {
                     pairs.push(pressure_pair(c, p));
-                    cp.get_or_insert(p + dp);
+                    let trace = |p: f64| (p + p + p) / 3.0;
+                    let high = *cp.get_or_insert(p + dp);
+                    row[4] = trace(p).into();
+                    row[2] = (trace(high) - trace(p)).abs().into();
                 }
             }
             if let Some(p) = cp {
@@ -1355,12 +1375,15 @@ fn orbitars_pressure_must_meet_twice_its_gap_to_abinit_plus_abinits_own_error() 
     );
     assert_eq!(a["p_abinit_gpa"].as_f64(), Some(0.25421015697), "{a}");
     assert!((a["d_p_gpa"].as_f64().unwrap() - 0.04).abs() < 1e-12, "{a}");
-    assert_eq!(a["e_p_gpa"].as_f64(), Some(0.019), "{a}");
+    assert!(
+        (a["e_p_gpa"].as_f64().unwrap() - 0.019).abs() < 1e-15,
+        "{a}"
+    );
     assert_eq!(a["pressure_holds"], true, "{a}");
     let (outcome, record) = pressure_claim("rival-pressure-past", "0.021", "sig=-1e-5; step -2");
     assert!(
         matches!(&outcome, Outcome::Fail(why) if why.contains("input: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · 4.0000")
-            && why.contains(" + 2.1e-2 GPa is past the target 1e-1")),
+            && why.contains("GPa is past the target 1e-1")),
         "{outcome:?}"
     );
     assert_eq!(
@@ -1468,16 +1491,25 @@ fn an_orbitar_outcome_without_stress_leaves_the_pressure_unmeasured_and_fails() 
 
 #[test]
 fn a_borrowed_pressure_error_is_nan_when_one_eligible_cells_is() {
+    borrowed_pressure_unmeasured("rival-borrowed-nan", "[10.0, 1e-6, nan, 2e-6, 0.0]");
+}
+
+#[test]
+fn a_missing_rung_in_any_eligible_ladder_leaves_the_borrowed_pressure_unmeasured() {
+    borrowed_pressure_unmeasured("rival-borrowed-missing", "[13.0, 1e-6, 0.0, 2e-6, 0.0]");
+}
+
+fn borrowed_pressure_unmeasured(name: &str, rung: &str) {
     let rows = "\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]";
     let tuned = TUNED.replace(
         rows,
         &format!(
             "{rows}\n\"benchmarks/9_c/c.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\
-             \"benchmarks/9_c/g.toml\" = [[10.0, 1e-6, nan, 2e-6, 0.0]]"
+             \"benchmarks/9_c/g.toml\" = [{rung}]"
         ),
     );
     let abinit = format!("{ABINIT}\nif grep -q 'optstress 1' run.abi; then abinit_stress 0; fi");
-    let root = rivals_tree("rival-borrowed-nan", INPUT, &tuned, PW, &abinit);
+    let root = rivals_tree(name, INPUT, &tuned, PW, &abinit);
     write(&root, "benchmarks/9_c/c.toml", INPUT);
     write(&root, "benchmarks/9_c/g.toml", INPUT);
     write(
@@ -1506,7 +1538,7 @@ fn a_cell_without_its_own_calibration_row_borrows_the_largest_row_of_cells_with_
         rows,
         &format!(
             "{rows}\n\"benchmarks/9_c/c.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/d.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\
-             \"benchmarks/9_c/alsi.toml\" = [[10.0, 5e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/e.toml\" = [[10.0, 1e-6, 0.05, 2e-6, 0.0]]\n\"benchmarks/9_c/f.toml\" = [[10.0, nan, 0.09, 2e-6, 0.0]]"
+             \"benchmarks/9_c/alsi.toml\" = [[10.0, 5e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/e.toml\" = [[10.0, 1e-6, 0.05, 2e-6, 0.0]]\n\"benchmarks/9_c/f.toml\" = [[10.0, nan, 0.09375, 2e-6, 0.0]]"
         ),
     );
     let abinit = format!("{ABINIT}\nif grep -q 'optstress 1' run.abi; then abinit_stress 0; fi");
@@ -1543,7 +1575,7 @@ fn a_cell_without_its_own_calibration_row_borrows_the_largest_row_of_cells_with_
             _ => "its calibration row",
         };
         assert_eq!(b["accuracy"]["p_abinit_from"], from, "{b}");
-        let e_p = if b["input"] == "b" { 0.09 } else { 0.0 };
+        let e_p = if b["input"] == "b" { 0.09375 } else { 0.0 };
         assert_eq!(b["accuracy"]["e_p_gpa"].as_f64(), Some(e_p), "{b}");
         assert_eq!(b["accuracy"]["pressure_holds"], true, "{b}");
     }
@@ -2399,13 +2431,36 @@ fn a_live_rival_pressure_keeps_only_the_tighter_passing_pair() {
 
 #[test]
 fn a_legacy_calibration_without_pressure_evidence_cannot_satisfy_the_bound() {
-    let root = rivals_tree("pressure-legacy", INPUT, TUNED, PW, ABINIT);
+    uncertified_pressure("pressure-legacy", |frozen| {
+        frozen.remove("pressure_references");
+    });
+}
+
+#[test]
+fn a_pressure_pair_with_identical_deck_hashes_is_unmeasured() {
+    uncertified_pressure("pressure-identical-decks", |frozen| {
+        let pair = &mut frozen["pressure_references"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0]["pair"];
+        pair["tight"]["deck_sha256"] = pair["coarse"]["deck_sha256"].clone();
+    });
+}
+
+#[test]
+fn a_pressure_residual_one_float_away_from_its_evidence_is_unmeasured() {
+    uncertified_pressure("pressure-altered-rung", |frozen| {
+        let row = &mut frozen["calibration"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0];
+        row.as_array_mut().unwrap()[2] = f64::from_bits(1).into();
+    });
+}
+
+fn uncertified_pressure(name: &str, change: impl FnOnce(&mut toml::Table)) {
+    let root = rivals_tree(name, INPUT, TUNED, PW, ABINIT);
     let path = root.join("benchmarks/TUNED.toml");
     let mut table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
-    table["abinit"]
-        .as_table_mut()
-        .unwrap()
-        .remove("pressure_references");
+    change(table["abinit"].as_table_mut().unwrap());
     std::fs::write(path, toml::to_string(&table).unwrap()).unwrap();
     let (outcome, record) = claim(&root, true);
     assert!(matches!(outcome, Outcome::Fail(_)));

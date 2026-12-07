@@ -1,3 +1,3 @@
-sha256 = "bbf19ae887fdbc13df4dca735529e6e0ab002753afe307a6b73c0ed9d5cfdf4a"
+sha256 = "f2929e7a143e120870ebde3417abf1192cee765c0ac3213f808c2b8cf0354952"
 reviewer = "PENDING"
-reason = "Check convergence of each rival pressure or stress reference in its scored quantity"
+reason = "Bind each observable check to its actual SCF stop, scored weights and matching evidence"

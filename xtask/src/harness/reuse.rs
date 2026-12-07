@@ -131,29 +131,26 @@ pub(crate) fn key(
             .input_text(job, b.datasets, stop, mode)
             .map(|text| sha256(text.as_bytes()))
     };
+    let mode = if stressed {
+        rival::Mode::Stress
+    } else {
+        rival::Mode::Energy
+    };
     let mut decks = BTreeMap::from([
         ("timed".to_owned(), deck(job, timed, rival::Mode::Energy)?),
-        (
-            "reference".to_owned(),
-            deck(job, reference, rival::Mode::Energy)?,
-        ),
+        ("reference".to_owned(), deck(job, reference, mode)?),
         (
             "check".to_owned(),
-            deck(job, reference / speed::TIGHTER, rival::Mode::Energy)?,
+            deck(job, speed::tighter_stop(reference), mode)?,
         ),
     ]);
     if stressed {
         let floor = claim.floor_ha.unwrap_or(0.0);
-        let mut stop = reference;
-        for _ in 0..=super::reference::MAX_PAIRS {
-            if stop < floor {
-                break;
-            }
+        for stop in super::reference::stops(reference, floor) {
             decks.insert(
                 super::reference::stress_deck(stop),
                 deck(job, stop, rival::Mode::Stress)?,
             );
-            stop /= speed::TIGHTER;
         }
     }
     let volume_scale = rivals.settings.target.volume_scale;

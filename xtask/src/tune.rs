@@ -22,7 +22,7 @@ pub enum Job {
     #[value(help = "Each element's cutoff, from RIVALS.toml's calibration cells")]
     Calibrate,
     #[value(
-        help = "Check live pressure references at the frozen cutoff and layout for each --cell"
+        help = "Check live pressure or stress references at the frozen cutoff and layout for each --cell"
     )]
     Reference,
     #[value(help = "Each code's SCF mixing, from RIVALS.toml's mixing cells (tuning cells only)")]
@@ -48,18 +48,12 @@ pub(crate) fn run(
     stress_bound_gpa: Option<f64>,
     env: &Env,
 ) -> Findings {
-    let observable = match stress_bound_gpa {
-        Some(b) if job == Job::Reference && b.is_finite() && b > 0.0 => Observable::Stress {
-            component_bound_gpa: b,
-        },
-        Some(_) => {
-            return vec![
+    if stress_bound_gpa.is_some_and(|b| job != Job::Reference || !b.is_finite() || b <= 0.0) {
+        return vec![
             "--stress-bound-gpa requires a positive finite component bound and the reference job"
                 .into(),
         ];
-        }
-        None => Observable::Pressure,
-    };
+    }
     let chosen = match codes {
         [] => Rival::all(),
         named => named,
@@ -80,11 +74,27 @@ pub(crate) fn run(
     if job == Job::Reference && only.is_empty() {
         return vec!["rivals reference requires at least one --cell".into()];
     }
-    let paths = match job {
-        Job::Reference => only.to_vec(),
-        Job::Layout => rivals.settings.layout_cells.clone(),
-        Job::Mixing => rivals.settings.mixing_cells.clone(),
-        Job::Calibrate => rivals.settings.calibration_cells.clone(),
+    type Tune = fn(&mut Rivals, Rival, &Cells, &[String]) -> (bool, Vec<String>);
+    let (paths, tune): (&[String], Tune) = match job {
+        Job::Reference => {
+            let observable = stress_bound_gpa.map_or_else(
+                || rivals.pressure_observable(),
+                |component_bound_gpa| Observable::Stress {
+                    component_bound_gpa,
+                },
+            );
+            return match cells(root, only) {
+                Ok(cells) => references(root, &rivals, chosen, &cells, observable),
+                Err(e) => vec![format!("rivals: {e}")],
+            };
+        }
+        Job::Calibrate => (&rivals.settings.calibration_cells, calibrate::calibrate),
+        Job::Mixing => (&rivals.settings.mixing_cells, |r, c, cells, _| {
+            frozen(mixing::search(r, c, cells))
+        }),
+        Job::Layout => (&rivals.settings.layout_cells, |r, c, cells, _| {
+            frozen(layout::search(r, c, cells))
+        }),
     };
     if let Some(cell) = only.iter().find(|cell| !paths.contains(cell)) {
         return vec![format!(
@@ -92,13 +102,10 @@ pub(crate) fn run(
             rival::SETTINGS
         )];
     }
-    let cells = match cells(root, &paths) {
+    let cells = match cells(root, paths) {
         Ok(cells) => cells,
         Err(e) => return vec![format!("rivals: {e}")],
     };
-    if job == Job::Reference {
-        return references(root, &rivals, chosen, &cells, observable);
-    }
     let mut findings = Vec::new();
     let mut tuned_any = false;
     for &code in chosen {
@@ -106,12 +113,7 @@ pub(crate) fn run(
             .filter(|cell| rivals.settings.skips(code, &cell.path).is_none())
             .cloned()
             .collect();
-        let (wrote, failures) = match job {
-            Job::Reference => unreachable!(),
-            Job::Calibrate => calibrate::calibrate(&mut rivals, code, &cells, only),
-            Job::Mixing => frozen(mixing::search(&mut rivals, code, &cells)),
-            Job::Layout => frozen(layout::search(&mut rivals, code, &cells)),
-        };
+        let (wrote, failures) = tune(&mut rivals, code, &cells, only);
         tuned_any |= wrote;
         findings.extend(
             failures
@@ -303,7 +305,7 @@ fn write_reference(
                 TIMEOUT,
             )
             .map_err(failed)?;
-        let sample = rivals.stress_sample(&job, &cell.jth_files, stop, &run)?;
+        let sample = rivals.stress_sample(&job, &cell.jth_files, stop, &run, observable)?;
         rivals.checked_reference(
             &job,
             &cell.jth_files,

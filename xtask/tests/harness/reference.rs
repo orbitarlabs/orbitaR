@@ -43,3 +43,58 @@ fn a_tensor_reference_checks_shear_even_when_pressure_is_constant() {
         assert_eq!(h > 5e-10, name == "pressure", "{row}");
     }
 }
+
+#[test]
+fn a_reference_still_drifting_after_six_decades_without_a_floor_is_unmeasured() {
+    let cell = "benchmarks/1_a/input.toml";
+    let abinit = format!(
+        "t=0.01\n{ABINIT}\np=$(awk '/^toldfe / {{print log($2)}}' run.abi)\nabinit_stress $p"
+    );
+    let root = rivals_tree("reference-six-decades", INPUT, TUNED, PW, &abinit);
+    let env = Env {
+        rivals: Some(root.join("rivals")),
+        ..crate::env(false)
+    };
+    let findings = xtask::run(
+        &["rivals", "reference", "abinit", "--cell", cell],
+        &root,
+        &env,
+    );
+    let reason = "pressure unmeasured: no passing pair in 6 decades";
+    assert!(crate::has(&findings, reason), "{findings:?}");
+    let file = std::fs::read_dir(root.join("target/rival-references/abinit"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let row: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(row["pressure_unmeasured"], reason);
+    assert!(row["pressure_reference"].is_null());
+}
+
+#[test]
+fn a_missing_tensor_is_reported_for_the_requested_stress() {
+    let root = rivals_tree("missing-stress-reference", INPUT, TUNED, PW, ABINIT);
+    let env = Env {
+        rivals: Some(root.join("rivals")),
+        ..crate::env(false)
+    };
+    let findings = xtask::run(
+        &[
+            "rivals",
+            "reference",
+            "abinit",
+            "--cell",
+            "benchmarks/1_a/input.toml",
+            "--stress-bound-gpa",
+            "0.1",
+        ],
+        &root,
+        &env,
+    );
+    assert!(
+        crate::has(&findings, "stress unmeasured: missing full stress tensor"),
+        "{findings:?}"
+    );
+}

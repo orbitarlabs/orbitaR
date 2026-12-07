@@ -209,7 +209,7 @@ pub(crate) fn time(
             Ok((last.free_energy_ha, reference.steps.len()))
         };
         let checked = energy(stop, Pass::Reference).and_then(|(e_ref, n)| {
-            let (check, m) = energy(stop / TIGHTER, Pass::Check)?;
+            let (check, m) = energy(tighter_stop(stop), Pass::Check)?;
             let shift = check - e_ref;
             if !e_ref_holds(shift, delta_ha(b.atoms)) {
                 return Err(Failure::Engine(format!(
@@ -912,6 +912,10 @@ fn timed_stop(b: &Block) -> Result<f64, Failure> {
                 .into(),
         )
     })
+}
+
+pub(crate) fn tighter_stop(stop: f64) -> f64 {
+    stop / TIGHTER
 }
 
 pub(crate) fn reference_stop(b: &Block) -> Result<f64, Failure> {
