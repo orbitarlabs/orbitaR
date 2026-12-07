@@ -788,6 +788,23 @@ fn a_tampered_pressure_beside_a_valid_pair_requires_a_fresh_reference() {
     });
 }
 
+#[test]
+fn a_supplied_check_one_decade_beyond_the_next_tighter_stop_is_refused() {
+    damaged_pressure_is_rerun("reuse-wrong-check-stop", |block| {
+        let next = block["pressure_reference"]["tight"]["stop_ha"]
+            .as_f64()
+            .unwrap();
+        let supplied = next / 10.0;
+        let deck = block["reuse_key"]["decks"][format!("stress_{supplied:e}")]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let check = &mut block["pressure_reference"]["tight"];
+        check["stop_ha"] = json!(supplied);
+        check["deck_sha256"] = json!(deck);
+    });
+}
+
 fn damaged_pressure_is_rerun(name: &str, damage: impl FnOnce(&mut Value)) {
     let (root, earlier) = reusable(name);
     write(

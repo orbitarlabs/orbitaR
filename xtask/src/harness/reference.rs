@@ -23,11 +23,23 @@ pub(crate) fn stops(initial: f64, floor: f64) -> impl Iterator<Item = f64> {
 }
 
 pub(crate) fn pressure_budget(bound: f64) -> f64 {
-    bound * REFERENCE_DRIFT_SHARE / pressure_score(1.0, 2.0)
+    let live_reference_count = 1.0;
+    let cutoff_reference_count = 2.0;
+    bound * REFERENCE_DRIFT_SHARE / pressure_score(live_reference_count, cutoff_reference_count)
 }
 
 pub(crate) fn stress_deck(stop: f64) -> String {
     format!("stress_{stop:e}")
+}
+
+fn supplied_check<T>(coarse_stop: f64, (actual, run): (f64, T)) -> Result<T, String> {
+    let expected = speed::tighter_stop(coarse_stop);
+    if actual != expected {
+        return Err(format!(
+            "the supplied check ran at {actual:e} Ha, expected {expected:e} Ha"
+        ));
+    }
+    Ok(run)
 }
 
 type Tensor = [[f64; 3]; 3];
@@ -89,7 +101,7 @@ impl Pair {
             && self.budget_gpa.is_finite()
             && self.budget_gpa > 0.0
             && self.tight.stop_ha > 0.0
-            && self.tight.stop_ha == speed::tighter_stop(self.coarse.stop_ha)
+            && supplied_check(self.coarse.stop_ha, (self.tight.stop_ha, &self.tight)).is_ok()
             && self.tight.deck_sha256 != self.coarse.deck_sha256
             && [&self.coarse, &self.tight].iter().all(|s| {
                 s.steps > 0
@@ -275,12 +287,8 @@ impl Rivals {
         for stop in stops(coarse.stop_ha, floor).skip(1) {
             let run;
             let next = match first.take() {
-                Some((actual, r)) if actual == stop => r,
-                Some((actual, _)) => {
-                    return Err(format!(
-                        "{quantity} unmeasured: the supplied check ran at {actual:e} Ha, expected {stop:e} Ha"
-                    ));
-                }
+                Some(supplied) => supplied_check(coarse.stop_ha, supplied)
+                    .map_err(|e| format!("{quantity} unmeasured: {e}"))?,
                 None => {
                     run = self
                         .run(job, jth, stop, Mode::Stress, clocks, timeout)
