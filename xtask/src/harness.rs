@@ -4,6 +4,7 @@ pub(crate) mod engine;
 pub mod eos;
 pub(crate) mod load;
 pub(crate) mod record;
+pub mod reference;
 pub mod relax;
 pub(crate) mod reuse;
 pub(crate) mod rival;
@@ -964,6 +965,7 @@ fn accuracies(
                 "e_abs_ha_per_atom": e_abs,
                 "e_p_gpa": e_p,
                 "p_gpa": row.map(|r| r[4]),
+                "pressure_unmeasured":e_p.is_none_or(|p| !p.is_finite()).then_some("no certified cutoff pressure residual"),
                 "basis": from,
                 "target_energy_difference_ha_per_atom": target,
                 "target_pressure_gpa": target_p,
@@ -999,9 +1001,14 @@ fn accuracies(
                 .map_err(|e| format!("ABINIT's reference run at c, its row being borrowed: {e}")),
             (None, _) => Err("ABINIT has no calibration row at its frozen cutoff".to_owned()),
         };
-        let measured = ours
-            .clone()
-            .and_then(|o| Ok((o, theirs_p.clone()?, e_p.unwrap_or(f64::NAN))));
+        let measured = ours.clone().and_then(|o| {
+            Ok((
+                o,
+                theirs_p.clone()?,
+                e_p.filter(|v| v.is_finite())
+                    .ok_or("uncertified cutoff pressure residual")?,
+            ))
+        });
         let d_p = measured.as_ref().ok().map(|(o, a, _)| (o - a).abs());
         let holds_p = (d_p.zip(e_p)).map(|(d_p, e_p)| 2.0 * d_p + e_p <= target_p);
         timed[i].record.accuracy = Some(json!({
@@ -1527,6 +1534,8 @@ impl Session {
             Some(speed) => {
                 let pressures: RefCell<BTreeMap<(speed::Code, usize), Result<f64, String>>> =
                     RefCell::default();
+                let samples = RefCell::new(BTreeMap::new());
+                let pairs = RefCell::new(BTreeMap::new());
                 let stressed = |b: &Block| match (&b.rival, &rivals) {
                     (_, None) => false,
                     (None, Some(_)) => true,
@@ -1535,7 +1544,9 @@ impl Session {
                     }
                 };
                 let run = |b: &Block, stop: f64, pass: speed::Pass| {
-                    let stress = pass == speed::Pass::Reference && stressed(b);
+                    let stress = stressed(b)
+                        && (pass == speed::Pass::Reference
+                            || (pass == speed::Pass::Check && b.rival.is_some()));
                     let ran = match (&b.rival, &rivals) {
                         (Some(job), Some(rivals)) => {
                             let mode = if stress {
@@ -1555,13 +1566,45 @@ impl Session {
                         }
                     };
                     if stress {
-                        let p = match &b.rival {
-                            Some(job) => (job.code.pressure(&ran.stdout))
-                                .ok_or_else(|| "its reference run printed no pressure".to_owned()),
-                            None => pressure_gpa(&ran.stdout)
-                                .map_err(|e| format!("orbitaR's reference run: {e}")),
-                        };
-                        pressures.borrow_mut().insert((b.code(), b.index), p);
+                        let at = (b.code(), b.index);
+                        if let (Some(job), Some(rivals)) = (&b.rival, &rivals) {
+                            if pass == speed::Pass::Reference {
+                                samples
+                                    .borrow_mut()
+                                    .insert(at, rivals.stress_sample(job, b.datasets, stop, &ran));
+                            } else {
+                                let coarse = samples
+                                    .borrow_mut()
+                                    .remove(&at)
+                                    .unwrap_or_else(|| Err("missing first stress run".into()));
+                                let checked = coarse.and_then(|s| {
+                                    rivals.checked_reference(
+                                        job,
+                                        b.datasets,
+                                        s,
+                                        Some(&ran),
+                                        reference::Observable::Pressure,
+                                        (rival::Clocks::Loss, timeout),
+                                    )
+                                });
+                                pressures.borrow_mut().insert(
+                                    at,
+                                    checked
+                                        .as_ref()
+                                        .map(|pair| pair.tight.pressure())
+                                        .map_err(Clone::clone),
+                                );
+                                if let Ok(pair) = checked {
+                                    pairs.borrow_mut().insert(at, pair);
+                                }
+                            }
+                        } else {
+                            pressures.borrow_mut().insert(
+                                at,
+                                pressure_gpa(&ran.stdout)
+                                    .map_err(|e| format!("orbitaR's reference run: {e}")),
+                            );
+                        }
                     }
                     Ok(ran)
                 };
@@ -1722,6 +1765,7 @@ impl Session {
                             if b.rival.is_some() && t.record.reused.is_none() {
                                 let at = (b.code(), b.index);
                                 t.record.e_v2_ha = compressed.get(&at).and_then(|e| e.clone().ok());
+                                t.record.pressure_reference = pairs.borrow().get(&at).cloned();
                                 t.record.p_ref_gpa =
                                     pressures.borrow().get(&at).and_then(|p| p.clone().ok());
                                 t.record.reuse_key = keys[i].clone().and_then(Result::ok);

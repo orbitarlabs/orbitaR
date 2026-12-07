@@ -6,6 +6,7 @@ mod engine;
 mod eos;
 mod load;
 mod record;
+mod reference;
 mod relax;
 mod reuse;
 pub mod rival;

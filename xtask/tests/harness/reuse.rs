@@ -766,3 +766,53 @@ fn a_library_that_the_rivals_own_loader_cannot_find_keeps_that_rival_from_reuse(
         "{why:?}"
     );
 }
+
+#[test]
+fn a_saved_live_pressure_without_its_pair_requires_a_fresh_reference() {
+    let (root, earlier) = reusable("reuse-pressure-pair");
+    write(
+        &root,
+        "benchmarks/1_a/inputs/b.toml",
+        &INPUT.replace("0.25]]", "0.3]]"),
+    );
+    let path = root.join("rivals/abinit/bin/abinit");
+    let mut body = std::fs::read_to_string(&path).unwrap();
+    body.push_str("\nif grep -q '^optstress 1' run.abi; then abinit_stress 0; fi\n");
+    std::fs::write(path, body).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "measure the second cell"]);
+    claim(&root, None);
+    let (mut saved, _) = kept(&root, &earlier, "prior.json");
+    let block = saved["speed"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["input"] == "b" && r["code"] == "abinit")
+        .unwrap();
+    assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
+    assert!(
+        block
+            .as_object_mut()
+            .unwrap()
+            .remove("pressure_reference")
+            .unwrap()
+            .is_object()
+    );
+    std::fs::write(earlier.join("prior.json"), saved.to_string()).unwrap();
+    let (_, second) = claim(&root, Some(&earlier));
+    let block = rivals(&second)
+        .into_iter()
+        .find(|r| r["input"] == "b" && r["code"] == "abinit")
+        .unwrap();
+    assert!(
+        block["reused"].is_null() && block["pressure_reference"].is_object(),
+        "{block}"
+    );
+    let reasons = why_of(&second, "abinit");
+    assert!(
+        reasons
+            .iter()
+            .any(|s| s.ends_with("it holds no reference pressure")),
+        "{reasons:?}"
+    );
+}

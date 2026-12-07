@@ -91,6 +91,8 @@ pub(crate) struct BlockRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) p_ref_gpa: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pressure_reference: Option<super::reference::Pair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reuse_key: Option<super::reuse::Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reused: Option<super::reuse::Source>,
@@ -424,6 +426,7 @@ pub(crate) fn time(
                 gamma: b.gamma(),
                 e_v2_ha: None,
                 p_ref_gpa: None,
+                pressure_reference: None,
                 reuse_key: None,
                 reused: None,
                 noisy,
@@ -912,12 +915,16 @@ fn timed_stop(b: &Block) -> Result<f64, Failure> {
 }
 
 pub(crate) fn reference_stop(b: &Block) -> Result<f64, Failure> {
-    let (bound, floor) = (SHARE * delta_ha(b.atoms), b.floor_ha());
+    start_stop(&b.at(), b.atoms, b.floor_ha())
+}
+
+pub(crate) fn start_stop(at: &str, atoms: usize, floor: f64) -> Result<f64, Failure> {
+    let bound = SHARE * delta_ha(atoms);
     if TIGHTER * floor > bound {
         return Err(Failure::Harness(format!(
             "{}: its stop floor {floor:e} Ha puts E_ref's stop at TIGHTER × floor = {:e} Ha, past the bound {bound:e} \
              Ha, so E_ref cannot be shown good to SHARE · δ · atoms",
-            b.at(),
+            at,
             TIGHTER * floor
         )));
     }

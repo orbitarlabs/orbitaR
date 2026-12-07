@@ -128,10 +128,6 @@ impl Adapter for Abinit {
         line.contains("was not enough SCF cycles to converge")
     }
 
-    fn pressure(&self, line: &str) -> Option<f64> {
-        super::number(line.split_once("Pressure=")?.1)
-    }
-
     fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
         let (_, table) = stdout
             .rsplit_once("Integrated electronic and magnetization densities in atomic spheres")?;

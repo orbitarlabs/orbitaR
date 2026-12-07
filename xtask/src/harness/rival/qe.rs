@@ -174,10 +174,6 @@ impl Adapter for Qe {
         line.contains("convergence NOT achieved")
     }
 
-    fn pressure(&self, line: &str) -> Option<f64> {
-        super::number(line.split_once("P=")?.1).map(|kbar| kbar / 10.0)
-    }
-
     fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
         let (_, block) = stdout.rsplit_once("Magnetic moment per site")?;
         let rows = (block.lines().skip(1)).take_while(|l| !l.trim().is_empty());

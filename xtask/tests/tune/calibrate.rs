@@ -11,12 +11,12 @@ fn calibrate_freezes_the_lowest_cutoff_from_which_every_higher_rung_meets_the_ta
     let pw = format!(
         "{V1_PW}\nif v1; then grep -q 'tstress = .true.' pw.in || exit 9; else grep -q 'tstress = .false.' pw.in || exit 8; fi\n\
          c=$(sed -n 's/^  ecutwfc = //p' pw.in)\n\
-         p=10; case $c in 20.0) v1 && e=-3.9;; 30.0) p=12;; esac\n{PW}\necho \"          total   stress  (Ry/bohr**3)                   (kbar)     P=       $p\""
+         p=10; case $c in 20.0) v1 && e=-3.9;; 30.0) p=12;; esac\n{PW}\nqe_stress $p"
     );
     let abinit = format!(
         "{V1_ABINIT}\nif v1; then grep -q 'optstress 1' run.abi || exit 9; else grep -q 'optstress 0' run.abi || exit 8; fi\n\
          case $(sed -n 's/^ecut //p' run.abi) in 6.0) v1 && e=-1.9;; 8.0) exit 1;; esac\n{ABINIT}\n\
-         echo '-Cartesian components of stress tensor (GPa)         [Pressure=  1.0E+00 GPa]'"
+         abinit_stress 1"
     );
     let rivals_toml = RIVALS.replace("converged_ha = 30.0", "converged_ha = 25.0");
     let two = INPUT.replace("[\"Si\"]", "[\"Si\", \"Si\"]").replace(
@@ -76,7 +76,7 @@ fn calibrate_freezes_the_lowest_cutoff_from_which_every_higher_rung_meets_the_ta
 fn abinits_pressure_alone_can_hold_its_cutoff_up() {
     let abinit = format!(
         "p=1.0; case $(sed -n 's/^ecut //p' run.abi) in 6.0|8.0) p=1.5;; esac\n{ABINIT}\n\
-         echo \"-Cartesian components of stress tensor (GPa)         [Pressure=  $p GPa]\""
+         abinit_stress $p"
     );
     let root = rivals_tree("tune-abinit-pressure", INPUT, TUNED, PW, &abinit);
     let env = Env {
@@ -97,7 +97,7 @@ fn abinits_pressure_alone_can_hold_its_cutoff_up() {
 fn pw_from(rule: &str) -> String {
     format!(
         "{V1_PW}\nc=$(sed -n 's/^  ecutwfc = //p' pw.in); c=${{c%.*}}\n{rule}\n[ \"$c\" -lt \"$low\" ] && v1 && e=-3.9\n{PW}\n\
-         echo 'total   stress  (kbar)  P=  1'"
+         qe_stress 1"
     )
 }
 
@@ -226,8 +226,8 @@ fn calibration_runs_take_every_core_one_thread_per_rank() {
     let log = std::env::temp_dir().join(format!("xtask-tune-cores-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&log);
     std::fs::create_dir_all(&log).unwrap();
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
-    let abinit = format!("{ABINIT}\necho ' Pressure=  1.0 GPa'");
+    let pw = format!("{PW}\nqe_stress 1");
+    let abinit = format!("{ABINIT}\nabinit_stress 1");
     let root = rivals_tree("tune-cores", INPUT, TUNED, &pw, &abinit);
     for code in ["qe", "abinit"] {
         crate::harness::rival::script(
@@ -269,10 +269,10 @@ fn calibration_runs_take_every_core_one_thread_per_rank() {
 fn a_spin_cell_spreads_each_k_point_and_spin_over_its_own_rank() {
     let log = std::env::temp_dir().join(format!("xtask-tune-spin-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let abinit = format!("m=1.0\n{ABINIT}\necho ' Pressure=  1.0 GPa'\n{ABINIT_MOMENT}");
+    let abinit = format!("m=1.0\n{ABINIT}\nabinit_stress 1\n{ABINIT_MOMENT}");
     let spin =
         INPUT.replace("mesh = [2, 2, 2]", "mesh = [1, 1, 1]") + "\n[spin]\nmoments = [1.0]\n";
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
+    let pw = format!("{PW}\nqe_stress 1");
     let root = rivals_tree("tune-spin", &spin, TUNED, &pw, &abinit);
     for code in ["qe", "abinit"] {
         crate::harness::rival::script(
@@ -304,8 +304,8 @@ fn a_qe_pool_count_divides_the_k_points_as_well_as_the_cores() {
     let odd = INPUT
         .replace("mesh = [2, 2, 2]", "mesh = [3, 1, 1]")
         .replace("shift = [0.5, 0.5, 0.5]\n", "");
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
-    let abinit = format!("{ABINIT}\necho ' Pressure=  1.0 GPa'");
+    let pw = format!("{PW}\nqe_stress 1");
+    let abinit = format!("{ABINIT}\nabinit_stress 1");
     let root = rivals_tree("tune-odd", &odd, TUNED, &pw, &abinit);
     for code in ["qe", "abinit"] {
         crate::harness::rival::script(
@@ -338,7 +338,7 @@ fn a_qe_pool_count_divides_the_k_points_as_well_as_the_cores() {
 #[test]
 fn a_calibration_run_whose_lines_disagree_with_its_clock_still_calibrates() {
     let burst = "sleep 0.25\necho ' ABINIT 10.0.3'\necho ' ETOT  1  -2.0    -2.000E+00 1.0E-04 1.0E+00'\n\
-        echo ' Proc.   0 individual time (sec): cpu=          0.25  wall=          0.25'\necho ' Pressure=  1.0 GPa'";
+        echo ' Proc.   0 individual time (sec): cpu=          0.25  wall=          0.25'\nabinit_stress 1";
     let root = rivals_tree("tune-burst", INPUT, TUNED, PW, burst);
     let env = Env {
         rivals: Some(root.join("rivals")),
@@ -360,7 +360,7 @@ fn a_calibration_run_whose_lines_disagree_with_its_clock_still_calibrates() {
 #[test]
 fn calibrate_names_a_cell_that_no_rung_brings_to_the_target() {
     let pw = format!(
-        "{V1_PW}\nc=$(sed -n 's/^  ecutwfc = //p' pw.in)\ncase $c in 50.0|40.0) ;; *) v1 && e=-3.9;; esac\n{PW}\necho 'total   stress  (kbar)  P=  1'"
+        "{V1_PW}\nc=$(sed -n 's/^  ecutwfc = //p' pw.in)\ncase $c in 50.0|40.0) ;; *) v1 && e=-3.9;; esac\n{PW}\nqe_stress 1"
     );
     let crash = "echo 'Error in pawpsp_17in' >&2\nexit 1";
     let root = rivals_tree("tune-never", INPUT, "", &pw, crash);
@@ -403,7 +403,7 @@ fn qe_rows(tuned: &toml::Table) -> Vec<Vec<f64>> {
 fn qe_only(name: &str, body: &str) -> (Vec<String>, toml::Table) {
     let pw = format!(
         "{V1_PW}\nc=$(sed -n 's/^  ecutwfc = //p' pw.in); c=${{c%.*}}\np=10\n{body}\n{PW}\n\
-         echo \"total   stress  (kbar)  P=  $p\""
+         qe_stress $p"
     );
     let root = rivals_tree(name, INPUT, TUNED, &pw, ABINIT);
     calibrate_qe(&root)
@@ -465,7 +465,7 @@ fn a_row_holds_the_cutoff_the_three_errors_and_the_pressure_itself() {
     let pw = format!(
         "{V1_PW}\nc=$(sed -n 's/^  ecutwfc = //p' pw.in); c=${{c%.*}}\np=10\n\
          if v1; then e=-4.0; [ \"$c\" = 20 ] && {{ e=-3.9; p=12; }}; else e=-4.02; [ \"$c\" = 20 ] && e=-3.95; fi\n\
-         {PW}\necho \"total   stress  (kbar)  P=  $p\""
+         {PW}\nqe_stress $p"
     );
     let two = INPUT.replace("[\"Si\"]", "[\"Si\", \"Si\"]").replace(
         "[[0.0, 0.0, 0.25]]",
@@ -493,7 +493,7 @@ fn the_compressed_cell_holds_the_volume_scale_and_the_same_fractional_positions(
     let _ = std::fs::remove_dir_all(&log);
     std::fs::create_dir_all(&log).unwrap();
     let pw = format!(
-        "{V1_PW}\nif v1; then cp pw.in '{0}/v1.in'; else cp pw.in '{0}/v2.in'; fi\n{PW}\necho 'total   stress  (kbar)  P=  1'",
+        "{V1_PW}\nif v1; then cp pw.in '{0}/v1.in'; else cp pw.in '{0}/v2.in'; fi\n{PW}\nqe_stress 1",
         log.display()
     );
     let root = rivals_tree("tune-v2-cell", INPUT, TUNED, &pw, ABINIT);
@@ -595,8 +595,7 @@ fn calibrate_abinit(root: &Tree, cells: &[&str]) -> (Vec<String>, toml::Table) {
     (findings, text.parse().unwrap())
 }
 
-const PRESSURE: &str =
-    "echo '-Cartesian components of stress tensor (GPa)         [Pressure=  1.0E+00 GPa]'";
+const PRESSURE: &str = "abinit_stress 1";
 
 #[test]
 fn calibrate_with_cell_runs_that_cell_alone_and_keeps_the_rows_of_the_others() {
@@ -670,7 +669,7 @@ fn cell_scopes_calibrate_alone_and_names_only_calibration_cells() {
     for job in ["mixing", "layout"] {
         let f = xtask::run(&["rivals", job, "--cell", cell], &root, &env);
         assert!(
-            has(&f, "rivals: --cell scopes calibrate alone"),
+            has(&f, "rivals: --cell scopes calibrate or reference"),
             "{job}: {f:?}"
         );
     }
@@ -706,7 +705,7 @@ fn spin_si() -> String {
 fn a_rung_in_another_magnetic_state_runs_once_more_on_the_other_mixing() {
     let pw = format!(
         "{V1_PW}\nm=2.0\nif ! v1 && grep -q '^  ecutwfc = 25.0' pw.in && ! grep -qx '  mixing_beta = 0.3' pw.in; \
-         then m=1.0; e=-2.0; fi\n{PW}\necho 'total   stress  (kbar)  P=  1'\n{PW_MOMENT}"
+         then m=1.0; e=-2.0; fi\n{PW}\nqe_stress 1\n{PW_MOMENT}"
     );
     let abinit = format!(
         "{V1_ABINIT}\nm=2.0\nif ! v1 && grep -qx 'ecut 8.0' run.abi && ! grep -qx 'diemac 10.0' run.abi; \
@@ -765,4 +764,80 @@ fn a_spin_cell_whose_converged_run_prints_no_moment_fails_by_name() {
         ],
         "{findings:?}"
     );
+}
+
+#[test]
+fn pressure_references_require_a_passing_decade_above_the_floor() {
+    let abinit = format!(
+        "t=0.01\n{ABINIT}\nh=$(sed -n 's/^toldfe //p' run.abi)\np=$(awk -v h=$h 'BEGIN {{print (h>5e-10 ? 1.0 : 1.01)}}')\nabinit_stress $p"
+    );
+    for (floor, passes) in [(1e-10, false), (1e-11, true)] {
+        let root = rivals_tree("pressure-decade", INPUT, TUNED, PW, &abinit);
+        crate::write(
+            &root,
+            "benchmarks/RIVALS.toml",
+            &RIVALS.replace("[abinit]", &format!("[abinit]\nstop_floor_ha = {floor:?}")),
+        );
+        let env = Env {
+            rivals: Some(root.join("rivals")),
+            ..crate::env(false)
+        };
+        let findings = xtask::run(&["rivals", "calibrate", "abinit"], &root, &env);
+        if !passes {
+            assert!(
+                has(
+                    &findings,
+                    "pressure unmeasured: no passing decade before the stop floor"
+                ),
+                "{findings:?}"
+            );
+            continue;
+        }
+        assert!(findings.is_empty(), "{findings:?}");
+        let tuned: toml::Table = std::fs::read_to_string(root.join("benchmarks/TUNED.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let proofs = tuned["abinit"]["pressure_references"]["benchmarks/1_a/input.toml"]
+            .as_array()
+            .unwrap();
+        assert_eq!(proofs.len(), 5);
+        for rung in proofs {
+            let pair = &rung["pair"];
+            assert_eq!(pair["coarse"]["stop_ha"].as_float(), Some(1e-10));
+            assert_eq!(pair["tight"]["stop_ha"].as_float(), Some(1e-10 / 10.0));
+            assert_eq!(pair["budget_gpa"].as_float(), Some(0.1 * 0.1 / 4.0));
+            let proof: xtask::harness::reference::Pair = pair.clone().try_into().unwrap();
+            assert!(proof.converged_stress_gpa(0.1).is_some());
+            let mut shear = pair.clone();
+            shear["tight"]["stress_gpa"].as_array_mut().unwrap()[0]
+                .as_array_mut()
+                .unwrap()[1] = 0.02.into();
+            let proof: xtask::harness::reference::Pair = shear.try_into().unwrap();
+            assert!(proof.converged_stress_gpa(0.1).is_none());
+        }
+    }
+}
+
+#[test]
+fn a_rung_that_exhausts_its_pressure_pairs_keeps_its_converged_energy() {
+    let abinit = format!(
+        "{ABINIT}\np=$(awk '/^ecut / {{c=$2}} /^toldfe / {{h=$2}} END {{print (c==6 && h>5e-10 ? 1 : 0)}}' run.abi)\nabinit_stress $p"
+    );
+    let root = rivals_tree("pressure-rung-floor", INPUT, TUNED, PW, &abinit);
+    crate::write(
+        &root,
+        "benchmarks/RIVALS.toml",
+        &RIVALS.replace("[abinit]", "[abinit]\nstop_floor_ha = 1e-10"),
+    );
+    let (findings, table) = calibrate_abinit(&root, &[]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let row = &table["abinit"]["calibration"]["benchmarks/1_a/input.toml"]
+        .as_array()
+        .unwrap()[0];
+    let fields = row.as_array().unwrap();
+    assert_eq!(fields[1].as_float(), Some(0.0));
+    assert!(fields[2].as_float().unwrap().is_nan());
+    assert_eq!(fields[3].as_float(), Some(0.0));
+    assert!(fields[4].as_float().unwrap().is_nan());
 }
