@@ -9,18 +9,37 @@ const HEADER: usize = 12;
 
 pub fn serve(path: &str, socket: &str, on_outcome: impl FnMut(&str)) -> Result<(), Failure> {
     let template = super::run::read(Path::new(path)).map_err(Failure::Invalid)?;
+    let template = template_spec(&template)?;
     let stream = super::run::connect(socket).map_err(Failure::Invalid)?;
     let directory = Path::new(path).parent().unwrap_or(Path::new(""));
-    drive(stream, &template, directory, on_outcome)
+    drive_spec(stream, template, directory, on_outcome)
 }
 
 pub fn drive(
-    mut stream: impl Read + Write,
+    stream: impl Read + Write,
     template: &str,
+    directory: &Path,
+    on_outcome: impl FnMut(&str),
+) -> Result<(), Failure> {
+    drive_spec(stream, template_spec(template)?, directory, on_outcome)
+}
+
+fn template_spec(text: &str) -> Result<Spec, Failure> {
+    let spec = read_spec(text).map_err(Failure::Invalid)?;
+    if spec.draft().checkpoint.is_some() {
+        return Err(Failure::Invalid(
+            "ipi: [checkpoint] is for a single SCF calculation".into(),
+        ));
+    }
+    Ok(spec)
+}
+
+fn drive_spec(
+    mut stream: impl Read + Write,
+    template: Spec,
     directory: &Path,
     mut on_outcome: impl FnMut(&str),
 ) -> Result<(), Failure> {
-    let template = read_spec(template).map_err(Failure::Invalid)?;
     let mut session = Session::default();
     let mut answer: Option<Answer> = None;
     loop {

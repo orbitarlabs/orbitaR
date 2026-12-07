@@ -1,6 +1,7 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
+use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
@@ -54,6 +55,7 @@ pub(super) struct Ground {
     pub(super) basis_sizes: Vec<usize>,
     pub(super) eigenvalues: Vec<Vec<Vec<f64>>>,
     pub(super) scf: Scf,
+    pub(super) resumed_at_step: Option<usize>,
     pub(super) ldos_fallback_steps: Vec<usize>,
     pub(super) diagnosis: Option<Diagnosis>,
     pub(super) discretization: Option<Discretization>,
@@ -72,20 +74,24 @@ struct Solution {
     output: Density,
 }
 
-struct Iteration {
-    step: usize,
-    reported: usize,
-    guesses: Vec<Vec<Start>>,
-    input: Density,
-    mixer: Mixer,
-    tolerance: f64,
-    smallest_density_change: f64,
-    ldos_mode: LdosMode,
-    ldos_fallback_steps: Vec<usize>,
-    seeds: RangeFrom<u64>,
-    change: (f64, f64, f64),
-    bands_converged: bool,
-    still_growing: bool,
+pub(super) struct Iteration<G> {
+    pub(super) guesses: Vec<Vec<G>>,
+    pub(super) state: State,
+}
+
+pub(super) struct State {
+    pub(super) step: usize,
+    pub(super) reported: usize,
+    pub(super) input: Density,
+    pub(super) mixer: Mixer,
+    pub(super) tolerance: f64,
+    pub(super) smallest_density_change: f64,
+    pub(super) ldos_mode: LdosMode,
+    pub(super) ldos_fallback_steps: Vec<usize>,
+    pub(super) seeds: RangeFrom<u64>,
+    pub(super) change: (f64, f64, f64),
+    pub(super) bands_converged: bool,
+    pub(super) still_growing: bool,
 }
 
 struct ScfProblem<'a> {
@@ -142,16 +148,19 @@ pub(super) fn ground_state(
         ..draft.clone()
     };
     let warm = warm.filter(|w| w.settings == settings && w.kpoints == crystal.kpoints);
-    let (mut it, mixing) = Iteration::fresh(&crystal, reported, warm, &free);
+    let mut store = draft
+        .checkpoint
+        .as_ref()
+        .map(|setting| setting.open(draft, datasets))
+        .transpose()?;
+    let (fresh, mixing) = Iteration::fresh(&crystal, reported, warm, &free);
     let valence = (crystal.electrons / 2.0) as usize;
     let can_use_ldos = warm.is_none()
         && smearing == Smearing::FermiDirac
         && crystal.spins == 1
-        && it.input.kinetic.is_none()
+        && fresh.state.input.kinetic.is_none()
         && crystal.electrons == 2.0 * valence as f64
-        && mixing
-            .iter()
-            .any(|weight| weight.damping < 0.5 * MIXING_DAMPING);
+        && mixing.iter().any(strongly_damped);
     let stops = (
         draft.energy_tolerance_ha / DENSITY_RESIDUAL_TOLERANCE_DIVISOR,
         draft.energy_tolerance_ha / ONSITE_RESIDUAL_TOLERANCE_DIVISOR,
@@ -174,15 +183,36 @@ pub(super) fn ground_state(
         can_use_ldos,
         stops,
     };
-    let (ground, solution) = loop {
-        if it.step >= draft.max_iterations {
-            return Err(it.unconverged(problem.stops));
+    let restored = store.as_ref().and_then(|store| {
+        Snapshot::restored(
+            &store.load()?,
+            &crystal,
+            problem.most,
+            &free,
+            &problem.mixing,
+        )
+    });
+    let resumed_at_step = restored.as_ref().map(|it| it.state.step);
+    let mut it = restored.map(Iteration::into_starts).unwrap_or(fresh);
+    let io_error = |e: std::io::Error| Failure::Invalid(format!("checkpoint: {e}"));
+    let (mut ground, solution) = loop {
+        if it.state.step >= draft.max_iterations {
+            return Err(it.state.unconverged(problem.stops));
         }
         match problem.advance(it, diagnose, &mut on_step)? {
-            Advance::Continue(next) => it = next,
+            Advance::Continue(next) => {
+                if let Some(store) = store.as_mut().filter(|s| s.due()) {
+                    store.save(|out| next.write(out)).map_err(io_error)?;
+                }
+                it = next.into_starts();
+            }
             Advance::Done(ground, solution) => break (*ground, solution),
         }
     };
+    if let Some(store) = store {
+        store.clear();
+    }
+    ground.resumed_at_step = resumed_at_step;
     let next = Warm {
         settings,
         kpoints: crystal.kpoints.clone(),
@@ -193,18 +223,18 @@ pub(super) fn ground_state(
 }
 
 enum Advance {
-    Continue(Iteration),
+    Continue(Snapshot),
     Done(Box<Ground>, Solution),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LdosMode {
+pub(super) enum LdosMode {
     Off,
     Watching(usize),
     On,
 }
 
-impl Iteration {
+impl Iteration<Start> {
     fn fresh(
         crystal: &Crystal<'_>,
         mut reported: usize,
@@ -238,19 +268,21 @@ impl Iteration {
         let mixer = Mixer::damped(&mixing);
         (
             Self {
-                step: 0,
-                reported,
                 guesses,
-                input,
-                mixer,
-                seeds,
-                tolerance: FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE,
-                smallest_density_change: f64::INFINITY,
-                ldos_mode: LdosMode::Off,
-                ldos_fallback_steps: Vec::new(),
-                change: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
-                bands_converged: false,
-                still_growing: false,
+                state: State {
+                    step: 0,
+                    reported,
+                    input,
+                    mixer,
+                    seeds,
+                    tolerance: FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE,
+                    smallest_density_change: f64::INFINITY,
+                    ldos_mode: LdosMode::Off,
+                    ldos_fallback_steps: Vec::new(),
+                    change: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                    bands_converged: false,
+                    still_growing: false,
+                },
             },
             mixing,
         )
@@ -268,14 +300,14 @@ impl ScfProblem<'_> {
 
     fn advance(
         &self,
-        it: Iteration,
+        it: Iteration<Start>,
         diagnose: bool,
         on_step: &mut impl FnMut(usize, f64),
     ) -> Result<Advance, Failure> {
-        let Iteration {
+        let Iteration { guesses, state } = it;
+        let State {
             step,
             reported,
-            guesses,
             mut input,
             mut mixer,
             mut seeds,
@@ -284,7 +316,7 @@ impl ScfProblem<'_> {
             mut ldos_mode,
             mut ldos_fallback_steps,
             ..
-        } = it;
+        } = state;
         let step = step + 1;
         let crystal = self.crystal;
         let pool = &self.pool;
@@ -392,6 +424,7 @@ impl ScfProblem<'_> {
                     kinetic_density_integral_ha: crystal.kinetic_integral_ha(&output),
                 },
                 ldos_fallback_steps,
+                resumed_at_step: None,
                 diagnosis: diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output))),
                 discretization: draft.discretization.then(|| crystal.discretization()),
             };
@@ -454,7 +487,7 @@ impl ScfProblem<'_> {
         let guesses = (bands.into_iter())
             .map(|spin| {
                 (spin.into_iter().zip(seeds.by_ref()))
-                    .map(|(b, seed)| Start::Warm(b.vectors.widened(added, seed)))
+                    .map(|(b, seed)| b.vectors.widened(added, seed))
                     .collect()
             })
             .collect();
@@ -483,24 +516,26 @@ impl ScfProblem<'_> {
             });
         }
         Ok(Advance::Continue(Iteration {
-            step,
-            reported: grown,
             guesses,
-            input,
-            mixer,
-            seeds,
-            tolerance,
-            smallest_density_change,
-            ldos_mode,
-            ldos_fallback_steps,
-            change,
-            bands_converged: converged,
-            still_growing: growing,
+            state: State {
+                step,
+                reported: grown,
+                input,
+                mixer,
+                seeds,
+                tolerance,
+                smallest_density_change,
+                ldos_mode,
+                ldos_fallback_steps,
+                change,
+                bands_converged: converged,
+                still_growing: growing,
+            },
         }))
     }
 }
 
-impl Iteration {
+impl State {
     fn unconverged(&self, (density_stop, onsite_stop, kinetic_stop): (f64, f64, f64)) -> Failure {
         let Self {
             change,
@@ -545,6 +580,23 @@ impl Iteration {
             ));
         }
         Failure::Unconverged(message)
+    }
+}
+
+fn strongly_damped(weight: &Weight) -> bool {
+    weight.damping < 0.5 * MIXING_DAMPING
+}
+
+impl Iteration<Vectors> {
+    fn into_starts(self) -> Iteration<Start> {
+        Iteration {
+            state: self.state,
+            guesses: self
+                .guesses
+                .into_iter()
+                .map(|spin| spin.into_iter().map(Start::Warm).collect())
+                .collect(),
+        }
     }
 }
 

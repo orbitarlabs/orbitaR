@@ -7,7 +7,7 @@ use std::io::Write;
     clippy::disallowed_types,
     reason = "these tests run the built CLI as a user does"
 )]
-fn orbitar(args: &[&str], input: &str) -> (i32, String, String) {
+pub(crate) fn orbitar(args: &[&str], input: &str) -> (i32, String, String) {
     use std::process::{Command, Stdio};
     let mut child = Command::new(env!("CARGO_BIN_EXE_orbitar"))
         .args(args)

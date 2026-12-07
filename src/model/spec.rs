@@ -47,6 +47,21 @@ pub enum Probe {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub directory: std::path::PathBuf,
+    pub every_seconds: u64,
+}
+
+impl Checkpoint {
+    pub fn at(directory: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            every_seconds: 30 * 60,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub cell: Cell,
@@ -71,6 +86,7 @@ pub struct Draft {
     pub step_energies: bool,
     pub discretization: bool,
     pub probe: Option<Probe>,
+    pub checkpoint: Option<Checkpoint>,
     pub threads: Option<NonZeroUsize>,
 }
 
@@ -99,6 +115,7 @@ impl Draft {
             step_energies: false,
             discretization: false,
             probe: None,
+            checkpoint: None,
             threads: None,
         }
     }
@@ -122,6 +139,16 @@ impl TryFrom<Draft> for Spec {
                 .all(|(_, p)| p.iter().all(|x| x.is_finite())),
             "structure.positions_fractional: every entry must be finite",
         )?;
+        if let Some(save) = &draft.checkpoint {
+            rule(
+                !save.directory.as_os_str().is_empty(),
+                "checkpoint.directory must name a directory",
+            )?;
+            rule(
+                !draft.atoms.is_empty() && draft.probe.is_none(),
+                "checkpoint: requires an SCF calculation",
+            )?;
+        }
         let sites: Vec<[f64; 3]> = draft.atoms.iter().map(|&(_, at)| at).collect();
         rule(
             distinct(&sites),
@@ -290,6 +317,12 @@ fn positive(x: f64) -> bool {
 }
 
 impl Spec {
+    pub(crate) fn resolve_checkpoint(&mut self, parent: &std::path::Path) {
+        if let Some(setting) = &mut self.0.checkpoint {
+            setting.directory = parent.join(&setting.directory);
+        }
+    }
+
     pub fn draft(&self) -> &Draft {
         &self.0
     }

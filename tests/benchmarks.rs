@@ -29,6 +29,8 @@ mod n20_abinit_r2scan;
 mod n21_symmetry_r2scan;
 #[path = "benchmarks/22_r2scan_derivatives/case.rs"]
 mod n22_r2scan_derivatives;
+#[path = "benchmarks/23_scf_checkpoint/case.rs"]
+mod n23_scf_checkpoint;
 #[path = "benchmarks/2_ewald_madelung/case.rs"]
 mod n2_ewald_madelung;
 #[path = "benchmarks/3_hartree_gaussians/case.rs"]
@@ -69,6 +71,7 @@ const CASES: &[(&str, Measure)] = &[
     ("20_abinit_r2scan", n20_abinit_r2scan::measure),
     ("21_symmetry_r2scan", n21_symmetry_r2scan::measure),
     ("22_r2scan_derivatives", n22_r2scan_derivatives::measure),
+    ("23_scf_checkpoint", n23_scf_checkpoint::measure),
 ];
 // cases: end
 

@@ -1,0 +1,13 @@
+[case]
+tier = "push"
+status = "active"
+claims = ["correctness"]
+reference = "oracle"
+
+[tolerance]
+term_difference_ha_max = 0.0
+scf_step_difference_max = 0.0
+
+[why]
+inputs = "The same two-atom Si cell runs with no checkpoint and with a save after each unconverged step."
+tolerance = "Saving the iteration state preserves every energy term and the stopping step exactly."

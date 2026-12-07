@@ -1,23 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="636.0" viewBox="0 0 960.0 636.0" font-family="system-ui, sans-serif">
-<rect width="960.0" height="636.0" fill="#191919"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960.0" height="662.0" viewBox="0 0 960.0 662.0" font-family="system-ui, sans-serif">
+<rect width="960.0" height="662.0" fill="#191919"/>
 <text x="16" y="26" font-size="16" font-weight="600" fill="#efefef">orbitaR benchmarks: each case against its bound</text>
 <text x="16" y="46" font-size="12" fill="#9c9c9c">dot: measured error · tick: the case bound · log scale</text>
-<line x1="340.0" y1="60.0" x2="340.0" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<line x1="373.1" y1="60.0" x2="373.1" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<text x="373.1" y="600.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-16</text>
-<line x1="406.2" y1="60.0" x2="406.2" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<line x1="439.3" y1="60.0" x2="439.3" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<text x="439.3" y="600.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-12</text>
-<line x1="472.4" y1="60.0" x2="472.4" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<line x1="505.6" y1="60.0" x2="505.6" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<text x="505.6" y="600.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-8</text>
-<line x1="538.7" y1="60.0" x2="538.7" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<line x1="571.8" y1="60.0" x2="571.8" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<text x="571.8" y="600.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-4</text>
-<line x1="604.9" y1="60.0" x2="604.9" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<line x1="638.0" y1="60.0" x2="638.0" y2="584.0" stroke="#2e2e2e" stroke-width="1"/>
-<text x="638.0" y="600.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1</text>
-<text x="489.0" y="620.0" font-size="11" fill="#9c9c9c" text-anchor="middle">error (unit per row; smaller is better)</text>
+<line x1="340.0" y1="60.0" x2="340.0" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<line x1="373.1" y1="60.0" x2="373.1" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<text x="373.1" y="626.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-16</text>
+<line x1="406.2" y1="60.0" x2="406.2" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<line x1="439.3" y1="60.0" x2="439.3" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<text x="439.3" y="626.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-12</text>
+<line x1="472.4" y1="60.0" x2="472.4" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<line x1="505.6" y1="60.0" x2="505.6" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<text x="505.6" y="626.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-8</text>
+<line x1="538.7" y1="60.0" x2="538.7" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<line x1="571.8" y1="60.0" x2="571.8" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<text x="571.8" y="626.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1e-4</text>
+<line x1="604.9" y1="60.0" x2="604.9" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<line x1="638.0" y1="60.0" x2="638.0" y2="610.0" stroke="#2e2e2e" stroke-width="1"/>
+<text x="638.0" y="626.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1</text>
+<text x="489.0" y="646.0" font-size="11" fill="#9c9c9c" text-anchor="middle">error (unit per row; smaller is better)</text>
 <text x="40" y="81.0" font-size="12.5" font-weight="600" fill="#efefef" text-anchor="end">1</text>
 <text x="48" y="81.0" font-size="12.5" fill="#efefef">free-electron eigenvalues vs analytic</text>
 <text x="944.0" y="81.0" font-size="11.5" fill="#0aac23" text-anchor="end">✓ pass</text>
@@ -149,4 +149,8 @@
 <line x1="479.4" y1="571.0" x2="494.0" y2="571.0" stroke="#338ced" stroke-opacity="0.35" stroke-width="2"/>
 <line x1="494.0" y1="564.0" x2="494.0" y2="578.0" stroke="#efefef" stroke-width="2"/>
 <circle cx="479.4" cy="571.0" r="5" fill="#338ced"/>
+<text x="40" y="601.0" font-size="12.5" font-weight="600" fill="#efefef" text-anchor="end">23</text>
+<text x="48" y="601.0" font-size="12.5" fill="#efefef">SCF energies with and without saves</text>
+<text x="944.0" y="601.0" font-size="11.5" fill="#0aac23" text-anchor="end">✓ pass</text>
+<text x="340.0" y="601.0" font-size="12" fill="#efefef">bit-identical: measured 0 against a bound of 0</text>
 </svg>

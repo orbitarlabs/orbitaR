@@ -1,3 +1,4 @@
+mod checkpoint;
 mod family;
 mod ipi;
 mod outcome;
