@@ -18,7 +18,7 @@ pulldown-cmark = { version = "=0.13.4", default-features = false }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 roxmltree = "=0.21.2"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 sha2 = "=0.11.1"
 statrs = { version = "=0.18.0", default-features = false }
 syn = { version = "=3.0.9", default-features = false }
