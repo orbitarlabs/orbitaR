@@ -22,6 +22,38 @@ fn etot(line: &str) -> Option<Etot<'_>> {
     })
 }
 
+fn residual_stop(line: &str) -> Option<(f64, f64)> {
+    let mut words = line.strip_prefix("At SCF step")?.split_whitespace();
+    words.next()?.parse::<usize>().ok()?;
+    let [
+        "nres2" | "vres2",
+        "=",
+        residual,
+        "<",
+        "tolvrs=",
+        bound,
+        "=>converged.",
+    ] = words.collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    Some((
+        super::printed_number(residual)?,
+        super::printed_number(bound)?,
+    ))
+}
+
+pub(crate) fn confirmed_residual(output: &str, requested: f64) -> Option<f64> {
+    let line = output
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| Abinit.stop_line(line))?;
+    let (residual, bound) = residual_stop(line)?;
+    let printed_limit = format!("{requested:.2e}").parse::<f64>().ok()?;
+    (bound == printed_limit && (0.0..=bound).contains(&residual)).then_some(residual)
+}
+
 impl Adapter for Abinit {
     fn name(&self) -> &'static str {
         "abinit"
@@ -102,10 +134,11 @@ impl Adapter for Abinit {
             rows(&mut s, &spins);
         }
         let stress = i32::from(mode == Mode::Stress);
+        let criterion = job.code.stop_kind(mode).criterion();
         let nstep = job.step_cap();
         let _ = writeln!(
             s,
-            "toldfe {stop_ha:?}\nnstep {nstep}\noptstress {stress}\nchkprim 0\nchksymbreak 0\n\
+            "{criterion} {stop_ha:?}\nnstep {nstep}\noptstress {stress}\nchkprim 0\nchksymbreak 0\n\
              prtwf 0\nprtden 0\nprteig 0\nprtgsr 0\nprtebands 0"
         );
         for line in job.mixing.iter().chain(&job.layout.input) {
@@ -148,6 +181,10 @@ impl Adapter for Abinit {
     }
 
     fn scf_progress(&self, line: &str, progress: &mut super::ScfProgress) {
+        if line.starts_with("At SCF step") && line.contains("tolvrs") {
+            progress.residual =
+                progress.field("residual", line, residual_stop(line).map(|(r, _)| r));
+        }
         if let Some(row) = etot(line) {
             progress.last_iteration = progress.field(
                 "last_iteration",

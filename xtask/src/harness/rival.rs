@@ -1,4 +1,5 @@
 mod abinit;
+pub(crate) use abinit::confirmed_residual;
 mod qe;
 
 use super::engine::{self, Failure, Run, Stream};
@@ -407,6 +408,8 @@ pub(crate) struct ScfProgress {
     last_iteration: Option<usize>,
     last_energy_change_ha: Option<f64>,
     estimated_accuracy_ha: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    residual: Option<f64>,
     pub(super) total_moment_mu_b: Option<f64>,
     pub(super) stop_message: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1047,7 +1050,7 @@ impl Rivals {
                 .iter()
                 .find(|r| r.cutoff_ha == cutoff)?
                 .pair
-                .pressure(budget)
+                .pressure(code, budget)
         };
         let current = pressure(row[0]);
         let high = pressure(self.settings.setup(code).converged_ha);
