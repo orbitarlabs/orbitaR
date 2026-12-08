@@ -2532,6 +2532,27 @@ fn two_zero_stops_cannot_certify_a_cutoff_pressure() {
 }
 
 #[test]
+fn a_saved_qe_pressure_is_unmeasured_when_the_tighter_stop_underflows_to_zero() {
+    let cell = "benchmarks/1_a/input.toml";
+    let tuned = format!(
+        "{TUNED}\n[qe]\nvolume_scale = 0.94\n[qe.calibration]\n\"{cell}\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0]]"
+    );
+    let root = rivals_tree("qe-underflowed-stop", INPUT, &tuned, PW, ABINIT);
+    let path = root.join("benchmarks/TUNED.toml");
+    let mut table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    let pair = &mut table["qe"]["pressure_references"][cell][0]["pair"];
+    pair["coarse"]["stop_ha"] = f64::from_bits(1).into();
+    pair["tight"]["stop_ha"] = 0.0.into();
+    std::fs::write(path, toml::to_string(&table).unwrap()).unwrap();
+
+    let (_, record) = claim(&root, true);
+    assert_eq!(
+        blocks(&record, "qe")[0]["accuracy"]["pressure_unmeasured"],
+        "no certified cutoff pressure residual"
+    );
+}
+
+#[test]
 fn a_cutoff_pressure_pair_requires_positive_resolution_even_for_shear() {
     uncertified_pair("pressure-zero-resolution", |pair| {
         pair["tight"]["resolution_gpa"][0][1] = 0.0.into();

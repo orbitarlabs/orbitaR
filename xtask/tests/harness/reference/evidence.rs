@@ -587,6 +587,7 @@ fn capped_scfs_report_the_last_iteration_and_the_rivals_termination_message() {
         if code == "abinit" {
             assert_eq!(sample["requested_tolvrs"], 1e-12);
             assert!(sample["residual"].is_null());
+            assert!(sample.get("evidence_errors").is_none(), "{sample}");
             assert!(crate::has(&findings, "(8 steps;"));
             assert_eq!(sample["total_moment_mu_b"], 1.999150);
         }

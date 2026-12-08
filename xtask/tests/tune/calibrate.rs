@@ -851,6 +851,20 @@ fn a_failed_first_residual_run_preserves_the_rungs_toldfe_energy() {
 }
 
 #[test]
+fn a_failed_initial_qe_stress_run_leaves_the_rungs_energy_and_pressure_unmeasured() {
+    let pw = format!(
+        "if grep -Fq 'tstress = .true.' pw.in && grep -qx '  ecutwfc = 20.0' pw.in; then exit 4; fi\nt=0.01\n{PW}\nqe_stress 0"
+    );
+    let root = rivals_tree("qe-failed-rung", INPUT, TUNED, &pw, ABINIT);
+    let (findings, table) = calibrate_qe(&root);
+    assert!(findings.is_empty(), "{findings:?}");
+    let row = &table["qe"]["calibration"]["benchmarks/1_a/input.toml"][0];
+    assert_eq!(row[0].as_float(), Some(10.0));
+    assert!(row[3].as_float().unwrap().is_nan(), "{row}");
+    assert!(row[4].as_float().unwrap().is_nan(), "{row}");
+}
+
+#[test]
 fn a_reference_refuses_a_magnetic_moment_that_only_matches_in_one_direction() {
     let abinit = format!(
         "t=0.01\n{ABINIT}\nabinit_stress 0\nm=$(awk '/^tolvrs / {{print ($2>5e-13 ? 1 : 3)}}' run.abi)\n{ABINIT_MOMENT}"
