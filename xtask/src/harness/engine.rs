@@ -221,21 +221,34 @@ pub(crate) fn cold(
 }
 
 pub(crate) struct ColdDir {
+    pub(crate) directory_error: Option<String>,
+    pub(crate) relative: PathBuf,
+    pub(crate) stdout_error: std::cell::RefCell<Option<String>>,
     pub(crate) path: PathBuf,
     keep: std::cell::Cell<bool>,
 }
 
 impl ColdDir {
-    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    pub(crate) fn new(root: &Path, runs: &Path) -> Result<Self, String> {
+        let parent = root.join(runs);
+        let durable = fs::create_dir_all(&parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))
+            .and_then(|()| sandbox_in(&parent));
+        let (path, directory_error) = match durable {
+            Ok(path) => (path, None),
+            Err(reason) => (sandbox()?, Some(reason)),
+        };
         Ok(Self {
-            path: sandbox_in(parent)?,
+            relative: runs.join(path.file_name().unwrap_or_default()),
+            path,
+            directory_error,
+            stdout_error: Default::default(),
             keep: false.into(),
         })
     }
 
     pub(crate) fn retain(&self) {
-        self.keep.set(true);
+        self.keep.set(self.directory_error.is_none());
     }
 }
 
@@ -298,6 +311,9 @@ pub(crate) fn cold_with_files(
             }
         })
         .and_then(|watch| {
+            if let Some(files) = &capture {
+                files.stdout_error.replace(watch.capture_error.clone());
+            }
             LAST_PEAKS.set(Some([watch.peak_rss_bytes, watch.peak_pss_bytes]));
             finish(watch, stream, step)
         });
@@ -668,6 +684,8 @@ fn place(dir: &Path, files: &[(String, &[u8])]) -> Result<(), Failure> {
 
 #[derive(Serialize, Deserialize)]
 struct Watched {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_error: Option<String>,
     lines: Vec<(f64, String)>,
     written: String,
     seconds: f64,
@@ -696,10 +714,7 @@ fn watched(
         Stream::Stderr => command.stdout(sink).stderr(Stdio::piped()),
         Stream::Stdout => command.stderr(sink).stdout(Stdio::piped()),
     };
-    let copy = capture
-        .then(|| File::create(dir.join(name)))
-        .transpose()
-        .map_err(harness)?;
+    let copy = capture.then(|| File::create(dir.join(name)));
     let mut child = spawn(command).map_err(harness)?;
     let start = Instant::now();
     let pipe: Box<dyn Read + Send> = match stream {
@@ -763,6 +778,7 @@ fn watched(
     };
     if timed_out_s.is_some() {
         return Ok(Watched {
+            capture_error: None,
             lines: Vec::new(),
             written: String::new(),
             seconds: elapsed.as_secs_f64(),
@@ -772,10 +788,11 @@ fn watched(
             timed_out_s,
         });
     }
-    let lines = (listener.join())
-        .map_err(|_| Failure::Harness(format!("the {name} reader panicked")))?
-        .map_err(harness)?;
+    let (lines, capture_error) = listener
+        .join()
+        .map_err(|_| Failure::Harness(format!("the {name} reader panicked")))?;
     Ok(Watched {
+        capture_error,
         lines,
         written: fs::read_to_string(&path).map_err(file)?,
         seconds: elapsed.as_secs_f64(),
@@ -853,15 +870,20 @@ fn linux_process_tree_pss_bytes(pid: u32) -> u64 {
         .sum::<u64>()
 }
 
-struct OutputCopy<R> {
-    pipe: R,
+struct OutputCopy<'a> {
+    pipe: Box<dyn Read + Send>,
     file: File,
+    error: &'a mut Option<String>,
 }
 
-impl<R: Read> Read for OutputCopy<R> {
+impl Read for OutputCopy<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         let n = self.pipe.read(bytes)?;
-        self.file.write_all(&bytes[..n])?;
+        if self.error.is_none()
+            && let Err(e) = self.file.write_all(&bytes[..n])
+        {
+            *self.error = Some(e.to_string());
+        }
         Ok(n)
     }
 }
@@ -869,26 +891,32 @@ impl<R: Read> Read for OutputCopy<R> {
 fn listen(
     pipe: Box<dyn Read + Send>,
     start: Instant,
-    copy: Option<File>,
-) -> std::io::Result<Vec<(f64, String)>> {
-    let capturing = copy.is_some();
-    let pipe: Box<dyn Read + Send> = match copy {
-        Some(file) => Box::new(OutputCopy { pipe, file }),
+    copy: Option<std::io::Result<File>>,
+) -> (Vec<(f64, String)>, Option<String>) {
+    let mut error = None;
+    let pipe: Box<dyn Read + '_> = match copy {
+        Some(Ok(file)) => Box::new(OutputCopy {
+            pipe,
+            file,
+            error: &mut error,
+        }),
+        Some(Err(e)) => {
+            error = Some(e.to_string());
+            pipe
+        }
         None => pipe,
     };
-    let lines = BufReader::new(pipe).split(b'\n').map(|line| {
-        line.map(|bytes| {
+    let lines = BufReader::new(pipe)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .map(|bytes| {
             (
                 start.elapsed().as_secs_f64(),
                 String::from_utf8_lossy(&bytes).into_owned(),
             )
         })
-    });
-    if capturing {
-        lines.collect()
-    } else {
-        Ok(lines.map_while(Result::ok).collect())
-    }
+        .collect();
+    (lines, error)
 }
 
 fn orbitar_step(line: &str) -> Option<f64> {

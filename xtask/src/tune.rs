@@ -376,6 +376,7 @@ fn write_reference(
         serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    pair.map(|_| ())
-        .map_err(|reason| format!("{reason}; refused pairs: {}", record["refused_pairs"]))
+    pair.map(|_| ()).map_err(|reason| {
+        crate::harness::reference::refusal_finding(&reason, &record["refused_pairs"])
+    })
 }

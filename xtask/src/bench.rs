@@ -128,7 +128,16 @@ pub(crate) fn records_dir(root: &Path, tier: Tier) -> PathBuf {
     root.join("target/benchmarks").join(tier.name())
 }
 
+pub(crate) fn case_runs(id: &str) -> Option<PathBuf> {
+    let name = Path::new(id).file_name().filter(|&name| name == id)?;
+    Some(Path::new("runs").join(name))
+}
+
 fn clear_records(dir: &Path, case: Option<&str>) {
+    let runs = case.map_or_else(|| Some(PathBuf::from("runs")), case_runs);
+    if let Some(runs) = runs {
+        let _ = fs::remove_dir_all(dir.join("rival-evidence").join(runs));
+    }
     for file in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = file.path();
         let selected = case.is_none_or(|id| path.file_stem().is_some_and(|s| s == id));

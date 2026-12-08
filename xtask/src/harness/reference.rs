@@ -1,4 +1,5 @@
 mod evidence;
+pub(crate) use evidence::refusal_finding;
 
 use super::{
     GPA_PER_HA_BOHR3,
@@ -67,9 +68,13 @@ fn trace(s: &Tensor) -> f64 {
     (s[0][0] + s[1][1] + s[2][2]) / 3.0
 }
 
+fn pressure_from_tensor(s: &Tensor) -> f64 {
+    -trace(s)
+}
+
 impl Sample {
     pub(crate) fn pressure(&self) -> f64 {
-        -trace(&self.stress_gpa)
+        pressure_from_tensor(&self.stress_gpa)
     }
 }
 
@@ -166,43 +171,61 @@ fn component(token: &str, scale: f64) -> Option<(f64, f64)> {
     (v.is_finite() && half_unit.is_finite()).then_some((v, half_unit))
 }
 
-fn tensor(code: Rival, stdout: &str) -> Option<(Tensor, Tensor)> {
+fn printed_tensor(code: Rival, stdout: &str) -> Result<Option<(Tensor, Tensor)>, String> {
+    let header = match code {
+        Rival::Abinit => "Cartesian components of stress tensor (hartree/bohr^3)",
+        Rival::Qe => "(Ry/bohr**3)",
+    };
+    let Some((_, tail)) = stdout.rsplit_once(header) else {
+        return Ok(None);
+    };
     let mut s = [[0.0; 3]; 3];
     let mut u = s;
-    match code {
-        Rival::Abinit => {
-            let (_, tail) =
-                stdout.rsplit_once("Cartesian components of stress tensor (hartree/bohr^3)")?;
-            let mut rows = tail.trim_start().lines();
-            for (i, (j, k)) in [(2, 1), (2, 0), (1, 0)].into_iter().enumerate() {
-                let words: Vec<_> = rows.next()?.split_whitespace().collect();
-                let [a, b, diag, c, e, off] = words.as_slice() else {
-                    return None;
+    let mut rows = match code {
+        Rival::Abinit => tail.trim_start().lines(),
+        Rival::Qe => {
+            let mut rows = tail.lines();
+            rows.next();
+            rows
+        }
+    };
+    for (i, (j, k)) in [(2, 1), (2, 0), (1, 0)].into_iter().enumerate() {
+        let line = rows.next().unwrap_or_default();
+        let invalid = || {
+            format!(
+                "stress_gpa: invalid tensor row {} after {header}: {line}",
+                i + 1
+            )
+        };
+        let mut words = line.split_whitespace();
+        match code {
+            Rival::Abinit => {
+                let columns: Vec<_> = words.collect();
+                let [a, b, diag, c, e, off] = columns.as_slice() else {
+                    return Err(invalid());
                 };
                 if *a != format!("sigma({}", i + 1)
                     || *b != format!("{})=", i + 1)
                     || *c != format!("sigma({}", j + 1)
                     || *e != format!("{})=", k + 1)
                 {
-                    return None;
+                    return Err(invalid());
                 }
-                (s[i][i], u[i][i]) = component(diag, GPA_PER_HA_BOHR3)?;
-                (s[j][k], u[j][k]) = component(off, GPA_PER_HA_BOHR3)?;
+                (s[i][i], u[i][i]) = component(diag, GPA_PER_HA_BOHR3).ok_or_else(invalid)?;
+                (s[j][k], u[j][k]) = component(off, GPA_PER_HA_BOHR3).ok_or_else(invalid)?;
                 (s[k][j], u[k][j]) = (s[j][k], u[j][k]);
             }
-        }
-        Rival::Qe => {
-            let (_, tail) = stdout.rsplit_once("(Ry/bohr**3)")?;
-            let mut rows = tail.lines().skip(1);
-            for i in 0..3 {
-                let mut cols = rows.next()?.split_whitespace();
-                for j in 0..3 {
-                    (s[i][j], u[i][j]) = component(cols.next()?, -GPA_PER_HA_BOHR3 / 2.0)?;
+            Rival::Qe => {
+                for col in 0..3 {
+                    (s[i][col], u[i][col]) = words
+                        .next()
+                        .and_then(|w| component(w, -GPA_PER_HA_BOHR3 / 2.0))
+                        .ok_or_else(invalid)?;
                 }
             }
         }
     }
-    Some((s, u))
+    Ok(Some((s, u)))
 }
 
 fn why(f: Failure) -> String {
@@ -253,7 +276,9 @@ impl Rivals {
         let files = run.files.clone().ok_or("missing rival reference output")?;
         let quantity = observable.name();
         let read = || -> Result<Sample, String> {
-            let (stress_gpa, resolution_gpa) = tensor(job.code, &run.stdout)
+            let (stress_gpa, resolution_gpa) = printed_tensor(job.code, &run.stdout)
+                .ok()
+                .flatten()
                 .ok_or_else(|| format!("{quantity} unmeasured: missing full stress tensor"))?;
             let last = run
                 .steps

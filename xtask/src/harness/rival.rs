@@ -290,6 +290,7 @@ pub(crate) enum Clocks {
 pub(crate) struct Rivals {
     root: PathBuf,
     pub(super) evidence_dir: PathBuf,
+    pub(super) runs: PathBuf,
     prefix: PathBuf,
     pub(crate) settings: Settings,
     pub(crate) tuned: Tuned,
@@ -397,6 +398,31 @@ pub(crate) struct ClaimPart {
     pub(crate) busy_cores: usize,
 }
 
+#[derive(Default, Serialize)]
+pub(crate) struct ScfProgress {
+    last_iteration: Option<usize>,
+    last_energy_change_ha: Option<f64>,
+    estimated_accuracy_ha: Option<f64>,
+    pub(super) total_moment_mu_b: Option<f64>,
+    pub(super) stop_message: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) evidence_errors: Vec<String>,
+}
+
+impl ScfProgress {
+    pub(super) fn field<T>(&mut self, name: &str, line: &str, value: Option<T>) -> Option<T> {
+        if value.is_none() {
+            self.evidence_errors
+                .push(format!("{name}: cannot parse {line}"));
+        }
+        value
+    }
+}
+
+pub(super) fn printed_number(token: &str) -> Option<f64> {
+    token.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 pub(crate) trait Adapter: Sync {
     fn name(&self) -> &'static str;
     fn command(&self) -> Command;
@@ -413,7 +439,17 @@ pub(crate) trait Adapter: Sync {
     fn clock(&self, line: &str) -> Option<Clock>;
     fn unconverged(&self, line: &str) -> bool;
 
-    fn moments(&self, stdout: &str) -> Option<Vec<f64>>;
+    fn native_output(&self) -> Option<&'static str> {
+        None
+    }
+    fn scf_progress(&self, line: &str, progress: &mut ScfProgress);
+    fn stop_line(&self, line: &str) -> bool;
+    fn total_moment<'a>(&self, line: &'a str) -> Option<&'a str>;
+    fn pressure_line<'a>(&self, line: &'a str) -> Option<(&'a str, f64)>;
+    fn site_moments(&self, stdout: &str) -> Result<Option<Vec<f64>>, String>;
+    fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
+        self.site_moments(stdout).ok().flatten()
+    }
     fn valence(&self, bytes: &[u8]) -> Option<f64>;
     fn datasets(
         &self,
@@ -973,6 +1009,7 @@ impl Rivals {
             tuned,
             refusals: Default::default(),
             evidence_dir: root.join("target/rival-evidence"),
+            runs: PathBuf::from("runs"),
         })
     }
 
@@ -1174,7 +1211,7 @@ impl Rivals {
             .collect();
         let build = |_: &Path| Ok(self.command(job));
         let capture = (mode == Mode::Stress)
-            .then(|| engine::ColdDir::new(&self.evidence_dir().join("runs")).map(std::rc::Rc::new))
+            .then(|| engine::ColdDir::new(self.evidence_dir(), &self.runs).map(std::rc::Rc::new))
             .transpose()
             .map_err(Failure::Harness)?;
         let result = engine::cold_with_files(

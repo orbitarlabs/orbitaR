@@ -4,6 +4,24 @@ use std::{fmt::Write as _, path::Path, process::Command};
 
 pub(super) struct Abinit;
 
+struct Etot<'a> {
+    iteration: Option<&'a str>,
+    energy: Option<&'a str>,
+    change: Option<&'a str>,
+}
+
+fn etot(line: &str) -> Option<Etot<'_>> {
+    let mut columns = line.split_whitespace();
+    if columns.next()? != "ETOT" {
+        return None;
+    }
+    Some(Etot {
+        iteration: columns.next(),
+        energy: columns.next(),
+        change: columns.next(),
+    })
+}
+
 impl Adapter for Abinit {
     fn name(&self) -> &'static str {
         "abinit"
@@ -97,10 +115,7 @@ impl Adapter for Abinit {
     }
 
     fn step(&self) -> engine::StepLine {
-        |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["ETOT", _, e, ..] => e.parse().ok(),
-            _ => None,
-        }
+        |line| etot(line)?.energy?.parse().ok()
     }
 
     fn clock(&self, line: &str) -> Option<Clock> {
@@ -128,15 +143,61 @@ impl Adapter for Abinit {
         line.contains("was not enough SCF cycles to converge")
     }
 
-    fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
-        let (_, table) = stdout
-            .rsplit_once("Integrated electronic and magnetization densities in atomic spheres")?;
-        let rows = (table.lines())
+    fn native_output(&self) -> Option<&'static str> {
+        Some("run.abo")
+    }
+
+    fn scf_progress(&self, line: &str, progress: &mut super::ScfProgress) {
+        if let Some(row) = etot(line) {
+            progress.last_iteration = progress.field(
+                "last_iteration",
+                line,
+                row.iteration.and_then(|s| s.parse().ok()),
+            );
+            progress.last_energy_change_ha = progress.field(
+                "last_energy_change_ha",
+                line,
+                row.change.and_then(super::printed_number),
+            );
+        }
+    }
+
+    fn stop_line(&self, line: &str) -> bool {
+        self.unconverged(line) || (line.starts_with("At SCF step") && line.contains("converged"))
+    }
+
+    fn total_moment<'a>(&self, line: &'a str) -> Option<&'a str> {
+        line.strip_prefix("Total magnetization (exact up - dn):")
+            .or_else(|| line.strip_prefix("Magnetization (Bohr magneton)="))
+    }
+
+    fn pressure_line<'a>(&self, line: &'a str) -> Option<(&'a str, f64)> {
+        let (_, tail) = line.split_once("[Pressure=")?;
+        Some((
+            tail.trim().strip_suffix("GPa]").unwrap_or_default().trim(),
+            1.0,
+        ))
+    }
+
+    fn site_moments(&self, stdout: &str) -> Result<Option<Vec<f64>>, String> {
+        let Some((_, table)) = stdout
+            .rsplit_once("Integrated electronic and magnetization densities in atomic spheres")
+        else {
+            return Ok(None);
+        };
+        let rows = table
+            .lines()
             .skip_while(|l| !l.trim_start().starts_with("Atom"))
             .skip(1)
             .take_while(|l| !l.trim_start().starts_with('-') && !l.trim().is_empty());
-        rows.map(|l| l.split_whitespace().nth(5)?.parse().ok())
-            .collect()
+        rows.map(|line| {
+            line.split_whitespace()
+                .nth(5)
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| format!("site_moments_mu_b: cannot parse {line}"))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
     }
 
     fn valence(&self, bytes: &[u8]) -> Option<f64> {

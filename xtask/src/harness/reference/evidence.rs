@@ -1,124 +1,114 @@
-use super::{Measured, component, tensor, trace};
+use super::{Measured, Tensor, component, pressure_from_tensor, printed_tensor, trace};
 use crate::harness::{
     engine::ColdDir,
     reuse::sha256,
-    rival::{Job, Rival, Rivals},
+    rival::{Job, Rivals, ScfProgress, printed_number},
 };
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, io, path::Path};
 
-fn number(word: &str) -> Option<f64> {
-    word.replace(['D', 'd'], "E")
-        .parse::<f64>()
-        .ok()
-        .filter(|x| x.is_finite())
+pub(crate) fn refusal_finding(reason: &str, events: &Value) -> String {
+    format!("{reason}; refused pairs: {events}")
+}
+
+fn read_output(path: &Path, optional: bool, errors: &mut Vec<String>) -> Option<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if optional && e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => {
+            errors.push(format!("evidence unavailable: {}: {e}", path.display()));
+            None
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct RefusedSample {
+    requested_stop_ha: f64,
+    step_cap: usize,
+    #[serde(flatten)]
+    progress: ScfProgress,
+    pressure_gpa: Option<f64>,
+    pressure_resolution_gpa: Option<f64>,
+    stress_gpa: Option<Tensor>,
+    resolution_gpa: Option<Tensor>,
+    site_moments_mu_b: Option<Vec<f64>>,
+    output_sha256: Option<String>,
+    output_dir: Option<std::path::PathBuf>,
 }
 
 fn measurement(job: &Job, stop: f64, dir: &ColdDir) -> Value {
     dir.retain();
-    let bytes = fs::read(dir.path.join("stdout")).ok();
-    let stdout = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default());
-    let abo = fs::read_to_string(dir.path.join("run.abo")).unwrap_or_default();
-    let lines = || stdout.lines().chain(abo.lines());
-    let last = |prefix: &str| {
-        lines()
-            .filter_map(|line| {
-                number(
-                    line.trim()
-                        .strip_prefix(prefix)?
-                        .split_whitespace()
-                        .next()?,
-                )
-            })
-            .next_back()
-    };
-    let t = tensor(job.code, &stdout).or_else(|| tensor(job.code, &abo));
-    let pressure = t.map(|(s, r)| (-trace(&s), trace(&r))).or_else(|| {
-        lines()
-            .filter_map(|line| {
-                let (token, scale) = match job.code {
-                    Rival::Abinit => (
-                        line.split_once("[Pressure=")?.1.split_whitespace().next()?,
-                        1.0,
-                    ),
-                    Rival::Qe => (line.split_once("(kbar)")?.1.split_once("P=")?.1.trim(), 0.1),
-                };
-                component(token, scale)
-            })
-            .next_back()
-    });
     let adapter = job.code.adapter();
-
-    let (steps, delta, accuracy, total) = match job.code {
-        Rival::Abinit => {
-            let scf = |output: &str| {
-                output
-                    .lines()
-                    .filter_map(|l| {
-                        let mut cols = l.split_whitespace();
-                        (cols.next()? == "ETOT").then_some(())?;
-                        let n = cols.next()?.parse::<usize>().ok()?;
-                        let delta = cols.nth(1).and_then(number);
-                        Some((n, delta))
-                    })
-                    .next_back()
-            };
-            let step = scf(&stdout).or_else(|| scf(&abo));
-            let total = last("Total magnetization (exact up - dn):")
-                .or_else(|| last("Magnetization (Bohr magneton)="));
-            (step.map(|s| s.0), step.and_then(|s| s.1), None, total)
+    let mut progress = ScfProgress::default();
+    if let Some(reason) = &dir.directory_error {
+        progress
+            .evidence_errors
+            .push(format!("evidence unavailable: {reason}"));
+    }
+    if let Some(reason) = dir.stdout_error.borrow().as_ref() {
+        progress.evidence_errors.push(format!(
+            "evidence unavailable: {}: {reason}",
+            dir.path.join("stdout").display()
+        ));
+    }
+    let mut tensor = None;
+    let mut printed_pressure = None;
+    let mut moments = None;
+    let mut stdout_hash = None;
+    for name in adapter.native_output().into_iter().chain(["stdout"]) {
+        let path = dir.path.join(name);
+        let Some(bytes) = read_output(&path, name != "stdout", &mut progress.evidence_errors)
+        else {
+            continue;
+        };
+        if name == "stdout" {
+            stdout_hash = Some(sha256(&bytes));
         }
-        Rival::Qe => {
-            let steps = stdout
-                .lines()
-                .filter_map(|l| {
-                    l.trim()
-                        .strip_prefix("iteration #")?
-                        .split_whitespace()
-                        .next()?
-                        .parse::<usize>()
-                        .ok()
-                })
-                .next_back();
-            let accuracy = stdout
-                .lines()
-                .filter_map(|l| {
-                    let tail = l
-                        .trim()
-                        .strip_prefix("estimated scf accuracy")?
-                        .trim()
-                        .strip_prefix('<')?;
-                    number(tail.trim().strip_suffix("Ry")?.trim()).map(|ry| ry / 2.0)
-                })
-                .next_back();
-            let total = stdout
-                .lines()
-                .filter_map(|l| {
-                    let tail = l
-                        .trim()
-                        .strip_prefix("total magnetization")?
-                        .trim()
-                        .strip_prefix('=')?;
-                    number(tail.split_whitespace().next()?)
-                })
-                .next_back();
-            (steps, None, accuracy, total)
+        let output = String::from_utf8_lossy(&bytes);
+        if let std::borrow::Cow::Owned(_) = &output {
+            progress
+                .evidence_errors
+                .push(format!("{}: invalid UTF-8", path.display()));
         }
-    };
-    let termination = lines()
-        .rfind(|l| {
-            adapter.unconverged(l)
-                || l.contains("convergence has been achieved")
-                || (l.contains("At SCF step") && l.contains("converged"))
-        })
-        .map(str::trim);
-    json!({
-        "requested_stop_ha": stop, "steps": steps, "step_cap": job.step_cap(),
-        "last_energy_change_ha": delta, "estimated_accuracy_ha": accuracy, "stop_message": termination,
-        "pressure_gpa": pressure.map(|p| p.0), "stress_gpa": t.map(|(s,_)| s),
-        "resolution_gpa": t.map(|(_,r)| r), "pressure_resolution_gpa": pressure.map(|p| p.1),
-        "total_moment_mu_b": total, "site_moments_mu_b": adapter.moments(&stdout).or_else(|| adapter.moments(&abo)),
-        "output_sha256": bytes.as_deref().map(sha256), "output_dir": std::path::Path::new("runs").join(dir.path.file_name().unwrap_or_default())
+        for line in output.lines().map(str::trim) {
+            adapter.scf_progress(line, &mut progress);
+            if adapter.stop_line(line) {
+                progress.stop_message = Some(line.to_owned());
+            }
+            if let Some(tail) = adapter.total_moment(line) {
+                let value = tail.split_whitespace().next().and_then(printed_number);
+                progress.total_moment_mu_b = progress.field("total_moment_mu_b", line, value);
+            }
+            if let Some((word, scale)) = adapter.pressure_line(line) {
+                printed_pressure = progress.field("pressure_gpa", line, component(word, scale));
+            }
+        }
+        match printed_tensor(job.code, &output) {
+            Ok(Some(t)) => tensor = Some(t),
+            Ok(None) => (),
+            Err(reason) => progress.evidence_errors.push(reason),
+        }
+        match adapter.site_moments(&output) {
+            Ok(Some(sites)) => moments = Some(sites),
+            Ok(None) => (),
+            Err(reason) => progress.evidence_errors.push(reason),
+        }
+    }
+    let pressure = tensor
+        .map(|(s, r)| (pressure_from_tensor(&s), trace(&r)))
+        .or(printed_pressure);
+    json!(RefusedSample {
+        requested_stop_ha: stop,
+        step_cap: job.step_cap(),
+        progress,
+        pressure_gpa: pressure.map(|p| p.0),
+        pressure_resolution_gpa: pressure.map(|p| p.1),
+        stress_gpa: tensor.map(|t| t.0),
+        resolution_gpa: tensor.map(|t| t.1),
+        site_moments_mu_b: moments,
+        output_sha256: stdout_hash,
+        output_dir: dir.directory_error.is_none().then(|| dir.relative.clone()),
     })
 }
 

@@ -1482,6 +1482,9 @@ impl Session {
                 match loaded {
                     Ok(mut rivals) => {
                         rivals.evidence_dir = self.records.join("rival-evidence");
+                        if let Some(runs) = crate::bench::case_runs(id) {
+                            rivals.runs = runs;
+                        }
                         Some(rivals)
                     }
                     Err(e) => return vec![trace.failed("rivals", engine::Failure::Harness(e))],
@@ -1632,9 +1635,9 @@ impl Session {
                                     at,
                                     checked.as_ref().map(|pair| pair.tight.pressure()).map_err(
                                         |reason| {
-                                            format!(
-                                                "{reason}; refused pairs: {}",
-                                                json!(rivals.refusals.borrow().as_slice())
+                                            reference::refusal_finding(
+                                                reason,
+                                                &json!(rivals.refusals.borrow().as_slice()),
                                             )
                                         },
                                     ),
@@ -1665,7 +1668,7 @@ impl Session {
                                 .or_default()
                                 .extend(events);
                             return result.map_err(|e: engine::Failure| {
-                                e.map(|s| format!("{s}; refused pairs: {diagnostic}"))
+                                e.map(|s| reference::refusal_finding(&s, &diagnostic))
                             });
                         }
                     }

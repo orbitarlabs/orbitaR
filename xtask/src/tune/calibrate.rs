@@ -83,12 +83,12 @@ pub(super) fn calibrate(
                     if let Err(e) = std::fs::create_dir_all(&dir)
                         .and_then(|()| std::fs::write(&path, record.to_string()))
                     {
-                        failures.push(format!("{}: {e}", path.display()));
+                        eprintln!("rivals: evidence unavailable: {}: {e}", path.display());
                     }
                     if let Err(reason) = &result {
-                        failures.push(format!(
-                            "{reason}; refused pairs: {}",
-                            record["refused_pairs"]
+                        failures.push(crate::harness::reference::refusal_finding(
+                            reason,
+                            &record["refused_pairs"],
                         ));
                         continue;
                     }
@@ -270,8 +270,8 @@ fn measure(
         match cell.same_state(Some(&moments), &moments) {
             true => Ok(moments),
             false => Err(format!(
-                "{name} at {converged} Ha: moments {:?} μB, no moment on an atom that the cell starts magnetic",
-                ran.moments
+                "{name} at {} Ha: moments {:?} μB, no moment on an atom that the cell starts magnetic",
+                ran.job.cutoff_ha, ran.moments
             )),
         }
     };

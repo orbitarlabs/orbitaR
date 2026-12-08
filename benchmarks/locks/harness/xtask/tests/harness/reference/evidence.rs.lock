@@ -1,3 +1,3 @@
-sha256 = "a0abc6cb0d56277077e71beaf7dcbad73867640862b039b412334806c2af15dc"
+sha256 = "883b128e928ca309c779c1ae74d850ede8a985f11c9f38c4c6580d9ed7bbc3bf"
 reviewer = "PENDING"
-reason = "Preserve refused rival pressure and stress measurements and their cold outputs, including lower calibration pairs without a certified high cutoff, without changing scoring or cutoffs."
+reason = "Keep the measured SCF progress, pressure, stress, moments and cold outputs for refused rival references and retain unanchored calibration pairs without changing scoring or cutoffs."
