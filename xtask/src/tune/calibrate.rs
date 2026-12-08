@@ -1,4 +1,5 @@
 use super::{Cells, STOP_HA, TIMEOUT, TuningCell, failed};
+use crate::harness::reference::{Rung, Sample};
 use crate::{
     harness::rival::Rival,
     harness::rival::{Cell, Clocks, Mode, Rivals, Row, TUNED},
@@ -16,6 +17,7 @@ pub(super) fn calibrate(
         (target.energy_difference_ha_per_atom, target.pressure_gpa),
     );
     let mut frozen: Vec<(&str, &Cell, f64)> = Vec::new();
+    let mut proofs = std::collections::BTreeMap::new();
     let mut calibration = std::collections::BTreeMap::new();
     let mut failures = Vec::new();
     let mut kept_rows = std::collections::BTreeMap::new();
@@ -38,10 +40,19 @@ pub(super) fn calibrate(
     } in cells
     {
         let rows = match kept_rows.remove(name) {
-            Some(rows) => Ok(rows),
+            Some(rows) => Ok((
+                rows,
+                rivals
+                    .tuned
+                    .of(code)
+                    .pressure_references
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default(),
+            )),
             None => measure(rivals, code, (name, cell, jth_files), scale),
         };
-        let rows = match rows {
+        let (rows, checked) = match rows {
             Ok(rows) => rows,
             Err(e) => {
                 failures.push(e);
@@ -56,6 +67,7 @@ pub(super) fn calibrate(
                 "{name}: no rung of the ladder meets the target with a rung above it that meets it too"
             )),
         }
+        proofs.insert(name.clone(), checked);
         calibration.insert(name.clone(), rows);
     }
     let mut least: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
@@ -80,6 +92,7 @@ pub(super) fn calibrate(
     if frozen.is_empty() {
         return (false, failures);
     }
+    rivals.tuned.of_mut(code).pressure_references = proofs;
     rivals.tuned.of_mut(code).calibration = calibration;
     rivals.tuned.of_mut(code).volume_scale = Some(scale);
     rivals.tuned.of_mut(code).cutoff_ha = least;
@@ -89,6 +102,14 @@ pub(super) fn calibrate(
 fn kept(rivals: &Rivals, code: Rival, name: &str) -> Result<Vec<Row>, String> {
     let rows = (rivals.tuned.of(code).calibration.get(name))
         .ok_or(format!("{name}: {TUNED} holds no rows of it; calibrate it"))?;
+    if rows
+        .iter()
+        .any(|r| r[2].is_finite() && !rivals.certified_row(code, name, *r)[2].is_finite())
+    {
+        return Err(format!(
+            "{name}: pressure unmeasured in the saved rows; recalibrate this ladder"
+        ));
+    }
     let rungs: Vec<f64> = rows.iter().map(|r| r[0]).collect();
     match rungs == rivals.settings.setup(code).ladder_ha {
         true => {
@@ -107,7 +128,8 @@ fn kept(rivals: &Rivals, code: Rival, name: &str) -> Result<Vec<Row>, String> {
 
 struct Ran {
     e: f64,
-    p: Option<f64>,
+    sample: Option<Result<Sample, String>>,
+    mixing: Vec<String>,
     moments: Option<Vec<f64>>,
     seconds: f64,
 }
@@ -117,7 +139,8 @@ fn measure(
     code: Rival,
     (name, cell, jth): (&str, &Cell, &[(String, Vec<u8>)]),
     scale: f64,
-) -> Result<Vec<Row>, String> {
+) -> Result<(Vec<Row>, Vec<Rung>), String> {
+    let mut proofs = Vec::new();
     let setup = rivals.settings.setup(code);
     let (ladder, converged, ratio) = (&setup.ladder_ha, setup.converged_ha, setup.density_ratio);
     let layout = code.calibration_layout(cell);
@@ -143,7 +166,10 @@ fn measure(
             .free_energy_ha;
         Ok(Ran {
             e,
-            p: code.pressure(&run.stdout),
+            sample: (mode == Mode::Stress).then(|| {
+                rivals.stress_sample(&job, jth, STOP_HA, &run, rivals.pressure_observable())
+            }),
+            mixing: job.mixing,
             moments: code.adapter().moments(&run.stdout),
             seconds: run.seconds,
         })
@@ -181,18 +207,7 @@ fn measure(
             )),
         }
     };
-    let at = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<(Ran, f64), String> {
-        let ran = settled((cell, "V₁"), cutoff_ha, Mode::Stress, state)?;
-        let p = ran
-            .p
-            .ok_or(format!("{name} at {cutoff_ha} Ha: no pressure line"))?;
-        Ok((ran, p))
-    };
-    let at_v2 = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<Ran, String> {
-        settled((&compressed, &v2), cutoff_ha, Mode::Energy, state)
-            .map_err(|e| format!("{name} at {scale} V₁, {cutoff_ha} Ha: {e}"))
-    };
-    let state = |ran: &Ran| -> Result<Vec<f64>, String> {
+    let magnetic_state = |ran: &Ran| -> Result<Vec<f64>, String> {
         let moments = ran.moments.clone().unwrap_or_default();
         match cell.same_state(Some(&moments), &moments) {
             true => Ok(moments),
@@ -202,9 +217,53 @@ fn measure(
             )),
         }
     };
+    let mut at = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<(Ran, f64), String> {
+        let mut ran = settled((cell, "V₁"), cutoff_ha, Mode::Stress, state)?;
+        let mut job = rivals.tune_job(code, cell, cutoff_ha, layout.clone(), jth)?;
+        job.mixing.clone_from(&ran.mixing);
+        if state.is_none() {
+            magnetic_state(&ran)?;
+        }
+        let pair = ran
+            .sample
+            .take()
+            .ok_or("no stress run")?
+            .and_then(|coarse| {
+                rivals.checked_reference(
+                    &job,
+                    jth,
+                    coarse,
+                    None,
+                    rivals.pressure_observable(),
+                    (Clocks::Warning, TIMEOUT),
+                )
+            });
+        let p = match pair {
+            Ok(pair) => {
+                let p = pair.tight.pressure();
+                proofs.push(Rung { cutoff_ha, pair });
+                p
+            }
+            Err(e) if state.is_some() => {
+                println!(
+                    "rivals: {} {name} at {cutoff_ha} Ha: {e}",
+                    code.adapter().name()
+                );
+                f64::NAN
+            }
+            Err(e) => return Err(e),
+        };
+        Ok((ran, p))
+    };
+    let at_v2 = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<Ran, String> {
+        settled((&compressed, &v2), cutoff_ha, Mode::Energy, state)
+            .map_err(|e| format!("{name} at {scale} V₁, {cutoff_ha} Ha: {e}"))
+    };
     let converged_v2 = at_v2(converged, None);
-    let runs = (at(converged, None).and_then(|v1| Ok((v1, converged_v2?))))
-        .and_then(|((c1, p0), c2)| Ok(((state(&c1)?, state(&c2)?), (c1, p0, c2))));
+    let runs =
+        (at(converged, None).and_then(|v1| Ok((v1, converged_v2?)))).and_then(|((c1, p0), c2)| {
+            Ok(((magnetic_state(&c1)?, magnetic_state(&c2)?), (c1, p0, c2)))
+        });
     let ((s1, s2), (c1, p0, c2)) = match runs {
         Ok(runs) => runs,
         Err(e) => {
@@ -257,7 +316,7 @@ fn measure(
         );
         rows.push(row);
     }
-    Ok(rows)
+    Ok((rows, proofs))
 }
 
 fn row(

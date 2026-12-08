@@ -19,10 +19,11 @@ use std::{
 pub(crate) const VAR: &str = "ORBITAR_RIVAL_RECORDS";
 pub(crate) const DRIFT_SHARE: f64 = 0.1;
 pub(crate) const DRIFT_RUNS: usize = 3;
-pub const PROTOCOL_FILES: [&str; 11] = [
+pub const PROTOCOL_FILES: [&str; 12] = [
     "xtask/src/harness.rs",
     "xtask/src/harness/engine.rs",
     "xtask/src/harness/speed.rs",
+    "xtask/src/harness/reference.rs",
     "xtask/src/harness/load.rs",
     "xtask/src/harness/rival.rs",
     "xtask/src/harness/rival/abinit.rs",
@@ -78,6 +79,8 @@ pub(crate) struct Key {
     pub(crate) runtime: BTreeMap<String, String>,
     pub(crate) datasets: BTreeMap<String, String>,
     pub(crate) stop_floor_ha: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressure_budget_gpa: Option<f64>,
     pub(crate) density_ratio: f64,
     pub(crate) volume_scale: f64,
     pub(crate) package: Value,
@@ -128,22 +131,27 @@ pub(crate) fn key(
             .input_text(job, b.datasets, stop, mode)
             .map(|text| sha256(text.as_bytes()))
     };
+    let mode = if stressed {
+        rival::Mode::Stress
+    } else {
+        rival::Mode::Energy
+    };
     let mut decks = BTreeMap::from([
         ("timed".to_owned(), deck(job, timed, rival::Mode::Energy)?),
-        (
-            "reference".to_owned(),
-            deck(job, reference, rival::Mode::Energy)?,
-        ),
+        ("reference".to_owned(), deck(job, reference, mode)?),
         (
             "check".to_owned(),
-            deck(job, reference / speed::TIGHTER, rival::Mode::Energy)?,
+            deck(job, speed::tighter_stop(reference), mode)?,
         ),
     ]);
     if stressed {
-        decks.insert(
-            "reference_stress".into(),
-            deck(job, reference, rival::Mode::Stress)?,
-        );
+        let floor = claim.floor_ha.unwrap_or(0.0);
+        for stop in super::reference::stops(reference, floor) {
+            decks.insert(
+                super::reference::stress_deck(stop),
+                deck(job, stop, rival::Mode::Stress)?,
+            );
+        }
     }
     let volume_scale = rivals.settings.target.volume_scale;
     if job.code == rival::Rival::Abinit {
@@ -173,6 +181,8 @@ pub(crate) fn key(
         runtime: rivals.runtime(job)?,
         datasets: claim.files.clone(),
         stop_floor_ha: claim.floor_ha,
+        pressure_budget_gpa: stressed
+            .then(|| super::reference::pressure_budget(rivals.settings.target.pressure_gpa)),
         density_ratio: rivals.settings.setup(job.code).density_ratio,
         volume_scale,
         package: serde_json::to_value(plan.node.get(name)).map_err(|e| e.to_string())?,
@@ -595,7 +605,14 @@ fn matched(
             "it holds no energy at V₂",
         ),
         (
-            want.needs_pressure && block.p_ref_gpa.is_none(),
+            want.needs_pressure
+                && !block
+                    .pressure_reference
+                    .as_ref()
+                    .filter(|p| p.uses_decks(&wanted.decks))
+                    .and_then(|p| p.pressure(wanted.pressure_budget_gpa?))
+                    .zip(block.p_ref_gpa)
+                    .is_some_and(|(a, b)| a == b),
             "it holds no reference pressure",
         ),
     ];

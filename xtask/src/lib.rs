@@ -270,15 +270,18 @@ enum Cli {
     },
     /// On the claim node: write its [host] and [orbitar] blocks, and with the rivals [qe] and [abinit], into benchmarks/NODE.toml
     Node,
-    /// rivals <job> [code …] [--cell <path> …]: on the claim node, freeze each rival's cutoff, mixing, or layout into benchmarks/TUNED.toml
+    /// rivals <job> [code …] [--cell <path> …] [--stress-bound-gpa <GPa>]: on the claim node, freeze rival settings or measure live references
     Rivals {
         job: tune::Job,
         /// The rivals to tune; every one when none is named. The others keep what TUNED.toml holds.
         #[arg(value_enum)]
         codes: Vec<harness::rival::Rival>,
-        /// calibrate only: the calibration cells to run; the others keep their TUNED.toml rows.
+        /// Cells to calibrate or reference. Unlisted calibration cells keep their frozen rows.
         #[arg(long)]
         cell: Vec<String>,
+        /// For a tensor reference, require each stress component to converge within its share of this bound (GPa).
+        #[arg(long)]
+        stress_bound_gpa: Option<f64>,
     },
     /// atompaw [<family>[/<element>] …] [--install <dir>] [--write]: build each datasets/<family>/<element>.in twice
     /// with the pinned ATOMPAW; --write publishes element by element
@@ -444,7 +447,12 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
             Err(e) => vec![format!("epsilon: {e}")],
         },
         Cli::Node => node::write(root, env.rivals.as_deref()),
-        Cli::Rivals { job, codes, cell } => tune::run(root, job, &codes, &cell, env),
+        Cli::Rivals {
+            job,
+            codes,
+            cell,
+            stress_bound_gpa,
+        } => tune::run(root, job, &codes, &cell, stress_bound_gpa, env),
         Cli::Atompaw {
             inputs,
             install,

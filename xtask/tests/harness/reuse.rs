@@ -766,3 +766,116 @@ fn a_library_that_the_rivals_own_loader_cannot_find_keeps_that_rival_from_reuse(
         "{why:?}"
     );
 }
+
+#[test]
+fn a_saved_live_pressure_without_its_pair_requires_a_fresh_reference() {
+    damaged_pressure_is_rerun("reuse-pressure-pair", |b| {
+        assert!(
+            b.as_object_mut()
+                .unwrap()
+                .remove("pressure_reference")
+                .unwrap()
+                .is_object()
+        );
+    });
+}
+
+#[test]
+fn a_tampered_pressure_beside_a_valid_pair_requires_a_fresh_reference() {
+    damaged_pressure_is_rerun("reuse-tampered-pressure", |b| {
+        assert!(b["pressure_reference"].is_object());
+        b["p_ref_gpa"] = json!(0.001);
+    });
+}
+
+#[test]
+fn a_supplied_check_one_decade_beyond_the_next_tighter_stop_is_refused() {
+    damaged_pressure_is_rerun("reuse-wrong-check-stop", |block| {
+        let next = block["pressure_reference"]["tight"]["stop_ha"]
+            .as_f64()
+            .unwrap();
+        let supplied = next / 10.0;
+        let deck = block["reuse_key"]["decks"][format!("stress_{supplied:e}")]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let check = &mut block["pressure_reference"]["tight"];
+        check["stop_ha"] = json!(supplied);
+        check["deck_sha256"] = json!(deck);
+    });
+}
+
+fn replay_pressure(name: &str, damage: impl FnOnce(&mut Value)) -> Value {
+    let (root, earlier) = reusable(name);
+    write(
+        &root,
+        "benchmarks/1_a/inputs/b.toml",
+        &INPUT.replace("0.25]]", "0.3]]"),
+    );
+    let path = root.join("rivals/abinit/bin/abinit");
+    let mut body = std::fs::read_to_string(&path).unwrap();
+    body.push_str("\nif grep -q '^optstress 1' run.abi; then abinit_stress 0; fi\n");
+    std::fs::write(path, body).unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "measure the second cell"]);
+    claim(&root, None);
+    let (mut saved, _) = kept(&root, &earlier, "prior.json");
+    let block = saved["speed"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["input"] == "b" && r["code"] == "abinit")
+        .unwrap();
+    assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
+    let pair = &block["pressure_reference"];
+    let decks = &block["reuse_key"]["decks"];
+    assert_eq!(decks["reference"], pair["coarse"]["deck_sha256"]);
+    assert_eq!(decks["check"], pair["tight"]["deck_sha256"]);
+    assert_ne!(decks["check"], decks["reference"]);
+    damage(block);
+    std::fs::write(earlier.join("prior.json"), saved.to_string()).unwrap();
+    claim(&root, Some(&earlier)).1
+}
+
+fn replayed_pressure(record: &Value) -> &Value {
+    rivals(record)
+        .into_iter()
+        .find(|r| r["input"] == "b" && r["code"] == "abinit")
+        .unwrap()
+}
+
+fn damaged_pressure_is_rerun(name: &str, damage: impl FnOnce(&mut Value)) {
+    let second = replay_pressure(name, damage);
+    let block = replayed_pressure(&second);
+    assert!(
+        block["reused"].is_null() && block["pressure_reference"].is_object(),
+        "{block}"
+    );
+    let reasons = why_of(&second, "abinit");
+    assert!(
+        reasons
+            .iter()
+            .any(|s| s.ends_with("it holds no reference pressure")),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn a_reference_from_a_different_stress_deck_requires_a_fresh_run() {
+    damaged_pressure_is_rerun("reuse-wrong-stress-deck", |block| {
+        block["pressure_reference"]["tight"]["deck_sha256"] =
+            json!(sha256("different stress deck"));
+    });
+}
+
+#[test]
+fn a_pressure_pair_from_both_recorded_decks_is_reused() {
+    let second = replay_pressure("reuse-matching-stress-decks", |_| {});
+    let block = replayed_pressure(&second);
+    assert!(
+        block["reused"].is_object(),
+        "{:?}",
+        why_of(&second, "abinit")
+    );
+    assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
+}

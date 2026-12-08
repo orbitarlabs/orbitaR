@@ -1,3 +1,3 @@
-sha256 = "ea2dd194e1a5de4fef7376f9c8355edaae6237c3ed42c05a87ed109cc1eebf1e"
-reviewer = "captain-after-merge-check-17306be+9837dde"
-reason = "Merge main 9837dde into insulator-preconditioner: the file equals git's automatic merge of 17306be and 9837dde (each side reviewed)"
+sha256 = "8db76b51465d66044f1fcb9f4759214a45db089e6153291e2f1e57125f8e00bc"
+reviewer = "claude-review-75-cc91b82"
+reason = "Rival pressure and stress references must converge for the scored quantity at the next tighter stop. The shared pressure score gives each reference 2.5% of the bound for drift. A floor without a passing pair leaves the bound unmeasured. No tolerance change."

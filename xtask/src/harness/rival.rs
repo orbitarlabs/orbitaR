@@ -194,6 +194,8 @@ pub(crate) struct Frozen {
     pub(crate) cutoff_ha: BTreeMap<String, f64>,
     #[serde(default, deserialize_with = "five_columns")]
     pub(crate) calibration: BTreeMap<String, Vec<Row>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) pressure_references: BTreeMap<String, Vec<super::reference::Rung>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) volume_scale: Option<f64>,
     #[serde(default)]
@@ -245,6 +247,7 @@ fn five_columns<'de, D: serde::Deserializer<'de>>(
 static UNTUNED: Frozen = Frozen {
     cutoff_ha: BTreeMap::new(),
     calibration: BTreeMap::new(),
+    pressure_references: BTreeMap::new(),
     volume_scale: None,
     layout: BTreeMap::new(),
     searched: BTreeMap::new(),
@@ -398,7 +401,7 @@ pub(crate) trait Adapter: Sync {
     fn step(&self) -> engine::StepLine;
     fn clock(&self, line: &str) -> Option<Clock>;
     fn unconverged(&self, line: &str) -> bool;
-    fn pressure(&self, line: &str) -> Option<f64>;
+
     fn moments(&self, stdout: &str) -> Option<Vec<f64>>;
     fn valence(&self, bytes: &[u8]) -> Option<f64>;
     fn datasets(
@@ -442,22 +445,10 @@ impl Rival {
         <Rival as clap::ValueEnum>::value_variants()
     }
 
-    pub(crate) fn pressure(self, stdout: &str) -> Option<f64> {
-        (stdout.lines().rev()).find_map(|line| self.adapter().pressure(line))
-    }
-
     pub(crate) fn calibration_layout(self, cell: &Cell) -> Layout {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         self.adapter().calibration_layout(cell, cores)
     }
-}
-
-fn number(text: &str) -> Option<f64> {
-    text.split_whitespace()
-        .next()?
-        .trim_end_matches(']')
-        .parse::<f64>()
-        .ok()
 }
 
 pub(crate) enum Clock {
@@ -990,6 +981,28 @@ impl Rivals {
         Cell::parse(&table)
     }
 
+    pub(crate) fn certified_row(&self, code: Rival, path: &str, mut row: Row) -> Row {
+        let proof = self.tuned.of(code).pressure_references.get(path);
+        let budget = super::reference::pressure_budget(self.settings.target.pressure_gpa);
+        let pressure = |cutoff| {
+            proof?
+                .iter()
+                .find(|r| r.cutoff_ha == cutoff)?
+                .pair
+                .pressure(budget)
+        };
+        let current = pressure(row[0]);
+        let high = pressure(self.settings.setup(code).converged_ha);
+        if !current
+            .zip(high)
+            .is_some_and(|(p, h)| p == row[4] && (p - h).abs() == row[2])
+        {
+            row[2] = f64::NAN;
+            row[4] = f64::NAN;
+        }
+        row
+    }
+
     pub(crate) fn calibrated_own(
         &self,
         code: Rival,
@@ -1004,7 +1017,7 @@ impl Rivals {
             .into_iter()
             .flatten())
         .find(|r| r[0] == cutoff && !r[1].is_nan())
-        .map(|r| (*r, path.to_owned()))
+        .map(|r| (self.certified_row(code, path, *r), path.to_owned()))
     }
 
     pub(crate) fn calibrated(
@@ -1033,10 +1046,13 @@ impl Rivals {
                 continue;
             }
             if let Some(r) = (rows.get(other).into_iter().flatten()).find(|r| r[0] == cutoff) {
+                let r = self.certified_row(code, other, *r);
                 worst_p = match r[2].is_nan() || worst_p.is_nan() {
                     true => f64::NAN,
                     false => worst_p.max(r[2]),
                 };
+            } else {
+                worst_p = f64::NAN;
             }
             if let Some(row) = at(other)
                 && worst.as_ref().is_none_or(|w| row.0[1] > w.0[1])

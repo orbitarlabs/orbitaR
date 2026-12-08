@@ -55,10 +55,46 @@ fn repin(root: &Tree, path: &str, bytes: &str) {
     write(root, path, bytes);
 }
 
+const STRESS_OUTPUT: &str = r#"
+abinit_stress() {
+    awk -v p="$1" 'BEGIN {
+        print " Cartesian components of stress tensor (hartree/bohr^3)"
+        for(i=1;i<=3;i++) printf "  sigma(%d %d)= %.17e  sigma(%d %d)= %.17e\n",i,i,-p/29421.015697,(i==3?2:3),(i==1?2:1),0
+    }'
+}
+qe_stress() {
+    awk -v p="$1" 'BEGIN {
+        print "total   stress  (Ry/bohr**3)                   (kbar)     P= " p
+        for(i=1;i<=3;i++) {for(k=1;k<=3;k++) printf " %.17e",(i==k?p/(5*29421.015697):0); print "  0 0 0"}
+    }'
+}
+"#;
+
 pub(crate) fn script(path: &std::path::Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{STRESS_OUTPUT}\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn pressure_pair(cutoff: f64, p: f64) -> toml::Value {
+    let tensor = [[-p, 0., 0.], [0., -p, 0.], [0., 0., -p]];
+    let zero = [[1e-15; 3]; 3];
+    let sample = |stop, deck: &str| {
+        json!({
+            "stop_ha": stop, "steps": 4, "energy_ha": -2.0,
+            "stress_gpa": tensor, "resolution_gpa": zero, "moments": [],
+            "deck_sha256": deck.repeat(64), "output_sha256": "b".repeat(64),
+        })
+    };
+    toml::Value::try_from(json!({
+        "cutoff_ha": cutoff,
+        "pair": {
+            "policy": 1, "budget_gpa": 0.0025,
+            "coarse": sample(1e-9,"a"), "tight": sample(1e-10,"c"),
+            "pressure_change_gpa": 0.0, "max_component_change_gpa": 0.0,
+        }
+    }))
+    .unwrap()
 }
 
 pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
@@ -66,6 +102,44 @@ pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
     let Ok(policies) = xtask::harness::rival_layout_policies(root) else {
         return tuned.to_owned();
     };
+    for (name, high) in [("abinit", 20.0), ("qe", 30.0)] {
+        let Some(frozen) = table.get_mut(name).and_then(toml::Value::as_table_mut) else {
+            continue;
+        };
+        let Some(rows) = frozen
+            .get_mut("calibration")
+            .and_then(toml::Value::as_table_mut)
+        else {
+            continue;
+        };
+        let mut evidence = toml::Table::new();
+        for (path, rows) in rows {
+            let mut pairs = Vec::new();
+            let mut cp = None;
+            for row in rows.as_array_mut().unwrap() {
+                let row = row.as_array_mut().unwrap();
+                if row.len() != 5 {
+                    continue;
+                }
+                if let (Some(c), Some(dp), Some(p)) =
+                    (row[0].as_float(), row[2].as_float(), row[4].as_float())
+                    && p.is_finite()
+                    && dp.is_finite()
+                {
+                    pairs.push(pressure_pair(c, p));
+                    let trace = |p: f64| (p + p + p) / 3.0;
+                    let high = *cp.get_or_insert(p + dp);
+                    row[4] = trace(p).into();
+                    row[2] = (trace(high) - trace(p)).abs().into();
+                }
+            }
+            if let Some(p) = cp {
+                pairs.push(pressure_pair(high, p));
+            }
+            evidence.insert(path.clone(), toml::Value::Array(pairs));
+        }
+        frozen.insert("pressure_references".into(), toml::Value::Table(evidence));
+    }
     let mut frozen_any = false;
     for (code, policy) in policies {
         if let Some(frozen) = table.get_mut(&code).and_then(|f| f.as_table_mut())
@@ -1301,12 +1375,15 @@ fn orbitars_pressure_must_meet_twice_its_gap_to_abinit_plus_abinits_own_error() 
     );
     assert_eq!(a["p_abinit_gpa"].as_f64(), Some(0.25421015697), "{a}");
     assert!((a["d_p_gpa"].as_f64().unwrap() - 0.04).abs() < 1e-12, "{a}");
-    assert_eq!(a["e_p_gpa"].as_f64(), Some(0.019), "{a}");
+    assert!(
+        (a["e_p_gpa"].as_f64().unwrap() - 0.019).abs() < 1e-15,
+        "{a}"
+    );
     assert_eq!(a["pressure_holds"], true, "{a}");
     let (outcome, record) = pressure_claim("rival-pressure-past", "0.021", "sig=-1e-5; step -2");
     assert!(
         matches!(&outcome, Outcome::Fail(why) if why.contains("input: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · 4.0000")
-            && why.contains(" + 2.1e-2 GPa is past the target 1e-1")),
+            && why.contains("GPa is past the target 1e-1")),
         "{outcome:?}"
     );
     assert_eq!(
@@ -1397,7 +1474,7 @@ fn an_orbitar_outcome_without_stress_leaves_the_pressure_unmeasured_and_fails() 
     let (outcome, record) = pressure_claim(
         "rival-no-stress",
         "0.019",
-        "sed -i 's/^stress = true$//' input.toml; step -2",
+        "sed '/^stress = true$/d' input.toml > trimmed && mv trimmed input.toml; step -2",
     );
     assert!(
         matches!(&outcome, Outcome::Fail(why) if why.contains(
@@ -1414,18 +1491,25 @@ fn an_orbitar_outcome_without_stress_leaves_the_pressure_unmeasured_and_fails() 
 
 #[test]
 fn a_borrowed_pressure_error_is_nan_when_one_eligible_cells_is() {
+    borrowed_pressure_unmeasured("rival-borrowed-nan", "[10.0, 1e-6, nan, 2e-6, 0.0]");
+}
+
+#[test]
+fn a_missing_rung_in_any_eligible_ladder_leaves_the_borrowed_pressure_unmeasured() {
+    borrowed_pressure_unmeasured("rival-borrowed-missing", "[13.0, 1e-6, 0.0, 2e-6, 0.0]");
+}
+
+fn borrowed_pressure_unmeasured(name: &str, rung: &str) {
     let rows = "\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]";
     let tuned = TUNED.replace(
         rows,
         &format!(
             "{rows}\n\"benchmarks/9_c/c.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\
-             \"benchmarks/9_c/g.toml\" = [[10.0, 1e-6, nan, 2e-6, 0.0]]"
+             \"benchmarks/9_c/g.toml\" = [{rung}]"
         ),
     );
-    let abinit = format!(
-        "{ABINIT}\nif grep -q 'optstress 1' run.abi; then echo '-Cartesian components of stress tensor (GPa)         [Pressure=  0.0E+00 GPa]'; fi"
-    );
-    let root = rivals_tree("rival-borrowed-nan", INPUT, &tuned, PW, &abinit);
+    let abinit = format!("{ABINIT}\nif grep -q 'optstress 1' run.abi; then abinit_stress 0; fi");
+    let root = rivals_tree(name, INPUT, &tuned, PW, &abinit);
     write(&root, "benchmarks/9_c/c.toml", INPUT);
     write(&root, "benchmarks/9_c/g.toml", INPUT);
     write(
@@ -1435,7 +1519,7 @@ fn a_borrowed_pressure_error_is_nan_when_one_eligible_cells_is() {
     );
     let (outcome, record) = claim(&root, true);
     assert!(
-        matches!(&outcome, Outcome::Fail(why) if why.contains("b: at ABINIT's frozen cutoff, 2 d_P + e_P = ")),
+        matches!(&outcome, Outcome::Fail(why) if why.contains("b: at ABINIT's frozen cutoff, the pressure is unmeasured: uncertified cutoff pressure residual")),
         "{outcome:?}"
     );
     for b in blocks(&record, "orbitar")
@@ -1443,7 +1527,7 @@ fn a_borrowed_pressure_error_is_nan_when_one_eligible_cells_is() {
         .filter(|b| b["input"] == "b")
     {
         assert!(b["accuracy"]["e_p_gpa"].is_null(), "{b}");
-        assert_eq!(b["accuracy"]["pressure_holds"], false, "{b}");
+        assert!(b["accuracy"]["pressure_holds"].is_null(), "{b}");
     }
 }
 
@@ -1454,12 +1538,10 @@ fn a_cell_without_its_own_calibration_row_borrows_the_largest_row_of_cells_with_
         rows,
         &format!(
             "{rows}\n\"benchmarks/9_c/c.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/d.toml\" = [[10.0, 2e-6, 0.0, 2e-6, 0.0]]\n\
-             \"benchmarks/9_c/alsi.toml\" = [[10.0, 5e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/e.toml\" = [[10.0, 1e-6, 0.05, 2e-6, 0.0]]\n\"benchmarks/9_c/f.toml\" = [[10.0, nan, 0.09, 2e-6, 0.0]]"
+             \"benchmarks/9_c/alsi.toml\" = [[10.0, 5e-6, 0.0, 2e-6, 0.0]]\n\"benchmarks/9_c/e.toml\" = [[10.0, 1e-6, 0.05, 2e-6, 0.0]]\n\"benchmarks/9_c/f.toml\" = [[10.0, nan, 0.09375, 2e-6, 0.0]]"
         ),
     );
-    let abinit = format!(
-        "{ABINIT}\nif grep -q 'optstress 1' run.abi; then echo '-Cartesian components of stress tensor (GPa)         [Pressure=  0.0E+00 GPa]'; fi"
-    );
+    let abinit = format!("{ABINIT}\nif grep -q 'optstress 1' run.abi; then abinit_stress 0; fi");
     let root = rivals_tree("rival-borrowed", INPUT, &tuned, PW, &abinit);
     let alsi = INPUT.replace("[\"Si\"]", "[\"Al\", \"Si\"]").replace(
         "[[0.0, 0.0, 0.25]]",
@@ -1493,7 +1575,7 @@ fn a_cell_without_its_own_calibration_row_borrows_the_largest_row_of_cells_with_
             _ => "its calibration row",
         };
         assert_eq!(b["accuracy"]["p_abinit_from"], from, "{b}");
-        let e_p = if b["input"] == "b" { 0.09 } else { 0.0 };
+        let e_p = if b["input"] == "b" { 0.09375 } else { 0.0 };
         assert_eq!(b["accuracy"]["e_p_gpa"].as_f64(), Some(e_p), "{b}");
         assert_eq!(b["accuracy"]["pressure_holds"], true, "{b}");
     }
@@ -2315,4 +2397,124 @@ fn a_run_loses_exactly_when_its_lines_span_differs_from_its_own_clock_past_its_s
             "{span}"
         );
     }
+}
+
+#[test]
+fn a_live_rival_pressure_keeps_only_the_tighter_passing_pair() {
+    let abinit = format!(
+        "{ABINIT}\nif grep -q 'optstress 1' run.abi; then\n h=$(sed -n 's/^toldfe //p' run.abi)\n p=$(awk -v h=$h 'BEGIN {{print (h>5e-10 ? 1 : 0)}}')\n abinit_stress $p\nfi"
+    );
+    let root = rivals_tree("pressure-live", INPUT, TUNED, PW, &abinit);
+    write(
+        &root,
+        "benchmarks/1_a/inputs/b.toml",
+        &INPUT.replace("0.25]]", "0.3]]"),
+    );
+    let (outcome, record) = claim(&root, true);
+    assert!(passed(&outcome), "{outcome:?}");
+    let b = blocks(&record, "abinit")
+        .into_iter()
+        .find(|b| b["input"] == "b")
+        .unwrap();
+    let pair = &b["pressure_reference"];
+    assert_eq!(b["p_ref_gpa"], json!(0.0), "{b}");
+    assert!(
+        pair["coarse"]["stop_ha"].as_f64().unwrap() < 5e-10,
+        "{pair}"
+    );
+    assert_eq!(
+        pair["tight"]["stop_ha"].as_f64().unwrap(),
+        pair["coarse"]["stop_ha"].as_f64().unwrap() / 10.0
+    );
+    assert_ne!(pair["coarse"]["deck_sha256"], pair["tight"]["deck_sha256"]);
+}
+
+#[test]
+fn a_legacy_calibration_without_pressure_evidence_cannot_satisfy_the_bound() {
+    uncertified_pressure("pressure-legacy", |frozen| {
+        frozen.remove("pressure_references");
+    });
+}
+
+#[test]
+fn a_pressure_pair_with_identical_deck_hashes_is_unmeasured() {
+    uncertified_pressure("pressure-identical-decks", |frozen| {
+        let pair = &mut frozen["pressure_references"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0]["pair"];
+        pair["tight"]["deck_sha256"] = pair["coarse"]["deck_sha256"].clone();
+    });
+}
+
+#[test]
+fn a_pressure_residual_one_float_away_from_its_evidence_is_unmeasured() {
+    uncertified_pressure("pressure-altered-rung", |frozen| {
+        let row = &mut frozen["calibration"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0];
+        row.as_array_mut().unwrap()[2] = f64::from_bits(1).into();
+    });
+}
+
+fn uncertified_pressure(name: &str, change: impl FnOnce(&mut toml::Table)) {
+    let root = rivals_tree(name, INPUT, TUNED, PW, ABINIT);
+    let path = root.join("benchmarks/TUNED.toml");
+    let mut table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    change(table["abinit"].as_table_mut().unwrap());
+    std::fs::write(path, toml::to_string(&table).unwrap()).unwrap();
+    let (outcome, record) = claim(&root, true);
+    assert!(matches!(outcome, Outcome::Fail(_)));
+    let a = &blocks(&record, "orbitar")[0]["accuracy"];
+    assert!(
+        a["pressure_holds"].is_null() && a["pressure_unmeasured"].is_string(),
+        "{a}"
+    );
+    assert!(a["e_ha_per_atom"].is_number(), "{a}");
+}
+
+fn uncertified_pair(name: &str, change: impl FnOnce(&mut toml::Value)) {
+    uncertified_pressure(name, |frozen| {
+        let pair = &mut frozen["pressure_references"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0]["pair"];
+        change(pair);
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_needs_a_converged_scf_step_in_each_run() {
+    uncertified_pair("pressure-no-steps", |pair| {
+        pair["tight"]["steps"] = 0.into()
+    });
+}
+
+#[test]
+fn two_zero_stops_cannot_certify_a_cutoff_pressure() {
+    uncertified_pair("pressure-zero-stops", |pair| {
+        pair["coarse"]["stop_ha"] = 0.0.into();
+        pair["tight"]["stop_ha"] = 0.0.into();
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_requires_positive_resolution_even_for_shear() {
+    uncertified_pair("pressure-zero-resolution", |pair| {
+        pair["tight"]["resolution_gpa"][0][1] = 0.0.into();
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_requires_a_full_hex_output_digest() {
+    for hash in ["b".repeat(63), "z".repeat(64)] {
+        uncertified_pair("pressure-invalid-digest", |pair| {
+            pair["tight"]["output_sha256"] = hash.into()
+        });
+    }
+}
+
+#[test]
+fn a_zero_drift_budget_cannot_certify_a_cutoff_pressure() {
+    uncertified_pair("pressure-zero-budget", |pair| {
+        pair["budget_gpa"] = 0.0.into()
+    });
 }

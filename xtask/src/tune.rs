@@ -1,3 +1,4 @@
+use crate::harness::reference::Observable;
 use crate::{
     Env, Findings,
     harness::rival::Rival,
@@ -20,6 +21,10 @@ const TIMEOUT: Duration = Duration::from_secs(3_600);
 pub enum Job {
     #[value(help = "Each element's cutoff, from RIVALS.toml's calibration cells")]
     Calibrate,
+    #[value(
+        help = "Check live pressure or stress references at the frozen cutoff and layout for each --cell"
+    )]
+    Reference,
     #[value(help = "Each code's SCF mixing, from RIVALS.toml's mixing cells (tuning cells only)")]
     Mixing,
     #[value(help = "Each thread count's layout, from RIVALS.toml's layout cells")]
@@ -35,14 +40,28 @@ struct TuningCell {
 
 type Cells = Vec<TuningCell>;
 
-pub(crate) fn run(root: &Path, job: Job, codes: &[Rival], only: &[String], env: &Env) -> Findings {
+pub(crate) fn run(
+    root: &Path,
+    job: Job,
+    codes: &[Rival],
+    only: &[String],
+    stress_bound_gpa: Option<f64>,
+    env: &Env,
+) -> Findings {
+    if stress_bound_gpa.is_some_and(|b| job != Job::Reference || !b.is_finite() || b <= 0.0) {
+        return vec![
+            "--stress-bound-gpa requires a positive finite component bound and the reference job"
+                .into(),
+        ];
+    }
     let chosen = match codes {
         [] => Rival::all(),
         named => named,
     };
-    if !only.is_empty() && job != Job::Calibrate {
+    if !only.is_empty() && !matches!(job, Job::Calibrate | Job::Reference) {
         return vec![
-            "rivals: --cell scopes calibrate alone; mixing and layout judge every cell".into(),
+            "rivals: --cell scopes calibrate or reference; mixing and layout judge every cell"
+                .into(),
         ];
     }
     let Some(prefix) = env.rivals.as_deref() else {
@@ -52,10 +71,30 @@ pub(crate) fn run(root: &Path, job: Job, codes: &[Rival], only: &[String], env: 
         Ok(rivals) => rivals,
         Err(e) => return vec![format!("rivals: {e}")],
     };
-    let paths = match job {
-        Job::Layout => rivals.settings.layout_cells.clone(),
-        Job::Mixing => rivals.settings.mixing_cells.clone(),
-        Job::Calibrate => rivals.settings.calibration_cells.clone(),
+    if job == Job::Reference && only.is_empty() {
+        return vec!["rivals reference requires at least one --cell".into()];
+    }
+    type Tune = fn(&mut Rivals, Rival, &Cells, &[String]) -> (bool, Vec<String>);
+    let (paths, tune): (&[String], Tune) = match job {
+        Job::Reference => {
+            let observable = stress_bound_gpa.map_or_else(
+                || rivals.pressure_observable(),
+                |component_bound_gpa| Observable::Stress {
+                    component_bound_gpa,
+                },
+            );
+            return match cells(root, only) {
+                Ok(cells) => references(root, &rivals, chosen, &cells, observable),
+                Err(e) => vec![format!("rivals: {e}")],
+            };
+        }
+        Job::Calibrate => (&rivals.settings.calibration_cells, calibrate::calibrate),
+        Job::Mixing => (&rivals.settings.mixing_cells, |r, c, cells, _| {
+            frozen(mixing::search(r, c, cells))
+        }),
+        Job::Layout => (&rivals.settings.layout_cells, |r, c, cells, _| {
+            frozen(layout::search(r, c, cells))
+        }),
     };
     if let Some(cell) = only.iter().find(|cell| !paths.contains(cell)) {
         return vec![format!(
@@ -63,7 +102,7 @@ pub(crate) fn run(root: &Path, job: Job, codes: &[Rival], only: &[String], env: 
             rival::SETTINGS
         )];
     }
-    let cells = match cells(root, &paths) {
+    let cells = match cells(root, paths) {
         Ok(cells) => cells,
         Err(e) => return vec![format!("rivals: {e}")],
     };
@@ -74,11 +113,7 @@ pub(crate) fn run(root: &Path, job: Job, codes: &[Rival], only: &[String], env: 
             .filter(|cell| rivals.settings.skips(code, &cell.path).is_none())
             .cloned()
             .collect();
-        let (wrote, failures) = match job {
-            Job::Calibrate => calibrate::calibrate(&mut rivals, code, &cells, only),
-            Job::Mixing => frozen(mixing::search(&mut rivals, code, &cells)),
-            Job::Layout => frozen(layout::search(&mut rivals, code, &cells)),
-        };
+        let (wrote, failures) = tune(&mut rivals, code, &cells, only);
         tuned_any |= wrote;
         findings.extend(
             failures
@@ -210,4 +245,89 @@ fn failed(f: Failure) -> String {
     match f {
         Failure::Harness(e) | Failure::Engine(e) => e,
     }
+}
+
+fn references(
+    root: &Path,
+    rivals: &Rivals,
+    codes: &[Rival],
+    cells: &Cells,
+    observable: Observable,
+) -> Findings {
+    let mut findings = Vec::new();
+    for &code in codes {
+        for cell in cells {
+            for &threads in &rivals.settings.threads {
+                if let Err(e) = write_reference(root, rivals, code, cell, threads, observable) {
+                    findings.push(format!(
+                        "rivals reference: {} {} at {threads} threads: {e}",
+                        code.adapter().name(),
+                        cell.path
+                    ));
+                }
+            }
+        }
+    }
+    findings
+}
+
+fn write_reference(
+    root: &Path,
+    rivals: &Rivals,
+    code: Rival,
+    cell: &TuningCell,
+    threads: usize,
+    observable: Observable,
+) -> Result<(), String> {
+    let input = fs::read(root.join(&cell.path)).map_err(|e| e.to_string())?;
+    let hash = crate::harness::reuse::sha256(&input);
+    let code_name = code.adapter().name();
+    let dir = root.join("target/rival-references").join(code_name);
+    let job = rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?;
+    let stop = crate::harness::speed::start_stop(
+        &cell.path,
+        cell.cell.atoms(),
+        rivals
+            .settings
+            .setup(code)
+            .stop_floor_ha
+            .unwrap_or_default(),
+    )
+    .map_err(failed)?;
+    let check = || {
+        let run = rivals
+            .run(
+                &job,
+                &cell.jth_files,
+                stop,
+                Mode::Stress,
+                Clocks::Warning,
+                TIMEOUT,
+            )
+            .map_err(failed)?;
+        let sample = rivals.stress_sample(&job, &cell.jth_files, stop, &run, observable)?;
+        rivals.checked_reference(
+            &job,
+            &cell.jth_files,
+            sample,
+            None,
+            observable,
+            (Clocks::Warning, TIMEOUT),
+        )
+    };
+    let pair = check();
+    let quantity = observable.name();
+    let record = serde_json::json!({
+        "code": code_name, "input_sha256": hash, "threads": threads, "cutoff_ha": job.cutoff_ha,
+        "layout": job.layout, "mixing": job.mixing, "files": job.claim.as_ref().map(|c| &c.files),
+        format!("{quantity}_reference"): pair.as_ref().ok(), format!("{quantity}_unmeasured"): pair.as_ref().err(),
+    });
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{hash}-{threads}-{quantity}.json"));
+    fs::write(
+        &path,
+        serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    pair.map(|_| ())
 }

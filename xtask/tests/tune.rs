@@ -27,7 +27,7 @@ fn rivals_need_their_installs_and_a_known_job() {
     assert!(
         has(
             &findings,
-            "error: invalid value 'tune' for '<JOB>' (one of calibrate, mixing, layout)"
+            "error: invalid value 'tune' for '<JOB>' (one of calibrate, reference, mixing, layout)"
         ),
         "{findings:?}"
     );
@@ -51,8 +51,8 @@ fn a_tuned_file_that_cannot_be_read_is_a_finding_not_an_empty_one() {
 
 #[test]
 fn calibrate_tunes_only_the_codes_named_and_keeps_the_others() {
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
-    let abinit = format!("{ABINIT}\necho ' Pressure=  1.0 GPa'");
+    let pw = format!("{PW}\nqe_stress 1");
+    let abinit = format!("{ABINIT}\nabinit_stress 1");
     let root = rivals_tree("tune-one", INPUT, TUNED, &pw, &abinit);
     let env = Env {
         rivals: Some(root.join("rivals")),
@@ -91,7 +91,7 @@ fn calibrate_tunes_only_the_codes_named_and_keeps_the_others() {
 
 #[test]
 fn calibrate_keeps_the_section_of_a_code_that_succeeded_when_another_fails() {
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
+    let pw = format!("{PW}\nqe_stress 1");
     let crash = "echo 'Error in pawpsp_17in' >&2\nexit 1";
     let root = rivals_tree("tune-half", INPUT, "", &pw, crash);
     let (findings, tuned) = rivals(&root, "calibrate");
@@ -112,9 +112,8 @@ fn calibrate_keeps_the_section_of_a_code_that_succeeded_when_another_fails() {
 
 #[test]
 fn a_code_neither_calibrates_nor_lays_out_a_cell_that_it_skips() {
-    let pw =
-        format!("grep -q '^  Al ' pw.in && exit 7\n{PW}\necho 'total   stress  (kbar)  P=  1'");
-    let abinit = format!("t=0.01\n{ABINIT}\necho ' Pressure=  1.0 GPa'");
+    let pw = format!("grep -q '^  Al ' pw.in && exit 7\n{PW}\nqe_stress 1");
+    let abinit = format!("t=0.01\n{ABINIT}\nabinit_stress 1");
     let root = rivals_tree("tune-skip", INPUT, TUNED, &format!("t=0.01\n{pw}"), &abinit);
     let alsi = INPUT.replace("[\"Si\"]", "[\"Al\", \"Si\"]").replace(
         "[[0.0, 0.0, 0.25]]",
@@ -170,8 +169,8 @@ fn a_code_neither_calibrates_nor_lays_out_a_cell_that_it_skips() {
 
 #[test]
 fn calibrate_reads_the_calibration_cells_and_layout_the_layout_cells() {
-    let pw = format!("{PW}\necho 'total   stress  (kbar)  P=  1'");
-    let abinit = format!("{ABINIT}\necho ' Pressure=  1.0 GPa'");
+    let pw = format!("{PW}\nqe_stress 1");
+    let abinit = format!("{ABINIT}\nabinit_stress 1");
     let real = "[\"benchmarks/1_a/input.toml\"]";
     let none = "[\"benchmarks/1_a/none.toml\"]";
     for (job, read, other) in [
@@ -209,6 +208,21 @@ fn rivals_refuse_a_ladder_that_does_not_ascend_below_the_converged_cutoff() {
                 "rivals: benchmarks/RIVALS.toml: [qe] ladder_ha must ascend and stay below converged_ha"
             ),
             "{to}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stress_reference_requires_a_positive_finite_component_bound() {
+    let root = rivals_tree("invalid-stress-bound", INPUT, TUNED, PW, ABINIT);
+    for bound in ["0", "NaN", "inf"] {
+        let findings = crate::lever(&["rivals", "reference", "--stress-bound-gpa", bound], &root);
+        assert!(
+            has(
+                &findings,
+                "--stress-bound-gpa requires a positive finite component bound"
+            ),
+            "{bound}: {findings:?}"
         );
     }
 }
