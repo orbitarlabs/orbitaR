@@ -1,0 +1,24 @@
+.Version 10.0.3 of ABINIT, released Apr 2024.
+ ETOT  1  -15.581641349357    -1.56E+01 4.54E-03 5.91E+00 1.999
+ ETOT  2  -15.578988582297     2.65E-03 2.48E-06 3.16E-01 2.000
+ ETOT  3  -15.580895791687    -1.91E-03 7.21E-05 4.52E-02 2.000
+ ETOT  4  -15.581508069503    -6.12E-04 4.70E-06 5.94E-03 1.999
+ ETOT  5  -15.582003879388    -4.96E-04 1.79E-06 1.32E-03 1.999
+ ETOT  6  -15.582264349413    -2.60E-04 4.45E-06 1.91E-04 1.999
+ ETOT  7  -15.582283873524    -1.95E-05 7.82E-08 3.40E-05 1.999
+ ETOT  8  -15.582285360868    -1.49E-06 4.81E-08 9.36E-06 1.999
+  nstep=    8 was not enough SCF cycles to converge;
+  density residual=  9.357E-06 exceeds tolvrs=  1.000E-12
+ Integrated electronic and magnetization densities in atomic spheres:
+ ---------------------------------------------------------------------
+ Radius=ratsph(iatom), smearing ratsm=  0.0000. Diff(up-dn)=approximate z local magnetic moment.
+ Atom    Radius    up_density   dn_density  Total(up+dn)  Diff(up-dn)
+    1   1.41465     2.819746     1.402263      4.222009     1.417483
+ ---------------------------------------------------------------------
+  Sum:              2.819746     1.402263      4.222009     1.417483
+ Total magnetization (from the atomic spheres):             1.417483
+ Total magnetization (exact up - dn):                       1.999150
+ Cartesian components of stress tensor (hartree/bohr^3)
+  sigma(1 1)=  3.06955924E-03  sigma(3 2)=  5.16461367E-05
+  sigma(2 2)=  3.17724948E-03  sigma(3 1)= -9.05474686E-06
+  sigma(3 3)=  3.12829032E-03  sigma(2 1)= -3.89320811E-05

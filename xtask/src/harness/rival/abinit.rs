@@ -134,11 +134,7 @@ impl Adapter for Abinit {
             rows(&mut s, &spins);
         }
         let stress = i32::from(mode == Mode::Stress);
-        let criterion = if mode == Mode::Stress {
-            "tolvrs"
-        } else {
-            "toldfe"
-        };
+        let criterion = job.code.stop_kind(mode).criterion();
         let nstep = job.step_cap();
         let _ = writeln!(
             s,

@@ -2509,6 +2509,21 @@ fn a_cutoff_pressure_pair_needs_a_converged_scf_step_in_each_run() {
 }
 
 #[test]
+fn a_stored_residual_above_its_requested_tolvrs_is_unmeasured() {
+    uncertified_pair("unreached-stored-tolvrs", |pair| {
+        pair["tight"]["residual"] = 2e-13.into();
+    });
+}
+
+#[test]
+fn a_stored_decade_outside_the_tolvrs_ladder_is_unmeasured() {
+    uncertified_pair("off-ladder-stored-tolvrs", |pair| {
+        pair["coarse"]["tolvrs"] = 1e-9.into();
+        pair["tight"]["tolvrs"] = (1e-9 / 10.0).into();
+    });
+}
+
+#[test]
 fn two_zero_stops_cannot_certify_a_cutoff_pressure() {
     uncertified_pair("pressure-zero-stops", |pair| {
         pair["coarse"]["tolvrs"] = 0.0.into();

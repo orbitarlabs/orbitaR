@@ -1,0 +1,3 @@
+sha256 = "520e977a8f8e2435c7567f1e2c2621b64d7b7c8b61d12db5784205ff715313a7"
+reviewer = "PENDING"
+reason = "ABINIT pressure and stress references use confirmed tolvrs decades and the existing drift budgets. ABINIT energy and timed stops and QE references retain their rules."

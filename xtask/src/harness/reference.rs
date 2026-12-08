@@ -14,47 +14,116 @@ use std::time::Duration;
 const REFERENCE_DRIFT_SHARE: f64 = 0.1;
 pub(crate) const MAX_PAIRS: usize = 6;
 const POLICY: u32 = 1;
-pub(crate) const TOLVRS_START: f64 = 1e-12;
-const TOLVRS_FLOOR: f64 = 1e-18;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum StopKind {
+    Toldfe,
+    Tolvrs,
+    ConvThr,
+}
 
 impl Rival {
-    pub(crate) fn pressure_start(self, energy_stop: f64) -> f64 {
+    pub(crate) fn stop_kind(self, mode: Mode) -> StopKind {
+        match (self, mode) {
+            (Self::Abinit, Mode::Stress) => StopKind::Tolvrs,
+            (Self::Abinit, Mode::Energy) => StopKind::Toldfe,
+            (Self::Qe, _) => StopKind::ConvThr,
+        }
+    }
+}
+
+impl StopKind {
+    pub(crate) fn criterion(self) -> &'static str {
         match self {
-            Self::Abinit => TOLVRS_START,
-            Self::Qe => energy_stop,
+            Self::Toldfe => "toldfe",
+            Self::Tolvrs => "tolvrs",
+            Self::ConvThr => "conv_thr",
         }
     }
 
-    pub(crate) fn pressure_floor(self, energy_floor: f64) -> f64 {
+    fn fixed_ladder(self) -> Option<(f64, f64)> {
         match self {
-            Self::Abinit => TOLVRS_FLOOR,
-            Self::Qe => energy_floor,
+            Self::Tolvrs => Some((1e-12, 1e-18)),
+            Self::Toldfe | Self::ConvThr => None,
+        }
+    }
+
+    pub(crate) fn needs_energy_run(self) -> bool {
+        self == Self::Tolvrs
+    }
+
+    pub(crate) fn start(self) -> Option<f64> {
+        self.fixed_ladder().map(|(start, _)| start)
+    }
+
+    pub(crate) fn floor(self, energy_floor: f64) -> f64 {
+        self.fixed_ladder().map_or(energy_floor, |(_, floor)| floor)
+    }
+
+    fn unit(self) -> &'static str {
+        if self == Self::Tolvrs {
+            " (tolvrs)"
+        } else {
+            " Ha"
+        }
+    }
+
+    fn request(self, limit: f64) -> Stop {
+        if self == Self::Tolvrs {
+            Stop::Tolvrs(limit)
+        } else {
+            Stop::Energy(limit)
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
 enum Stop {
-    Residual { tolvrs: f64, residual: f64 },
-    Energy { stop_ha: f64 },
+    #[serde(rename = "tolvrs")]
+    Tolvrs(f64),
+    #[serde(rename = "stop_ha")]
+    Energy(f64),
 }
 
 impl Stop {
     fn value(self) -> f64 {
         match self {
-            Self::Residual { tolvrs, .. } => tolvrs,
-            Self::Energy { stop_ha } => stop_ha,
+            Self::Tolvrs(v) | Self::Energy(v) => v,
         }
     }
 
-    fn valid(self, code: Rival) -> bool {
-        match (code, self) {
-            (Rival::Abinit, Self::Residual { tolvrs, residual }) => {
-                stops(TOLVRS_START, TOLVRS_FLOOR).any(|stop| stop == tolvrs)
-                    && (0.0..=tolvrs).contains(&residual)
+    fn serialize_request<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let field = match self {
+            Self::Tolvrs(_) => "requested_tolvrs",
+            Self::Energy(_) => "requested_stop_ha",
+        };
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(field, &self.value())?;
+        map.end()
+    }
+
+    fn confirmation(self, run: &Run, observable: Observable) -> Result<Option<f64>, String> {
+        match self {
+            Self::Energy(_) => Ok(None),
+            Self::Tolvrs(limit) => super::rival::confirmed_residual(&run.stdout, limit)
+                .map(Some)
+                .ok_or_else(|| {
+                    format!(
+                        "{} unmeasured: ABINIT did not confirm tolvrs {limit:e}",
+                        observable.name()
+                    )
+                }),
+        }
+    }
+
+    fn valid(self, kind: StopKind, residual: Option<f64>) -> bool {
+        match (kind.fixed_ladder(), self) {
+            (Some((start, floor)), Self::Tolvrs(limit)) => {
+                stops(start, floor).any(|s| s == limit)
+                    && residual.is_some_and(|r| (0.0..=limit).contains(&r))
             }
-            (Rival::Qe, Self::Energy { .. }) => true,
+            (None, Self::Energy(_)) => true,
             _ => false,
         }
     }
@@ -91,6 +160,8 @@ type Tensor = [[f64; 3]; 3];
 pub(crate) struct Sample {
     #[serde(flatten)]
     stop: Stop,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    residual: Option<f64>,
     steps: usize,
     energy_ha: f64,
     stress_gpa: Tensor,
@@ -151,7 +222,7 @@ impl Pair {
             && speed::tighter_stop(self.coarse.stop.value()) == self.tight.stop.value()
             && self.tight.deck_sha256 != self.coarse.deck_sha256
             && [&self.coarse, &self.tight].iter().all(|s| {
-                s.stop.valid(code)
+                s.stop.valid(code.stop_kind(Mode::Stress), s.residual)
                     && s.steps > 0
                     && s.energy_ha.is_finite()
                     && s.stress_gpa.iter().flatten().all(|v| v.is_finite())
@@ -321,28 +392,20 @@ impl Rivals {
                 .steps
                 .last()
                 .ok_or_else(|| format!("{quantity} unmeasured: no converged SCF steps"))?;
+            let stop = job.code.stop_kind(Mode::Stress).request(stop);
+            let residual = stop.confirmation(run, observable)?;
             Ok(Sample {
-                stop: match job.code {
-                    Rival::Qe => Stop::Energy { stop_ha: stop },
-                    Rival::Abinit => {
-                        let residual = super::rival::confirmed_residual(&run.stdout, stop)
-                            .ok_or_else(|| {
-                                format!(
-                                    "{quantity} unmeasured: ABINIT did not confirm tolvrs {stop:e}"
-                                )
-                            })?;
-                        Stop::Residual {
-                            tolvrs: stop,
-                            residual,
-                        }
-                    }
-                },
+                stop,
+                residual,
                 steps: run.steps.len(),
                 energy_ha: last.free_energy_ha,
                 stress_gpa,
                 resolution_gpa,
                 moments: job.code.adapter().moments(&run.stdout).unwrap_or_default(),
-                deck_sha256: sha256(self.input_text(job, jth, stop, Mode::Stress)?.as_bytes()),
+                deck_sha256: sha256(
+                    self.input_text(job, jth, stop.value(), Mode::Stress)?
+                        .as_bytes(),
+                ),
                 output_sha256: sha256(run.stdout.as_bytes()),
             })
         };
@@ -378,7 +441,8 @@ impl Rivals {
         observable: Observable,
         execution: (Clocks, Duration),
     ) -> Result<Pair, String> {
-        let floor = job.code.pressure_floor(
+        let kind = job.code.stop_kind(Mode::Stress);
+        let floor = kind.floor(
             self.settings
                 .setup(job.code)
                 .stop_floor_ha
@@ -431,10 +495,7 @@ impl Rivals {
             };
         }
         if stops(coarse.sample.stop.value(), floor).nth(1).is_none() {
-            let unit = match job.code {
-                Rival::Abinit => " (tolvrs)",
-                Rival::Qe => " Ha",
-            };
+            let unit = kind.unit();
             let reason = format!(
                 "{quantity} unmeasured: no passing decade before the stop floor {floor:e}{unit}"
             );

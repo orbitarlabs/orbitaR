@@ -73,7 +73,7 @@ fn a_reference_still_drifting_through_the_six_tolvrs_decades_is_unmeasured() {
     }
     assert_eq!(
         stops[0], 1e-12,
-        "ABINIT's production residual example: https://docs.abinit.org/tutorial/paral_dfpt/"
+        "ABINIT accuracy level 6 sets tolvrs to 1.0d-12: https://docs.abinit.org/variables/basic/#accuracy"
     );
     assert_eq!(
         stops[6], 1e-18,

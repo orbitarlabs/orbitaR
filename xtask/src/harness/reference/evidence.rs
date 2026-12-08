@@ -1,8 +1,8 @@
-use super::{Measured, Tensor, component, pressure_from_tensor, printed_tensor, trace};
+use super::{Measured, Stop, Tensor, component, pressure_from_tensor, printed_tensor, trace};
 use crate::harness::{
     engine::ColdDir,
     reuse::sha256,
-    rival::{Job, Rival, Rivals, ScfProgress, printed_number},
+    rival::{Job, Mode, Rivals, ScfProgress, printed_number},
 };
 use serde_json::{Value, json};
 use std::{fs, io, path::Path};
@@ -24,10 +24,8 @@ fn read_output(path: &Path, optional: bool, errors: &mut Vec<String>) -> Option<
 
 #[derive(serde::Serialize)]
 struct RefusedSample {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    requested_stop_ha: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    requested_tolvrs: Option<f64>,
+    #[serde(flatten, serialize_with = "Stop::serialize_request")]
+    requested: Stop,
     step_cap: usize,
     #[serde(flatten)]
     progress: ScfProgress,
@@ -102,8 +100,7 @@ fn measurement(job: &Job, stop: f64, dir: &ColdDir) -> Value {
         .map(|(s, r)| (pressure_from_tensor(&s), trace(&r)))
         .or(printed_pressure);
     json!(RefusedSample {
-        requested_stop_ha: (job.code == Rival::Qe).then_some(stop),
-        requested_tolvrs: (job.code == Rival::Abinit).then_some(stop),
+        requested: job.code.stop_kind(Mode::Stress).request(stop),
         step_cap: job.step_cap(),
         progress,
         pressure_gpa: pressure.map(|p| p.0),

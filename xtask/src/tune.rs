@@ -314,28 +314,31 @@ fn write_reference(
     let hash = crate::harness::reuse::sha256(&input);
     let code_name = code.adapter().name();
     let dir = root.join("target/rival-references").join(code_name);
+    let start = code.stop_kind(Mode::Stress).start();
     let (job, stop, label) = match calibration_cutoff_ha {
         Some(c) => {
             let layout = code.calibration_layout(&cell.cell);
             let job = rivals.tune_job(code, &cell.cell, c, layout, &cell.jth_files)?;
             let label = format!("calibration-{c}");
-            (job, Ok(code.pressure_start(STOP_HA)), label)
+            (job, Ok(start.unwrap_or(STOP_HA)), label)
         }
         None => (
             rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?,
-            match code {
-                Rival::Abinit => Ok(crate::harness::reference::TOLVRS_START),
-                Rival::Qe => crate::harness::speed::start_stop(
-                    &cell.path,
-                    cell.cell.atoms(),
-                    rivals
-                        .settings
-                        .setup(code)
-                        .stop_floor_ha
-                        .unwrap_or_default(),
-                )
-                .map_err(failed),
-            },
+            start.map_or_else(
+                || {
+                    crate::harness::speed::start_stop(
+                        &cell.path,
+                        cell.cell.atoms(),
+                        rivals
+                            .settings
+                            .setup(code)
+                            .stop_floor_ha
+                            .unwrap_or_default(),
+                    )
+                    .map_err(failed)
+                },
+                Ok,
+            ),
             threads.to_string(),
         ),
     };

@@ -211,11 +211,7 @@ fn measure(
         if let Some(mixing) = mixing {
             job.mixing = mixing.to_vec();
         }
-        let stop = if mode == Mode::Stress {
-            code.pressure_start(STOP_HA)
-        } else {
-            STOP_HA
-        };
+        let stop = code.stop_kind(mode).start().unwrap_or(STOP_HA);
         let run = (rivals.run(&job, jth, stop, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
         let sample = (mode == Mode::Stress)
             .then(|| rivals.stress_sample(&job, jth, stop, &run, rivals.pressure_observable()));
@@ -280,9 +276,13 @@ fn measure(
         }
     };
     let mut at = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<(Ran, f64), String> {
+        let independent_energy = code.stop_kind(Mode::Stress).needs_energy_run();
         let mut ran = match settled((cell, "V₁"), cutoff_ha, Mode::Stress, state) {
-            Err(reason) if code == Rival::Abinit && state.is_some() => {
-                println!("rivals: abinit {name} at {cutoff_ha} Ha: {reason}");
+            Err(reason) if independent_energy && state.is_some() => {
+                println!(
+                    "rivals: {} {name} at {cutoff_ha} Ha: {reason}",
+                    code.adapter().name()
+                );
                 return Ok((
                     settled((cell, "V₁"), cutoff_ha, Mode::Energy, state)?,
                     f64::NAN,
@@ -321,14 +321,15 @@ fn measure(
             }
             Err(e) => return Err(e),
         };
-        let energy = match code {
-            Rival::Abinit => settled(
+        let energy = if independent_energy {
+            settled(
                 (cell, "V₁"),
                 cutoff_ha,
                 Mode::Energy,
                 ran.moments.as_deref(),
-            )?,
-            Rival::Qe => ran,
+            )?
+        } else {
+            ran
         };
         Ok((energy, p))
     };

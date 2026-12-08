@@ -144,10 +144,8 @@ pub(crate) fn key(
     ]);
     if stressed {
         let floor = claim.floor_ha.unwrap_or(0.0);
-        for stop in super::reference::stops(
-            job.code.pressure_start(reference),
-            job.code.pressure_floor(floor),
-        ) {
+        let kind = job.code.stop_kind(rival::Mode::Stress);
+        for stop in super::reference::stops(kind.start().unwrap_or(reference), kind.floor(floor)) {
             decks.insert(
                 super::reference::stress_deck(stop),
                 deck(job, stop, rival::Mode::Stress)?,

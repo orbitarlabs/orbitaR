@@ -107,9 +107,10 @@ impl Adapter for Qe {
                 );
             }
         }
+        let criterion = job.code.stop_kind(mode).criterion();
         let _ = writeln!(
             s,
-            "/\n&electrons\n  conv_thr = {:?}\n  electron_maxstep = {}\n  startingpot = 'atomic'\n  startingwfc = 'atomic+random'",
+            "/\n&electrons\n  {criterion} = {:?}\n  electron_maxstep = {}\n  startingpot = 'atomic'\n  startingwfc = 'atomic+random'",
             RY_PER_HA * stop_ha,
             job.step_cap()
         );
