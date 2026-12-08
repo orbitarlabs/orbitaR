@@ -57,6 +57,7 @@ fn repin(root: &Tree, path: &str, bytes: &str) {
 
 const STRESS_OUTPUT: &str = r#"
 abinit_stress() {
+    awk '/^tolvrs / {printf " At SCF step    1       nres2   =  %.2E < tolvrs=  %.2E =>converged.\n", $2/2, $2}' run.abi
     awk -v p="$1" 'BEGIN {
         print " Cartesian components of stress tensor (hartree/bohr^3)"
         for(i=1;i<=3;i++) printf "  sigma(%d %d)= %.17e  sigma(%d %d)= %.17e\n",i,i,-p/29421.015697,(i==3?2:3),(i==1?2:1),0
@@ -76,21 +77,29 @@ pub(crate) fn script(path: &std::path::Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn pressure_pair(cutoff: f64, p: f64) -> toml::Value {
+fn pressure_pair(code: &str, cutoff: f64, p: f64) -> toml::Value {
     let tensor = [[-p, 0., 0.], [0., -p, 0.], [0., 0., -p]];
     let zero = [[1e-15; 3]; 3];
     let sample = |stop, deck: &str| {
-        json!({
-            "stop_ha": stop, "steps": 4, "energy_ha": -2.0,
+        let mut sample = json!({
+            "steps": 4, "energy_ha": -2.0,
             "stress_gpa": tensor, "resolution_gpa": zero, "moments": [],
             "deck_sha256": deck.repeat(64), "output_sha256": "b".repeat(64),
-        })
+        });
+        if code == "abinit" {
+            sample["tolvrs"] = json!(stop);
+            sample["residual"] = json!(stop / 2.0);
+        } else {
+            sample["stop_ha"] = json!(stop);
+        }
+        sample
     };
+    let start = if code == "abinit" { 1e-12 } else { 1e-9 };
     toml::Value::try_from(json!({
         "cutoff_ha": cutoff,
         "pair": {
             "policy": 1, "budget_gpa": 0.0025,
-            "coarse": sample(1e-9,"a"), "tight": sample(1e-10,"c"),
+            "coarse": sample(start,"a"), "tight": sample(start/10.0,"c"),
             "pressure_change_gpa": 0.0, "max_component_change_gpa": 0.0,
         }
     }))
@@ -126,7 +135,7 @@ pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
                     && p.is_finite()
                     && dp.is_finite()
                 {
-                    pairs.push(pressure_pair(c, p));
+                    pairs.push(pressure_pair(name, c, p));
                     let trace = |p: f64| (p + p + p) / 3.0;
                     let high = *cp.get_or_insert(p + dp);
                     row[4] = trace(p).into();
@@ -134,7 +143,7 @@ pub(crate) fn with_layout_policies(root: &Tree, tuned: &str) -> String {
                 }
             }
             if let Some(p) = cp {
-                pairs.push(pressure_pair(high, p));
+                pairs.push(pressure_pair(name, high, p));
             }
             evidence.insert(path.clone(), toml::Value::Array(pairs));
         }
@@ -2402,7 +2411,7 @@ fn a_run_loses_exactly_when_its_lines_span_differs_from_its_own_clock_past_its_s
 #[test]
 fn a_live_rival_pressure_keeps_only_the_tighter_passing_pair() {
     let abinit = format!(
-        "{ABINIT}\nif grep -q 'optstress 1' run.abi; then\n h=$(sed -n 's/^toldfe //p' run.abi)\n p=$(awk -v h=$h 'BEGIN {{print (h>5e-10 ? 1 : 0)}}')\n abinit_stress $p\nfi"
+        "if grep -q '^tolvrs ' run.abi; then e=-8; grep -q '^toldfe ' run.abi && exit 9; else grep -q '^toldfe ' run.abi || exit 8; fi\n{ABINIT}\nif grep -q 'optstress 1' run.abi; then\n h=$(sed -n 's/^tolvrs //p' run.abi)\n p=$(awk -v h=$h 'BEGIN {{print (h>5e-13 ? 1 : 0)}}')\n abinit_stress $p\nfi"
     );
     let root = rivals_tree("pressure-live", INPUT, TUNED, PW, &abinit);
     write(
@@ -2417,14 +2426,13 @@ fn a_live_rival_pressure_keeps_only_the_tighter_passing_pair() {
         .find(|b| b["input"] == "b")
         .unwrap();
     let pair = &b["pressure_reference"];
+    assert_eq!(b["e_ref_ha"], -2.0);
+    assert_eq!(pair["tight"]["energy_ha"], -8.0);
     assert_eq!(b["p_ref_gpa"], json!(0.0), "{b}");
-    assert!(
-        pair["coarse"]["stop_ha"].as_f64().unwrap() < 5e-10,
-        "{pair}"
-    );
+    assert!(pair["coarse"]["tolvrs"].as_f64().unwrap() < 5e-13, "{pair}");
     assert_eq!(
-        pair["tight"]["stop_ha"].as_f64().unwrap(),
-        pair["coarse"]["stop_ha"].as_f64().unwrap() / 10.0
+        pair["tight"]["tolvrs"].as_f64().unwrap(),
+        pair["coarse"]["tolvrs"].as_f64().unwrap() / 10.0
     );
     assert_ne!(pair["coarse"]["deck_sha256"], pair["tight"]["deck_sha256"]);
 }
@@ -2433,6 +2441,18 @@ fn a_live_rival_pressure_keeps_only_the_tighter_passing_pair() {
 fn a_legacy_calibration_without_pressure_evidence_cannot_satisfy_the_bound() {
     uncertified_pressure("pressure-legacy", |frozen| {
         frozen.remove("pressure_references");
+    });
+}
+
+#[test]
+fn a_toldfe_pair_cannot_certify_an_abinit_pressure() {
+    uncertified_pair("legacy-toldfe-pair", |pair| {
+        for side in ["coarse", "tight"] {
+            let sample = pair[side].as_table_mut().unwrap();
+            let stop = sample.remove("tolvrs").unwrap();
+            sample.remove("residual");
+            sample.insert("stop_ha".into(), stop);
+        }
     });
 }
 
@@ -2491,8 +2511,8 @@ fn a_cutoff_pressure_pair_needs_a_converged_scf_step_in_each_run() {
 #[test]
 fn two_zero_stops_cannot_certify_a_cutoff_pressure() {
     uncertified_pair("pressure-zero-stops", |pair| {
-        pair["coarse"]["stop_ha"] = 0.0.into();
-        pair["tight"]["stop_ha"] = 0.0.into();
+        pair["coarse"]["tolvrs"] = 0.0.into();
+        pair["tight"]["tolvrs"] = 0.0.into();
     });
 }
 
@@ -2520,7 +2540,8 @@ fn a_zero_drift_budget_cannot_certify_a_cutoff_pressure() {
 }
 
 #[test]
-fn a_claim_with_a_missing_reference_tensor_keeps_both_stops_beside_the_attempt_record() {
+fn a_claim_with_a_missing_initial_reference_tensor_keeps_the_attempted_stop_beside_the_attempt_record()
+ {
     let tuned = TUNED.replace("benchmarks/1_a/input.toml", "benchmarks/9_c/c.toml");
     let root = rivals_tree("claim-refusal-evidence", INPUT, &tuned, PW, ABINIT);
     write(&root, "benchmarks/9_c/c.toml", INPUT);
@@ -2533,7 +2554,7 @@ fn a_claim_with_a_missing_reference_tensor_keeps_both_stops_beside_the_attempt_r
     let events = b["refused_pairs"].as_array().unwrap();
     assert_eq!(events.len(), 1);
     let runs = events[0]["samples"].as_array().unwrap();
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 1);
     for run in runs {
         let output = run["output_dir"].as_str().unwrap();
         assert!(why.contains(output), "{why}");
@@ -2551,7 +2572,7 @@ fn a_claim_with_a_missing_reference_tensor_keeps_both_stops_beside_the_attempt_r
 fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
     let tuned = TUNED.replace("benchmarks/1_a/input.toml", "benchmarks/9_c/c.toml");
     let abinit = format!(
-        "{ABINIT}\nabinit_stress 0\nif awk '/^optstress/ {{s=$2}} /^toldfe/ {{h=$2}} END {{exit !(s==1 && h<5e-10)}}' run.abi; then echo 'check stopped early' >&2; exit 7; fi"
+        "{ABINIT}\nabinit_stress 0\nif awk '/^optstress/ {{s=$2}} /^tolvrs/ {{h=$2}} END {{exit !(s==1 && h<5e-13)}}' run.abi; then echo 'check stopped early' >&2; exit 7; fi"
     );
     let root = rivals_tree("claim-failed-check", INPUT, &tuned, PW, &abinit);
     write(&root, "benchmarks/9_c/c.toml", INPUT);
@@ -2567,7 +2588,7 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
     );
     let samples = events[0]["samples"].as_array().unwrap();
     assert_eq!(samples.len(), 2);
-    assert_eq!(samples[0]["requested_stop_ha"], 3.674932217565499e-9);
-    assert_eq!(samples[1]["requested_stop_ha"], 3.674932217565499e-9 / 10.0);
+    assert_eq!(samples[0]["requested_tolvrs"], 1e-12);
+    assert_eq!(samples[1]["requested_tolvrs"], 1e-12 / 10.0);
     assert_ne!(samples[0]["output_dir"], samples[1]["output_dir"]);
 }

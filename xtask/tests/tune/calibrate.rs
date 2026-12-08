@@ -14,7 +14,7 @@ fn calibrate_freezes_the_lowest_cutoff_from_which_every_higher_rung_meets_the_ta
          p=10; case $c in 20.0) v1 && e=-3.9;; 30.0) p=12;; esac\n{PW}\nqe_stress $p"
     );
     let abinit = format!(
-        "{V1_ABINIT}\nif v1; then grep -q 'optstress 1' run.abi || exit 9; else grep -q 'optstress 0' run.abi || exit 8; fi\n\
+        "{V1_ABINIT}\nif grep -q '^tolvrs ' run.abi; then v1 && grep -q 'optstress 1' run.abi || exit 9; else grep -q '^toldfe ' run.abi && grep -q 'optstress 0' run.abi || exit 8; fi\n\
          case $(sed -n 's/^ecut //p' run.abi) in 6.0) v1 && e=-1.9;; 8.0) exit 1;; esac\n{ABINIT}\n\
          abinit_stress 1"
     );
@@ -766,15 +766,16 @@ fn a_spin_cell_whose_converged_run_prints_no_moment_fails_by_name() {
 #[test]
 fn pressure_references_require_a_passing_decade_above_the_floor() {
     let abinit = format!(
-        "t=0.01\n{ABINIT}\nh=$(sed -n 's/^toldfe //p' run.abi)\np=$(awk -v h=$h 'BEGIN {{print (h>5e-10 ? 1.0 : 1.01)}}')\nabinit_stress $p"
+        "t=0.01\n{ABINIT}\nh=$(sed -n 's/^tolvrs //p' run.abi)\np=$(awk -v h=$h 'BEGIN {{print (h>5e-13 ? 1.0 : 1.01)}}')\nabinit_stress $p"
     );
-    for (floor, passes) in [(1e-10, false), (1e-11, true)] {
-        let root = rivals_tree("pressure-decade", INPUT, TUNED, PW, &abinit);
-        crate::write(
-            &root,
-            "benchmarks/RIVALS.toml",
-            &RIVALS.replace("[abinit]", &format!("[abinit]\nstop_floor_ha = {floor:?}")),
-        );
+    for passes in [false, true] {
+        let printed = if passes {
+            abinit.clone()
+        } else {
+            abinit.replace("(h>5e-13 ? 1.0 : 1.01)", "log(h)")
+        };
+        let root = rivals_tree("pressure-decade", INPUT, TUNED, PW, &printed);
+        crate::write(&root, "benchmarks/RIVALS.toml", RIVALS);
         let env = Env {
             rivals: Some(root.join("rivals")),
             ..crate::env(false)
@@ -801,8 +802,8 @@ fn pressure_references_require_a_passing_decade_above_the_floor() {
         assert_eq!(proofs.len(), 5);
         for rung in proofs {
             let pair = &rung["pair"];
-            assert_eq!(pair["coarse"]["stop_ha"].as_float(), Some(1e-10));
-            assert_eq!(pair["tight"]["stop_ha"].as_float(), Some(1e-10 / 10.0));
+            assert_eq!(pair["coarse"]["tolvrs"].as_float(), Some(1e-13));
+            assert_eq!(pair["tight"]["tolvrs"].as_float(), Some(1e-13 / 10.0));
             let allowance = pair["budget_gpa"].as_float().unwrap();
             assert_eq!(
                 2.0 * allowance + allowance + allowance,
@@ -816,7 +817,7 @@ fn pressure_references_require_a_passing_decade_above_the_floor() {
 #[test]
 fn a_rung_that_exhausts_its_pressure_pairs_keeps_its_converged_energy() {
     let abinit = format!(
-        "{ABINIT}\np=$(awk '/^ecut / {{c=$2}} /^toldfe / {{h=$2}} END {{print (c==6 && h>5e-10 ? 1 : 0)}}' run.abi)\nabinit_stress $p"
+        "{ABINIT}\np=$(awk '/^ecut / {{c=$2}} /^tolvrs / {{h=$2}} END {{print (c==6 && h>0 ? log(h) : 0)}}' run.abi)\nabinit_stress $p"
     );
     let root = rivals_tree("pressure-rung-floor", INPUT, TUNED, PW, &abinit);
     crate::write(
@@ -837,9 +838,22 @@ fn a_rung_that_exhausts_its_pressure_pairs_keeps_its_converged_energy() {
 }
 
 #[test]
+fn a_failed_first_residual_run_preserves_the_rungs_toldfe_energy() {
+    let abinit = format!(
+        "if grep -q '^tolvrs ' run.abi && grep -qx 'ecut 6.0' run.abi; then exit 4; fi\n{V1_ABINIT}\nif v1 && grep -qx 'ecut 6.0' run.abi; then e=-1.875; fi\n{ABINIT}\nabinit_stress 0"
+    );
+    let root = rivals_tree("independent-rung-energy", INPUT, TUNED, PW, &abinit);
+    let (findings, table) = calibrate_abinit(&root, &[]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let row = &table["abinit"]["calibration"]["benchmarks/1_a/input.toml"][0];
+    assert_eq!(row[3].as_float(), Some(0.125));
+    assert!(row[4].as_float().unwrap().is_nan());
+}
+
+#[test]
 fn a_reference_refuses_a_magnetic_moment_that_only_matches_in_one_direction() {
     let abinit = format!(
-        "t=0.01\n{ABINIT}\nabinit_stress 0\nm=$(awk '/^toldfe / {{print ($2>5e-10 ? 1 : 3)}}' run.abi)\n{ABINIT_MOMENT}"
+        "t=0.01\n{ABINIT}\nabinit_stress 0\nm=$(awk '/^tolvrs / {{print ($2>5e-13 ? 1 : 3)}}' run.abi)\n{ABINIT_MOMENT}"
     );
     let root = rivals_tree("reference-changed-moment", &spin_si(), TUNED, PW, &abinit);
     let env = Env {

@@ -54,11 +54,11 @@ fn replay(root: &Tree, code: &str) -> (Vec<String>, Value) {
     (findings, row)
 }
 
-const ABINIT_OUTPUT: &str = r#"h=$(sed -n 's/^toldfe //p' run.abi)
-if awk -v h="$h" 'BEGIN {exit !(h>5e-10)}'; then
+const ABINIT_OUTPUT: &str = r#"h=$(sed -n 's/^tolvrs //p' run.abi)
+if awk -v h="$h" 'BEGIN {exit !(h>5e-13)}'; then
 cat <<'OUT'
  ETOT 16  -15.582285883357     2.34E-10 4.58E-13 2.38E-11 1.999
- At SCF step   16, etot is converged :
+ At SCF step   31       nres2   =  6.14E-13 < tolvrs=  1.00E-12 =>converged.
  Integrated electronic and magnetization densities in atomic spheres:
  ---------------------------------------------------------------------
  Radius=ratsph(iatom), smearing ratsm=  0.0000. Diff(up-dn)=approximate z local magnetic moment.
@@ -144,76 +144,82 @@ fn a_refused_decade_keeps_each_rivals_printed_values_and_cold_files_in_its_findi
         let evidence = root.join("target/rival-evidence");
         assert_eq!(fs::read_dir(evidence.join("runs")).unwrap().count(), 2);
         for (i, sample) in samples.iter().enumerate() {
-            assert_eq!(sample["requested_stop_ha"], [1e-9, 1e-10][i]);
+            if code == "abinit" {
+                assert_eq!(sample["requested_tolvrs"], [1e-12, 1e-13][i]);
+                assert_eq!(sample["residual"], [json!(6.14e-13), Value::Null][i]);
+            } else {
+                assert_eq!(sample["requested_stop_ha"], [1e-9, 1e-10][i]);
+            }
             assert_eq!(sample["step_cap"], 37);
-            let (iteration, delta, accuracy, message, total, site, values, rounding) =
-                match (code, i) {
-                    ("abinit", 0) => (
-                        16,
-                        json!(2.34e-10),
-                        Value::Null,
-                        "At SCF step   16, etot is converged :",
-                        1.999162,
-                        1.417397,
-                        [
-                            [0.00306773121, -3.90071607e-5, -9.49328064e-6],
-                            [-3.90071607e-5, 0.00317660644, 5.2357457e-5],
-                            [-9.49328064e-6, 5.2357457e-5, 0.00312731994],
-                        ],
-                        [
-                            [5e-12, 5e-14, 5e-15],
-                            [5e-14, 5e-12, 5e-14],
-                            [5e-15, 5e-14, 5e-12],
-                        ],
-                    ),
-                    ("abinit", 1) => (
-                        18,
-                        json!(-7.21e-11),
-                        Value::Null,
-                        "At SCF step   18, etot is converged :",
-                        1.999133,
-                        1.407731,
-                        [
-                            [0.00316525008, -2.96874168e-5, -8.97269628e-6],
-                            [-2.96874168e-5, 0.00317471573, 5.82064814e-5],
-                            [-8.97269628e-6, 5.82064814e-5, 0.00311797202],
-                        ],
-                        [
-                            [5e-12, 5e-14, 5e-15],
-                            [5e-14, 5e-12, 5e-14],
-                            [5e-15, 5e-14, 5e-12],
-                        ],
-                    ),
-                    ("qe", 0) => (
-                        10,
-                        Value::Null,
-                        json!(3e-09),
-                        "convergence has been achieved in  10 iterations",
-                        2.0,
-                        1.9359,
-                        [
-                            [-0.00797601, 0.00028893, 0.00011273],
-                            [0.00028893, -0.00849197, -0.00038076],
-                            [0.00011273, -0.00038076, -0.00806304],
-                        ],
-                        [[5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9]],
-                    ),
-                    ("qe", 1) => (
-                        10,
-                        Value::Null,
-                        json!(2.2e-09),
-                        "convergence has been achieved in  10 iterations",
-                        2.0,
-                        1.9405,
-                        [
-                            [-0.00805236, 0.00023799, 0.00010118],
-                            [0.00023799, -0.00840074, -0.00039202],
-                            [0.00010118, -0.00039202, -0.00796315],
-                        ],
-                        [[5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9]],
-                    ),
-                    _ => unreachable!(),
-                };
+            let (iteration, delta, accuracy, message, total, site, values, rounding) = match (
+                code, i,
+            ) {
+                ("abinit", 0) => (
+                    16,
+                    json!(2.34e-10),
+                    Value::Null,
+                    "At SCF step   31       nres2   =  6.14E-13 < tolvrs=  1.00E-12 =>converged.",
+                    1.999162,
+                    1.417397,
+                    [
+                        [0.00306773121, -3.90071607e-5, -9.49328064e-6],
+                        [-3.90071607e-5, 0.00317660644, 5.2357457e-5],
+                        [-9.49328064e-6, 5.2357457e-5, 0.00312731994],
+                    ],
+                    [
+                        [5e-12, 5e-14, 5e-15],
+                        [5e-14, 5e-12, 5e-14],
+                        [5e-15, 5e-14, 5e-12],
+                    ],
+                ),
+                ("abinit", 1) => (
+                    18,
+                    json!(-7.21e-11),
+                    Value::Null,
+                    "At SCF step   18, etot is converged :",
+                    1.999133,
+                    1.407731,
+                    [
+                        [0.00316525008, -2.96874168e-5, -8.97269628e-6],
+                        [-2.96874168e-5, 0.00317471573, 5.82064814e-5],
+                        [-8.97269628e-6, 5.82064814e-5, 0.00311797202],
+                    ],
+                    [
+                        [5e-12, 5e-14, 5e-15],
+                        [5e-14, 5e-12, 5e-14],
+                        [5e-15, 5e-14, 5e-12],
+                    ],
+                ),
+                ("qe", 0) => (
+                    10,
+                    Value::Null,
+                    json!(3e-09),
+                    "convergence has been achieved in  10 iterations",
+                    2.0,
+                    1.9359,
+                    [
+                        [-0.00797601, 0.00028893, 0.00011273],
+                        [0.00028893, -0.00849197, -0.00038076],
+                        [0.00011273, -0.00038076, -0.00806304],
+                    ],
+                    [[5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9]],
+                ),
+                ("qe", 1) => (
+                    10,
+                    Value::Null,
+                    json!(2.2e-09),
+                    "convergence has been achieved in  10 iterations",
+                    2.0,
+                    1.9405,
+                    [
+                        [-0.00805236, 0.00023799, 0.00010118],
+                        [0.00023799, -0.00840074, -0.00039202],
+                        [0.00010118, -0.00039202, -0.00796315],
+                    ],
+                    [[5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9], [5e-9, 5e-9, 5e-9]],
+                ),
+                _ => unreachable!(),
+            };
             assert_eq!(sample["last_iteration"], iteration);
             assert_eq!(sample["last_energy_change_ha"], delta);
             assert_eq!(sample["estimated_accuracy_ha"], accuracy);
@@ -344,8 +350,8 @@ fn an_immediate_pass_keeps_only_the_existing_certificate() {
     assert_eq!(pair["budget_gpa"], 0.1 * 0.1 / 4.0);
     assert_eq!(pair["pressure_change_gpa"], 0.0);
     assert_eq!(pair["max_component_change_gpa"], 0.0);
-    let coarse = pair["coarse"]["stop_ha"].as_f64().unwrap();
-    assert_eq!(pair["tight"]["stop_ha"], coarse / 10.0);
+    let coarse = pair["coarse"]["tolvrs"].as_f64().unwrap();
+    assert_eq!(pair["tight"]["tolvrs"], coarse / 10.0);
     assert_ne!(pair["coarse"]["deck_sha256"], pair["tight"]["deck_sha256"]);
     for s in [&pair["coarse"], &pair["tight"]] {
         assert_eq!(s["steps"], 1);
@@ -359,7 +365,7 @@ fn an_immediate_pass_keeps_only_the_existing_certificate() {
         assert_eq!(
             keys(s),
             fields(
-                "stop_ha steps energy_ha stress_gpa resolution_gpa moments deck_sha256 output_sha256"
+                "tolvrs residual steps energy_ha stress_gpa resolution_gpa moments deck_sha256 output_sha256"
             )
         );
     }
@@ -374,7 +380,7 @@ fn an_immediate_pass_keeps_only_the_existing_certificate() {
 #[test]
 fn a_tighter_process_failure_keeps_the_partial_run_with_its_coarse_partner() {
     let shell = r#"abinit_stress 0
-if awk '/^toldfe / {exit !($2<5e-10)}' run.abi; then echo 'aborted SCF' >&2; exit 7; fi"#;
+if awk '/^tolvrs / {exit !($2<5e-13)}' run.abi; then echo 'aborted SCF' >&2; exit 7; fi"#;
     let root = fixture("partial-evidence", shell, "");
     let (findings, row) = replay(&root, "abinit");
     assert!(crate::has(&findings, "aborted SCF"));
@@ -382,15 +388,15 @@ if awk '/^toldfe / {exit !($2<5e-10)}' run.abi; then echo 'aborted SCF' >&2; exi
     assert_eq!(events.len(), 1);
     let runs = events[0]["samples"].as_array().unwrap();
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0]["requested_stop_ha"], 1e-9);
-    assert_eq!(runs[1]["requested_stop_ha"], 1e-10);
+    assert_eq!(runs[0]["requested_tolvrs"], 1e-12);
+    assert_eq!(runs[1]["requested_tolvrs"], 1e-13);
     assert!(runs[1]["total_moment_mu_b"].is_null());
     assert!(runs[1]["site_moments_mu_b"].is_null());
 }
 
 #[test]
 fn a_failed_high_cutoff_keeps_lower_pairs_without_certifying_or_freezing_them() {
-    let shell = r#"p=$(awk '/^ecut / {c=$2} /^toldfe / {h=$2} END {print (c==20 && h<5e-10 ? 1 : 0)}' run.abi)
+    let shell = r#"p=$(awk '/^ecut / {c=$2} /^tolvrs / {h=$2} END {print (c==20 && h>0 ? log(h) : 0)}' run.abi)
 abinit_stress "$p""#;
     let root = fixture("unanchored-ladder", shell, "");
     let tuned = root.join("benchmarks/TUNED.toml");
@@ -409,7 +415,7 @@ abinit_stress "$p""#;
     for (rung, cutoff) in pairs.iter().zip([6., 8., 10., 12.]) {
         assert_eq!(rung["cutoff_ha"], cutoff);
         assert_eq!(rung["pressure_unmeasured"], row["pressure_unmeasured"]);
-        assert_eq!(rung["pair"]["tight"]["stop_ha"], 1e-10);
+        assert_eq!(rung["pair"]["tight"]["tolvrs"], 1e-13);
     }
     assert_eq!(row["refused_pairs"][0]["cutoff_ha"], 20.0);
     assert_eq!(fs::read(tuned).unwrap(), before);
@@ -417,7 +423,7 @@ abinit_stress "$p""#;
         fs::read_dir(root.join("target/rival-evidence/runs"))
             .unwrap()
             .count(),
-        2
+        7
     );
 }
 
@@ -441,7 +447,7 @@ fn a_successful_calibration_writes_its_pairs_only_to_the_tuning_record() {
 
 #[test]
 fn a_failed_compressed_energy_run_keeps_the_certified_pressure_at_the_original_volume() {
-    let shell = "if grep -q '^optstress 0$' run.abi; then echo 'compressed energy failed' >&2; exit 7; fi\nabinit_stress 0";
+    let shell = "if ! grep -qx '  0.0 5.0 5.0' run.abi; then echo 'compressed energy failed' >&2; exit 7; fi\nabinit_stress 0";
     let root = fixture("compressed-energy-failure", shell, "");
     let findings = xtask::run(&["rivals", "calibrate", "abinit"], &root, &env(&root));
     assert!(
@@ -458,7 +464,7 @@ fn a_failed_compressed_energy_run_keeps_the_certified_pressure_at_the_original_v
 
 #[test]
 fn passing_after_drift_keeps_only_the_runs_in_the_refused_pair() {
-    let shell = r#"p=$(awk '/^toldfe / {print ($2 > 5e-10 ? 1 : 0)}' run.abi)
+    let shell = r#"p=$(awk '/^tolvrs / {print ($2 > 5e-13 ? 1 : 0)}' run.abi)
 abinit_stress "$p""#;
     let root = fixture("later-pass", shell, "");
     write(&root, "benchmarks/RIVALS.toml", RIVALS);
@@ -472,8 +478,8 @@ abinit_stress "$p""#;
     let pairs = row["refused_pairs"].as_array().unwrap();
     assert_eq!(pairs.len(), 1);
     assert_eq!(
-        pairs[0]["samples"][1]["requested_stop_ha"],
-        row["pressure_reference"]["coarse"]["stop_ha"]
+        pairs[0]["samples"][1]["requested_tolvrs"],
+        row["pressure_reference"]["coarse"]["tolvrs"]
     );
     assert_eq!(
         fs::read_dir(root.join("target/rival-evidence/runs"))

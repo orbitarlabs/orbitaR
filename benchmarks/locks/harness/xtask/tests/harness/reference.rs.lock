@@ -1,3 +1,3 @@
-sha256 = "9f717e992c61d328f8d6e874499d449f3de66c600e7bc86b47c8d9ad359ef293"
-reviewer = "claude-review-77-0dc24db"
-reason = "Retain the evidence for refused rival references and record lower calibration rungs as unmeasured for scoring when their high-cutoff reference fails. This diagnostics change preserves scoring, budgets, tolerances and cutoffs."
+sha256 = "f3b188be0648875f7af9d70e153f77085eb4d2f8a9e54aace03457fbdd3a2a0e"
+reviewer = "PENDING"
+reason = "ABINIT pressure and stress references use confirmed tolvrs decades and the existing drift budgets. ABINIT energy and timed stops and QE references retain their rules."

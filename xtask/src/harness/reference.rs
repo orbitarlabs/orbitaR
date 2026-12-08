@@ -14,6 +14,51 @@ use std::time::Duration;
 const REFERENCE_DRIFT_SHARE: f64 = 0.1;
 pub(crate) const MAX_PAIRS: usize = 6;
 const POLICY: u32 = 1;
+pub(crate) const TOLVRS_START: f64 = 1e-12;
+const TOLVRS_FLOOR: f64 = 1e-18;
+
+impl Rival {
+    pub(crate) fn pressure_start(self, energy_stop: f64) -> f64 {
+        match self {
+            Self::Abinit => TOLVRS_START,
+            Self::Qe => energy_stop,
+        }
+    }
+
+    pub(crate) fn pressure_floor(self, energy_floor: f64) -> f64 {
+        match self {
+            Self::Abinit => TOLVRS_FLOOR,
+            Self::Qe => energy_floor,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Stop {
+    Residual { tolvrs: f64, residual: f64 },
+    Energy { stop_ha: f64 },
+}
+
+impl Stop {
+    fn value(self) -> f64 {
+        match self {
+            Self::Residual { tolvrs, .. } => tolvrs,
+            Self::Energy { stop_ha } => stop_ha,
+        }
+    }
+
+    fn valid(self, code: Rival) -> bool {
+        match (code, self) {
+            (Rival::Abinit, Self::Residual { tolvrs, residual }) => {
+                stops(TOLVRS_START, TOLVRS_FLOOR).any(|stop| stop == tolvrs)
+                    && (0.0..=tolvrs).contains(&residual)
+            }
+            (Rival::Qe, Self::Energy { .. }) => true,
+            _ => false,
+        }
+    }
+}
 
 pub(crate) fn pressure_score(live_gap: f64, cutoff_residual: f64) -> f64 {
     2.0 * live_gap + cutoff_residual
@@ -35,16 +80,6 @@ pub(crate) fn stress_deck(stop: f64) -> String {
     format!("stress_{stop:e}")
 }
 
-fn supplied_check<T>(coarse_stop: f64, (actual, run): (f64, T)) -> Result<T, String> {
-    let expected = speed::tighter_stop(coarse_stop);
-    if actual != expected {
-        return Err(format!(
-            "the supplied check ran at {actual:e} Ha, expected {expected:e} Ha"
-        ));
-    }
-    Ok(run)
-}
-
 pub(crate) struct Measured {
     sample: Sample,
     files: std::rc::Rc<super::engine::ColdDir>,
@@ -54,7 +89,8 @@ type Tensor = [[f64; 3]; 3];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Sample {
-    pub(crate) stop_ha: f64,
+    #[serde(flatten)]
+    stop: Stop,
     steps: usize,
     energy_ha: f64,
     stress_gpa: Tensor,
@@ -108,14 +144,15 @@ impl Pair {
         }
     }
 
-    fn decade(&self) -> bool {
+    fn decade(&self, code: Rival) -> bool {
         self.policy == POLICY
             && self.budget_gpa.is_finite()
-            && self.tight.stop_ha > 0.0
-            && supplied_check(self.coarse.stop_ha, (self.tight.stop_ha, &self.tight)).is_ok()
+            && self.tight.stop.value() > 0.0
+            && speed::tighter_stop(self.coarse.stop.value()) == self.tight.stop.value()
             && self.tight.deck_sha256 != self.coarse.deck_sha256
             && [&self.coarse, &self.tight].iter().all(|s| {
-                s.steps > 0
+                s.stop.valid(code)
+                    && s.steps > 0
                     && s.energy_ha.is_finite()
                     && s.stress_gpa.iter().flatten().all(|v| v.is_finite())
                     && s.resolution_gpa
@@ -131,11 +168,11 @@ impl Pair {
     pub(crate) fn uses_decks(&self, decks: &std::collections::BTreeMap<String, String>) -> bool {
         [&self.coarse, &self.tight]
             .iter()
-            .all(|sample| decks.get(&stress_deck(sample.stop_ha)) == Some(&sample.deck_sha256))
+            .all(|sample| decks.get(&stress_deck(sample.stop.value())) == Some(&sample.deck_sha256))
     }
 
-    fn stress_converged(&self) -> bool {
-        self.decade()
+    fn stress_converged(&self, code: Rival) -> bool {
+        self.decade(code)
             && (0..3).all(|i| {
                 (0..3).all(|j| {
                     let drift = (self.coarse.stress_gpa[i][j] - self.tight.stress_gpa[i][j]).abs();
@@ -145,10 +182,10 @@ impl Pair {
             })
     }
 
-    pub(crate) fn pressure(&self, budget: f64) -> Option<f64> {
+    pub(crate) fn pressure(&self, code: Rival, budget: f64) -> Option<f64> {
         let error = trace(&self.coarse.resolution_gpa) + trace(&self.tight.resolution_gpa);
         let drift = (self.coarse.pressure() - self.tight.pressure()).abs();
-        (self.decade() && drift + error <= budget.min(self.budget_gpa))
+        (self.decade(code) && drift + error <= budget.min(self.budget_gpa))
             .then(|| self.tight.pressure())
     }
 }
@@ -285,7 +322,21 @@ impl Rivals {
                 .last()
                 .ok_or_else(|| format!("{quantity} unmeasured: no converged SCF steps"))?;
             Ok(Sample {
-                stop_ha: stop,
+                stop: match job.code {
+                    Rival::Qe => Stop::Energy { stop_ha: stop },
+                    Rival::Abinit => {
+                        let residual = super::rival::confirmed_residual(&run.stdout, stop)
+                            .ok_or_else(|| {
+                                format!(
+                                    "{quantity} unmeasured: ABINIT did not confirm tolvrs {stop:e}"
+                                )
+                            })?;
+                        Stop::Residual {
+                            tolvrs: stop,
+                            residual,
+                        }
+                    }
+                },
                 steps: run.steps.len(),
                 energy_ha: last.free_energy_ha,
                 stress_gpa,
@@ -304,51 +355,53 @@ impl Rivals {
         }
     }
 
+    pub(crate) fn measure_reference(
+        &self,
+        job: &Job,
+        jth: &[(String, Vec<u8>)],
+        stop: f64,
+        observable: Observable,
+        execution: (Clocks, Duration),
+    ) -> Result<Pair, String> {
+        let run = self
+            .run(job, jth, stop, Mode::Stress, execution.0, execution.1)
+            .map_err(why)?;
+        let coarse = self.stress_sample(job, jth, stop, &run, observable)?;
+        self.checked_reference(job, jth, coarse, observable, execution)
+    }
+
     pub(crate) fn checked_reference(
         &self,
         job: &Job,
         jth: &[(String, Vec<u8>)],
         mut coarse: Measured,
-        mut first: Option<(f64, &Run)>,
         observable: Observable,
         execution: (Clocks, Duration),
     ) -> Result<Pair, String> {
-        let floor = self.settings.setup(job.code).stop_floor_ha.unwrap_or(0.0);
+        let floor = job.code.pressure_floor(
+            self.settings
+                .setup(job.code)
+                .stop_floor_ha
+                .unwrap_or_default(),
+        );
         let (clocks, timeout) = execution;
         let budget = observable.budget();
         let quantity = observable.name();
         let state = coarse.sample.moments.clone();
         let mut tried = false;
-        for stop in stops(coarse.sample.stop_ha, floor).skip(1) {
+        for stop in stops(coarse.sample.stop.value(), floor).skip(1) {
             tried = true;
-            let run;
-            let next = match first.take() {
-                Some((actual, supplied)) => {
-                    supplied_check(coarse.sample.stop_ha, (actual, supplied)).map_err(|reason| {
-                        let reason = format!("{quantity} unmeasured: {reason}");
-                        let mut runs = vec![(coarse.sample.stop_ha, coarse.files.as_ref())];
-                        if let Some(files) = &supplied.files {
-                            runs.push((actual, files));
-                        }
-                        self.refused(job, &runs, &reason);
-                        reason
-                    })?
-                }
-                None => {
-                    let start = self.refusals.borrow().len();
-                    run = self
-                        .run(job, jth, stop, Mode::Stress, clocks, timeout)
-                        .map_err(why)
-                        .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
-                    &run
-                }
-            };
+            let start = self.refusals.borrow().len();
+            let next = self
+                .run(job, jth, stop, Mode::Stress, clocks, timeout)
+                .map_err(why)
+                .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
             let start = self.refusals.borrow().len();
             let tight = self
-                .stress_sample(job, jth, stop, next, observable)
+                .stress_sample(job, jth, stop, &next, observable)
                 .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
             let runs = [
-                (coarse.sample.stop_ha, coarse.files.as_ref()),
+                (coarse.sample.stop.value(), coarse.files.as_ref()),
                 (stop, tight.files.as_ref()),
             ];
             if !job.cell.same_state(Some(&tight.sample.moments), &state)
@@ -361,8 +414,8 @@ impl Rivals {
             }
             let pair = Pair::new(coarse.sample, tight.sample, budget);
             let passes = match observable {
-                Observable::Pressure { .. } => pair.pressure(budget).is_some(),
-                Observable::Stress { .. } => pair.stress_converged(),
+                Observable::Pressure { .. } => pair.pressure(job.code, budget).is_some(),
+                Observable::Stress { .. } => pair.stress_converged(job.code),
             };
             if passes {
                 return Ok(pair);
@@ -377,12 +430,16 @@ impl Rivals {
                 files: tight.files,
             };
         }
-        if stops(coarse.sample.stop_ha, floor).nth(1).is_none() {
+        if stops(coarse.sample.stop.value(), floor).nth(1).is_none() {
+            let unit = match job.code {
+                Rival::Abinit => " (tolvrs)",
+                Rival::Qe => " Ha",
+            };
             let reason = format!(
-                "{quantity} unmeasured: no passing decade before the stop floor {floor:e} Ha"
+                "{quantity} unmeasured: no passing decade before the stop floor {floor:e}{unit}"
             );
             if !tried {
-                self.refused(job, &[(coarse.sample.stop_ha, &coarse.files)], &reason);
+                self.refused(job, &[(coarse.sample.stop.value(), &coarse.files)], &reason);
             }
             return Err(reason);
         }

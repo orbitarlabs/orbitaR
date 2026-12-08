@@ -131,22 +131,23 @@ pub(crate) fn key(
             .input_text(job, b.datasets, stop, mode)
             .map(|text| sha256(text.as_bytes()))
     };
-    let mode = if stressed {
-        rival::Mode::Stress
-    } else {
-        rival::Mode::Energy
-    };
     let mut decks = BTreeMap::from([
         ("timed".to_owned(), deck(job, timed, rival::Mode::Energy)?),
-        ("reference".to_owned(), deck(job, reference, mode)?),
+        (
+            "reference".to_owned(),
+            deck(job, reference, rival::Mode::Energy)?,
+        ),
         (
             "check".to_owned(),
-            deck(job, speed::tighter_stop(reference), mode)?,
+            deck(job, speed::tighter_stop(reference), rival::Mode::Energy)?,
         ),
     ]);
     if stressed {
         let floor = claim.floor_ha.unwrap_or(0.0);
-        for stop in super::reference::stops(reference, floor) {
+        for stop in super::reference::stops(
+            job.code.pressure_start(reference),
+            job.code.pressure_floor(floor),
+        ) {
             decks.insert(
                 super::reference::stress_deck(stop),
                 deck(job, stop, rival::Mode::Stress)?,
@@ -610,7 +611,10 @@ fn matched(
                     .pressure_reference
                     .as_ref()
                     .filter(|p| p.uses_decks(&wanted.decks))
-                    .and_then(|p| p.pressure(wanted.pressure_budget_gpa?))
+                    .and_then(|p| match want.code {
+                        Code::Rival(code) => p.pressure(code, wanted.pressure_budget_gpa?),
+                        Code::Orbitar => None,
+                    })
                     .zip(block.p_ref_gpa)
                     .is_some_and(|(a, b)| a == b),
             "it holds no reference pressure",

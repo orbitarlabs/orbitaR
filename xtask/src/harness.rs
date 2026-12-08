@@ -1541,7 +1541,6 @@ impl Session {
             Some(speed) => {
                 let pressures: RefCell<BTreeMap<(speed::Code, usize), Result<f64, String>>> =
                     RefCell::default();
-                let samples = RefCell::new(BTreeMap::new());
                 let pairs = RefCell::new(BTreeMap::new());
                 let refused_pairs = RefCell::new(BTreeMap::<_, Vec<Value>>::new());
                 let stressed = |b: &Block| match (&b.rival, &rivals) {
@@ -1552,85 +1551,26 @@ impl Session {
                     }
                 };
                 let measure_run = |b: &Block, stop: f64, pass: speed::Pass| {
-                    let stress = stressed(b)
-                        && (pass == speed::Pass::Reference
-                            || (pass == speed::Pass::Check && b.rival.is_some()));
+                    let stress = pass == speed::Pass::Reference && stressed(b);
+                    let at = (b.code(), b.index);
                     let ran = match (&b.rival, &rivals) {
                         (Some(job), Some(rivals)) => {
-                            let mode = if stress {
-                                rival::Mode::Stress
-                            } else {
-                                rival::Mode::Energy
-                            };
-                            if stress
-                                && pass == speed::Pass::Check
-                                && let Some(preceding) = refused_pairs.borrow_mut().remove(&(
-                                    b.code(),
-                                    b.index,
-                                    b.threads,
-                                ))
-                            {
-                                rivals.refusals.borrow_mut().extend(preceding);
-                            }
-                            let start = rivals.refusals.borrow().len();
-                            rivals
-                                .run(job, b.datasets, stop, mode, rival::Clocks::Loss, timeout)
-                                .inspect_err(|failure| {
-                                    if stress
-                                        && pass == speed::Pass::Check
-                                        && let Some(Ok(coarse)) =
-                                            samples.borrow_mut().remove(&(b.code(), b.index))
-                                    {
-                                        let (engine::Failure::Harness(reason)
-                                        | engine::Failure::Engine(reason)) = failure;
-                                        rivals.include_coarse(job, &coarse, start, reason);
-                                    }
-                                })?
-                        }
-                        _ => {
-                            let input = if stress {
-                                b.stressed(stop)?
-                            } else {
-                                b.stopped(stop)?
-                            };
-                            engine::once(&self.bin, &input, b.datasets, timeout)?
-                        }
-                    };
-                    if stress {
-                        let at = (b.code(), b.index);
-                        if let (Some(job), Some(rivals)) = (&b.rival, &rivals) {
-                            if pass == speed::Pass::Reference {
-                                samples.borrow_mut().insert(
-                                    at,
-                                    rivals.stress_sample(
-                                        job,
-                                        b.datasets,
-                                        stop,
-                                        &ran,
-                                        rivals.pressure_observable(),
-                                    ),
+                            let ran = rivals.run(
+                                job,
+                                b.datasets,
+                                stop,
+                                rival::Mode::Energy,
+                                rival::Clocks::Loss,
+                                timeout,
+                            )?;
+                            if stress {
+                                let checked = rivals.measure_reference(
+                                    job,
+                                    b.datasets,
+                                    job.code.pressure_start(stop),
+                                    rivals.pressure_observable(),
+                                    (rival::Clocks::Loss, timeout),
                                 );
-                            } else {
-                                let coarse = samples
-                                    .borrow_mut()
-                                    .remove(&at)
-                                    .unwrap_or_else(|| Err("missing first stress run".into()));
-                                let checked = coarse
-                                    .inspect_err(|reason| {
-                                        if let Some(files) = &ran.files {
-                                            rivals.include_check(job, stop, files, reason);
-                                        }
-                                    })
-                                    .and_then(|s| {
-                                        rivals.checked_reference(
-                                            job,
-                                            b.datasets,
-                                            s,
-                                            Some((stop, &ran)),
-                                            rivals.pressure_observable(),
-                                            (rival::Clocks::Loss, timeout),
-                                        )
-                                    });
                                 pressures.borrow_mut().insert(
                                     at,
                                     checked.as_ref().map(|pair| pair.tight.pressure()).map_err(
@@ -1646,14 +1586,25 @@ impl Session {
                                     pairs.borrow_mut().insert(at, pair);
                                 }
                             }
-                        } else {
-                            pressures.borrow_mut().insert(
-                                at,
-                                pressure_gpa(&ran.stdout)
-                                    .map_err(|e| format!("orbitaR's reference run: {e}")),
-                            );
+                            ran
                         }
-                    }
+                        _ => {
+                            let input = if stress {
+                                b.stressed(stop)?
+                            } else {
+                                b.stopped(stop)?
+                            };
+                            let ran = engine::once(&self.bin, &input, b.datasets, timeout)?;
+                            if stress {
+                                pressures.borrow_mut().insert(
+                                    at,
+                                    pressure_gpa(&ran.stdout)
+                                        .map_err(|e| format!("orbitaR's reference run: {e}")),
+                                );
+                            }
+                            ran
+                        }
+                    };
                     Ok(ran)
                 };
                 let run = |b: &Block, stop: f64, pass: speed::Pass| {
