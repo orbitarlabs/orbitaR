@@ -143,8 +143,8 @@ impl Adapter for Abinit {
         line.contains("was not enough SCF cycles to converge")
     }
 
-    fn native_output(&self) -> Option<&'static str> {
-        Some("run.abo")
+    fn evidence_outputs(&self) -> &'static [&'static str] {
+        &["run.abo", "stdout"]
     }
 
     fn scf_progress(&self, line: &str, progress: &mut super::ScfProgress) {

@@ -261,6 +261,50 @@ fn a_refused_decade_keeps_each_rivals_printed_values_and_cold_files_in_its_findi
 }
 
 #[test]
+fn a_calibration_cutoff_applies_only_to_reference_replays_and_must_be_positive_and_finite() {
+    let root = fixture("invalid-calibration-cutoff", "", "");
+    for (job, cutoff) in [
+        ("calibrate", "10"),
+        ("reference", "NaN"),
+        ("reference", "0"),
+    ] {
+        let findings = xtask::run(
+            &[
+                "rivals",
+                job,
+                "abinit",
+                "--cell",
+                CELL,
+                "--calibration-cutoff-ha",
+                cutoff,
+            ],
+            &root,
+            &env(&root),
+        );
+        assert_eq!(
+            findings,
+            ["--calibration-cutoff-ha requires a positive finite cutoff and the reference job"],
+            "{job} {cutoff}"
+        );
+    }
+}
+
+#[test]
+fn a_calibration_replay_on_one_k_point_records_one_abinit_worker() {
+    let root = fixture("calibration-workers", "abinit_stress 0", "");
+    write(
+        &root,
+        CELL,
+        &INPUT.replace("mesh = [2, 2, 2]", "mesh = [1, 1, 1]"),
+    );
+    let (findings, row) = replay(&root, "abinit");
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(row["layout"]["ranks"], 1);
+    assert_eq!(row["layout"]["threads"], 1);
+    assert_eq!(row["threads"], 1);
+}
+
+#[test]
 fn an_immediate_pass_keeps_only_the_existing_certificate() {
     let root = fixture("accepted-evidence", "abinit_stress 0", "");
     let findings = xtask::run(
@@ -378,6 +422,41 @@ abinit_stress "$p""#;
 }
 
 #[test]
+fn a_successful_calibration_writes_its_pairs_only_to_the_tuning_record() {
+    let root = fixture("certified-ladder", "abinit_stress 0", "");
+    let findings = xtask::run(&["rivals", "calibrate", "abinit"], &root, &env(&root));
+    assert!(findings.is_empty(), "{findings:?}");
+    let text = fs::read_to_string(root.join("benchmarks/TUNED.toml")).unwrap();
+    let tuned: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(
+        tuned["abinit"]["pressure_references"][CELL]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let sidecars = root.join("target/rival-evidence/calibration/abinit");
+    assert!(!sidecars.try_exists().unwrap() || fs::read_dir(sidecars).unwrap().next().is_none());
+}
+
+#[test]
+fn a_failed_compressed_energy_run_keeps_the_certified_pressure_at_the_original_volume() {
+    let shell = "if grep -q '^optstress 0$' run.abi; then echo 'compressed energy failed' >&2; exit 7; fi\nabinit_stress 0";
+    let root = fixture("compressed-energy-failure", shell, "");
+    let findings = xtask::run(&["rivals", "calibrate", "abinit"], &root, &env(&root));
+    assert!(
+        crate::has(&findings, "compressed energy failed"),
+        "{findings:?}"
+    );
+    let row = record(&root.join("target/rival-evidence/calibration/abinit"));
+    assert_eq!(row["refused_pairs"], json!([]));
+    assert_eq!(row["high_reference_certified"], true);
+    let pairs = row["pressure_references"].as_array().unwrap();
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0]["cutoff_ha"], 20.0);
+}
+
+#[test]
 fn passing_after_drift_keeps_only_the_runs_in_the_refused_pair() {
     let shell = r#"p=$(awk '/^toldfe / {print ($2 > 5e-10 ? 1 : 0)}' run.abi)
 abinit_stress "$p""#;
@@ -409,7 +488,7 @@ fn a_partial_tensor_retains_the_independently_printed_pressure() {
     for (code, pressure, half_unit) in [("qe", -120.288, 0.0005), ("abinit", -91.908, 0.0005)] {
         let root = fixture(
             "partial-pressure",
-            "echo '-Cartesian components of stress tensor (GPa)         [Pressure= -9.1908E+01 GPa]'",
+            "echo '-Cartesian components of stress tensor (GPa)         [Pressure= -9.1908E+01 GPa]' > run.abo",
             "echo '          total   stress  (Ry/bohr**3)                   (kbar)     P=    -1202.88'",
         );
         let (findings, row) = replay(&root, code);

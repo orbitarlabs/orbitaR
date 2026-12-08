@@ -274,8 +274,7 @@ fn references(
         for cell in cells {
             let calibration_threads;
             let threads: &[usize] = if calibration_cutoff_ha.is_some() {
-                let layout = code.calibration_layout(&cell.cell);
-                calibration_threads = layout.ranks * layout.threads;
+                calibration_threads = code.calibration_layout(&cell.cell).worker_count();
                 std::slice::from_ref(&calibration_threads)
             } else {
                 &rivals.settings.threads

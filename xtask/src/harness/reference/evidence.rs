@@ -56,7 +56,7 @@ fn measurement(job: &Job, stop: f64, dir: &ColdDir) -> Value {
     let mut printed_pressure = None;
     let mut moments = None;
     let mut stdout_hash = None;
-    for name in adapter.native_output().into_iter().chain(["stdout"]) {
+    for &name in adapter.evidence_outputs() {
         let path = dir.path.join(name);
         let Some(bytes) = read_output(&path, name != "stdout", &mut progress.evidence_errors)
         else {

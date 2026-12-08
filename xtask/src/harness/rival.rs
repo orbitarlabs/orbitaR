@@ -158,6 +158,10 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
+    pub(crate) fn worker_count(&self) -> usize {
+        self.ranks * self.threads
+    }
+
     pub(crate) fn lines(&self) -> &[String] {
         &self.input
     }
@@ -439,8 +443,8 @@ pub(crate) trait Adapter: Sync {
     fn clock(&self, line: &str) -> Option<Clock>;
     fn unconverged(&self, line: &str) -> bool;
 
-    fn native_output(&self) -> Option<&'static str> {
-        None
+    fn evidence_outputs(&self) -> &'static [&'static str] {
+        &["stdout"]
     }
     fn scf_progress(&self, line: &str, progress: &mut ScfProgress);
     fn stop_line(&self, line: &str) -> bool;
@@ -1145,7 +1149,7 @@ impl Rivals {
                 frozen.unwrap_or("none")
             ));
         }
-        if layout.ranks * layout.threads != threads {
+        if layout.worker_count() != threads {
             return Err(format!(
                 "{TUNED}: the {} layout at {threads} threads runs {} ranks × {} threads",
                 code.adapter().name(),
