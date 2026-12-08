@@ -1567,10 +1567,7 @@ impl Session {
                                 let checked = rivals.measure_reference(
                                     job,
                                     b.datasets,
-                                    job.code
-                                        .stop_kind(rival::Mode::Stress)
-                                        .start()
-                                        .unwrap_or(stop),
+                                    job.code.stop_kind(rival::Mode::Stress).start_or(stop),
                                     rivals.pressure_observable(),
                                     (rival::Clocks::Loss, timeout),
                                 );

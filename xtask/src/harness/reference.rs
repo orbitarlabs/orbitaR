@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 const REFERENCE_DRIFT_SHARE: f64 = 0.1;
+const ABINIT_TOLVRS_START: f64 = 1e-12;
+const ABINIT_TOLVRS_FLOOR: f64 = 1e-18;
 pub(crate) const MAX_PAIRS: usize = 6;
 const POLICY: u32 = 1;
 
@@ -43,7 +45,7 @@ impl StopKind {
 
     fn fixed_ladder(self) -> Option<(f64, f64)> {
         match self {
-            Self::Tolvrs => Some((1e-12, 1e-18)),
+            Self::Tolvrs => Some((ABINIT_TOLVRS_START, ABINIT_TOLVRS_FLOOR)),
             Self::Toldfe | Self::ConvThr => None,
         }
     }
@@ -54,6 +56,10 @@ impl StopKind {
 
     pub(crate) fn start(self) -> Option<f64> {
         self.fixed_ladder().map(|(start, _)| start)
+    }
+
+    pub(crate) fn start_or(self, energy_stop: f64) -> f64 {
+        self.start().unwrap_or(energy_stop)
     }
 
     pub(crate) fn floor(self, energy_floor: f64) -> f64 {

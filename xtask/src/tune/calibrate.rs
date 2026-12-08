@@ -211,7 +211,7 @@ fn measure(
         if let Some(mixing) = mixing {
             job.mixing = mixing.to_vec();
         }
-        let stop = code.stop_kind(mode).start().unwrap_or(STOP_HA);
+        let stop = code.stop_kind(mode).start_or(STOP_HA);
         let run = (rivals.run(&job, jth, stop, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
         let sample = (mode == Mode::Stress)
             .then(|| rivals.stress_sample(&job, jth, stop, &run, rivals.pressure_observable()));
