@@ -2518,3 +2518,31 @@ fn a_zero_drift_budget_cannot_certify_a_cutoff_pressure() {
         pair["budget_gpa"] = 0.0.into()
     });
 }
+
+#[test]
+fn a_claim_with_a_missing_reference_tensor_keeps_both_stops_beside_the_attempt_record() {
+    let tuned = TUNED.replace("benchmarks/1_a/input.toml", "benchmarks/9_c/c.toml");
+    let root = rivals_tree("claim-refusal-evidence", INPUT, &tuned, PW, ABINIT);
+    write(&root, "benchmarks/9_c/c.toml", INPUT);
+    let (outcome, record) = claim(&root, true);
+    let Outcome::Fail(why) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(why.contains("missing full stress tensor"), "{why}");
+    let b = blocks(&record, "abinit")[0];
+    let events = b["refused_pairs"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    let runs = events[0]["samples"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        let output = run["output_dir"].as_str().unwrap();
+        assert!(why.contains(output), "{why}");
+        assert!(
+            root.join("records/rival-evidence")
+                .join(output)
+                .join("stdout")
+                .is_file()
+        );
+    }
+    assert!(b["pressure_reference"].is_null());
+}

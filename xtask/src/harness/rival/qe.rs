@@ -111,7 +111,7 @@ impl Adapter for Qe {
             s,
             "/\n&electrons\n  conv_thr = {:?}\n  electron_maxstep = {}\n  startingpot = 'atomic'\n  startingwfc = 'atomic+random'",
             RY_PER_HA * stop_ha,
-            cell.steps.unwrap_or(100)
+            job.step_cap()
         );
         for line in &job.mixing {
             let _ = writeln!(s, "  {line}");

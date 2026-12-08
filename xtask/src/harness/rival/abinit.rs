@@ -84,7 +84,7 @@ impl Adapter for Abinit {
             rows(&mut s, &spins);
         }
         let stress = i32::from(mode == Mode::Stress);
-        let nstep = cell.steps.unwrap_or(500);
+        let nstep = job.step_cap();
         let _ = writeln!(
             s,
             "toldfe {stop_ha:?}\nnstep {nstep}\noptstress {stress}\nchkprim 0\nchksymbreak 0\n\

@@ -46,11 +46,18 @@ pub(crate) fn run(
     codes: &[Rival],
     only: &[String],
     stress_bound_gpa: Option<f64>,
+    calibration_cutoff_ha: Option<f64>,
     env: &Env,
 ) -> Findings {
     if stress_bound_gpa.is_some_and(|b| job != Job::Reference || !b.is_finite() || b <= 0.0) {
         return vec![
             "--stress-bound-gpa requires a positive finite component bound and the reference job"
+                .into(),
+        ];
+    }
+    if calibration_cutoff_ha.is_some_and(|c| job != Job::Reference || !c.is_finite() || c <= 0.0) {
+        return vec![
+            "--calibration-cutoff-ha requires a positive finite cutoff and the reference job"
                 .into(),
         ];
     }
@@ -84,7 +91,14 @@ pub(crate) fn run(
                 },
             );
             return match cells(root, only) {
-                Ok(cells) => references(root, &rivals, chosen, &cells, observable),
+                Ok(cells) => references(
+                    root,
+                    &rivals,
+                    chosen,
+                    &cells,
+                    observable,
+                    calibration_cutoff_ha,
+                ),
                 Err(e) => vec![format!("rivals: {e}")],
             };
         }
@@ -253,12 +267,29 @@ fn references(
     codes: &[Rival],
     cells: &Cells,
     observable: Observable,
+    calibration_cutoff_ha: Option<f64>,
 ) -> Findings {
     let mut findings = Vec::new();
     for &code in codes {
         for cell in cells {
-            for &threads in &rivals.settings.threads {
-                if let Err(e) = write_reference(root, rivals, code, cell, threads, observable) {
+            let calibration_threads;
+            let threads: &[usize] = if calibration_cutoff_ha.is_some() {
+                let layout = code.calibration_layout(&cell.cell);
+                calibration_threads = layout.ranks * layout.threads;
+                std::slice::from_ref(&calibration_threads)
+            } else {
+                &rivals.settings.threads
+            };
+            for &threads in threads {
+                if let Err(e) = write_reference(
+                    root,
+                    rivals,
+                    code,
+                    cell,
+                    threads,
+                    observable,
+                    calibration_cutoff_ha,
+                ) {
                     findings.push(format!(
                         "rivals reference: {} {} at {threads} threads: {e}",
                         code.adapter().name(),
@@ -278,23 +309,35 @@ fn write_reference(
     cell: &TuningCell,
     threads: usize,
     observable: Observable,
+    calibration_cutoff_ha: Option<f64>,
 ) -> Result<(), String> {
     let input = fs::read(root.join(&cell.path)).map_err(|e| e.to_string())?;
     let hash = crate::harness::reuse::sha256(&input);
     let code_name = code.adapter().name();
     let dir = root.join("target/rival-references").join(code_name);
-    let job = rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?;
-    let stop = crate::harness::speed::start_stop(
-        &cell.path,
-        cell.cell.atoms(),
-        rivals
-            .settings
-            .setup(code)
-            .stop_floor_ha
-            .unwrap_or_default(),
-    )
-    .map_err(failed)?;
-    let check = || {
+    let (job, stop, label) = match calibration_cutoff_ha {
+        Some(c) => {
+            let layout = code.calibration_layout(&cell.cell);
+            let job = rivals.tune_job(code, &cell.cell, c, layout, &cell.jth_files)?;
+            let label = format!("calibration-{c}");
+            (job, Ok(STOP_HA), label)
+        }
+        None => (
+            rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?,
+            crate::harness::speed::start_stop(
+                &cell.path,
+                cell.cell.atoms(),
+                rivals
+                    .settings
+                    .setup(code)
+                    .stop_floor_ha
+                    .unwrap_or_default(),
+            )
+            .map_err(failed),
+            threads.to_string(),
+        ),
+    };
+    let check = |stop| {
         let run = rivals
             .run(
                 &job,
@@ -315,19 +358,24 @@ fn write_reference(
             (Clocks::Warning, TIMEOUT),
         )
     };
-    let pair = check();
+    let pair = stop.and_then(check);
     let quantity = observable.name();
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "code": code_name, "input_sha256": hash, "threads": threads, "cutoff_ha": job.cutoff_ha,
         "layout": job.layout, "mixing": job.mixing, "files": job.claim.as_ref().map(|c| &c.files),
         format!("{quantity}_reference"): pair.as_ref().ok(), format!("{quantity}_unmeasured"): pair.as_ref().err(),
     });
+    let refused = rivals.take_refusals();
+    if !refused.is_empty() || pair.is_err() {
+        record["refused_pairs"] = serde_json::json!(refused);
+    }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{hash}-{threads}-{quantity}.json"));
+    let path = dir.join(format!("{hash}-{label}-{quantity}.json"));
     fs::write(
         &path,
         serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
     pair.map(|_| ())
+        .map_err(|reason| format!("{reason}; refused pairs: {}", record["refused_pairs"]))
 }

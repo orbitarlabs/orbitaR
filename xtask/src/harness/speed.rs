@@ -92,6 +92,8 @@ pub(crate) struct BlockRecord {
     pub(crate) p_ref_gpa: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pressure_reference: Option<super::reference::Pair>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) refused_pairs: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reuse_key: Option<super::reuse::Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,6 +429,7 @@ pub(crate) fn time(
                 e_v2_ha: None,
                 p_ref_gpa: None,
                 pressure_reference: None,
+                refused_pairs: Vec::new(),
                 reuse_key: None,
                 reused: None,
                 noisy,

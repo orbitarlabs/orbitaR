@@ -289,9 +289,11 @@ pub(crate) enum Clocks {
 
 pub(crate) struct Rivals {
     root: PathBuf,
+    pub(super) evidence_dir: PathBuf,
     prefix: PathBuf,
     pub(crate) settings: Settings,
     pub(crate) tuned: Tuned,
+    pub(super) refusals: std::cell::RefCell<Vec<serde_json::Value>>,
 }
 
 pub(crate) struct Job {
@@ -303,6 +305,15 @@ pub(crate) struct Job {
     pub(crate) mixing: Vec<String>,
     pub(crate) mpiexec: Vec<String>,
     pub(crate) claim: Option<ClaimPart>,
+}
+
+impl Job {
+    pub(super) fn step_cap(&self) -> usize {
+        self.cell.steps.unwrap_or(match self.code {
+            Rival::Abinit => 500,
+            Rival::Qe => 100,
+        })
+    }
 }
 
 type Dataset = (String, String, Vec<u8>);
@@ -960,7 +971,13 @@ impl Rivals {
             prefix: prefix.to_owned(),
             settings,
             tuned,
+            refusals: Default::default(),
+            evidence_dir: root.join("target/rival-evidence"),
         })
+    }
+
+    pub(crate) fn evidence_dir(&self) -> &Path {
+        &self.evidence_dir
     }
 
     pub(crate) fn cutoff(&self, code: Rival, cell: &Cell) -> Result<f64, String> {
@@ -1156,14 +1173,28 @@ impl Rivals {
             .chain((datasets.iter()).map(|(_, path, bytes)| (path.clone(), bytes.as_slice())))
             .collect();
         let build = |_: &Path| Ok(self.command(job));
-        engine::cold(
+        let capture = (mode == Mode::Stress)
+            .then(|| engine::ColdDir::new(&self.evidence_dir().join("runs")).map(std::rc::Rc::new))
+            .transpose()
+            .map_err(Failure::Harness)?;
+        let result = engine::cold_with_files(
             &files,
             build,
             Stream::Stdout,
             code.adapter().step(),
             timeout,
+            capture.clone(),
         )
-        .and_then(|run| agreed(code, run, clocks, job.cell.steps))
+        .and_then(|run| agreed(code, run, clocks, job.cell.steps));
+        if let Some(dir) = capture {
+            for (_, path, _) in &datasets {
+                let _ = fs::remove_file(dir.path.join(path));
+            }
+            if let Err(Failure::Harness(reason) | Failure::Engine(reason)) = &result {
+                self.refused(job, &[(stop_ha, &dir)], reason);
+            }
+        }
+        result
     }
 
     pub(crate) fn input_text(

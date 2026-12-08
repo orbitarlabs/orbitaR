@@ -1,8 +1,8 @@
 use super::{Cells, STOP_HA, TIMEOUT, TuningCell, failed};
-use crate::harness::reference::{Rung, Sample};
+use crate::harness::reference::{Measured, Rung};
 use crate::{
     harness::rival::Rival,
-    harness::rival::{Cell, Clocks, Mode, Rivals, Row, TUNED},
+    harness::rival::{Cell, Clocks, Job, Mode, Rivals, Row, TUNED},
 };
 
 pub(super) fn calibrate(
@@ -50,7 +50,51 @@ pub(super) fn calibrate(
                     .cloned()
                     .unwrap_or_default(),
             )),
-            None => measure(rivals, code, (name, cell, jth_files), scale),
+            None => {
+                let mut pairs = Vec::new();
+                let result = measure(rivals, code, (name, cell, jth_files), scale, &mut pairs);
+                let refusals = rivals.take_refusals();
+                if !refusals.is_empty() || (result.is_err() && !pairs.is_empty()) {
+                    let high = rivals.settings.setup(code).converged_ha;
+                    let high_certified = pairs.iter().any(|r| r.cutoff_ha == high);
+                    let unmeasured =
+                        (!high_certified).then_some("no certified high-cutoff reference");
+                    let pressure_references: Vec<_> = pairs
+                        .iter()
+                        .map(|rung| {
+                            let mut row = serde_json::json!(rung);
+                            if let Some(reason) = unmeasured {
+                                row["pressure_unmeasured"] = reason.into();
+                            }
+                            row
+                        })
+                        .collect();
+                    let record = serde_json::json!({
+                        "cell": name, "code": code.adapter().name(), "required_high_cutoff_ha": high,
+                        "high_reference_certified": high_certified, "pressure_unmeasured": unmeasured,
+                        "pressure_references": pressure_references, "refused_pairs": refusals,
+                    });
+                    let dir = rivals
+                        .evidence_dir()
+                        .join("calibration")
+                        .join(code.adapter().name());
+                    let hash = crate::harness::reuse::sha256(name.as_bytes());
+                    let path = dir.join(format!("{hash}.json"));
+                    if let Err(e) = std::fs::create_dir_all(&dir)
+                        .and_then(|()| std::fs::write(&path, record.to_string()))
+                    {
+                        failures.push(format!("{}: {e}", path.display()));
+                    }
+                    if let Err(reason) = &result {
+                        failures.push(format!(
+                            "{reason}; refused pairs: {}",
+                            record["refused_pairs"]
+                        ));
+                        continue;
+                    }
+                }
+                result.map(|rows| (rows, pairs))
+            }
         };
         let (rows, checked) = match rows {
             Ok(rows) => rows,
@@ -128,10 +172,18 @@ fn kept(rivals: &Rivals, code: Rival, name: &str) -> Result<Vec<Row>, String> {
 
 struct Ran {
     e: f64,
-    sample: Option<Result<Sample, String>>,
-    mixing: Vec<String>,
+    sample: Option<Result<Measured, String>>,
+    job: Job,
     moments: Option<Vec<f64>>,
     seconds: f64,
+}
+
+impl Ran {
+    fn refused(&self, rivals: &Rivals, reason: &str) {
+        if let Some(Ok(sample)) = &self.sample {
+            rivals.refuse_sample(&self.job, sample, reason);
+        }
+    }
 }
 
 fn measure(
@@ -139,8 +191,8 @@ fn measure(
     code: Rival,
     (name, cell, jth): (&str, &Cell, &[(String, Vec<u8>)]),
     scale: f64,
-) -> Result<(Vec<Row>, Vec<Rung>), String> {
-    let mut proofs = Vec::new();
+    proofs: &mut Vec<Rung>,
+) -> Result<Vec<Row>, String> {
     let setup = rivals.settings.setup(code);
     let (ladder, converged, ratio) = (&setup.ladder_ha, setup.converged_ha, setup.density_ratio);
     let layout = code.calibration_layout(cell);
@@ -161,15 +213,17 @@ fn measure(
         }
         let run =
             (rivals.run(&job, jth, STOP_HA, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
-        let e = (run.steps.last())
+        let sample = (mode == Mode::Stress)
+            .then(|| rivals.stress_sample(&job, jth, STOP_HA, &run, rivals.pressure_observable()));
+        let e = run
+            .steps
+            .last()
             .ok_or(format!("{name} at {cutoff_ha} Ha: no step lines"))?
             .free_energy_ha;
         Ok(Ran {
             e,
-            sample: (mode == Mode::Stress).then(|| {
-                rivals.stress_sample(&job, jth, STOP_HA, &run, rivals.pressure_observable())
-            }),
-            mixing: job.mixing,
+            sample,
+            job,
             moments: code.adapter().moments(&run.stdout),
             seconds: run.seconds,
         })
@@ -183,6 +237,10 @@ fn measure(
         let Some(state) = state.filter(|s| !cell.same_state(ran.moments.as_deref(), s)) else {
             return Ok(ran);
         };
+        ran.refused(
+            rivals,
+            "the rung differs from the high-cutoff magnetic state",
+        );
         let first = ran.moments;
         println!(
             "rivals: {} {name} at {volume}, {cutoff_ha} Ha: moments {first:?} μB, not the converged run's {state:?}: \
@@ -204,7 +262,7 @@ fn measure(
                 "moments {first:?} μB on the frozen mixing {frozen:?} and {:?} on {other:?}, not the converged run's \
                  {state:?}",
                 again.moments
-            )),
+            )).inspect_err(|reason| again.refused(rivals, reason)),
         }
     };
     let magnetic_state = |ran: &Ran| -> Result<Vec<f64>, String> {
@@ -219,10 +277,8 @@ fn measure(
     };
     let mut at = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<(Ran, f64), String> {
         let mut ran = settled((cell, "V₁"), cutoff_ha, Mode::Stress, state)?;
-        let mut job = rivals.tune_job(code, cell, cutoff_ha, layout.clone(), jth)?;
-        job.mixing.clone_from(&ran.mixing);
         if state.is_none() {
-            magnetic_state(&ran)?;
+            magnetic_state(&ran).inspect_err(|reason| ran.refused(rivals, reason))?;
         }
         let pair = ran
             .sample
@@ -230,7 +286,7 @@ fn measure(
             .ok_or("no stress run")?
             .and_then(|coarse| {
                 rivals.checked_reference(
-                    &job,
+                    &ran.job,
                     jth,
                     coarse,
                     None,
@@ -260,20 +316,26 @@ fn measure(
             .map_err(|e| format!("{name} at {scale} V₁, {cutoff_ha} Ha: {e}"))
     };
     let converged_v2 = at_v2(converged, None);
-    let runs =
-        (at(converged, None).and_then(|v1| Ok((v1, converged_v2?)))).and_then(|((c1, p0), c2)| {
-            Ok(((magnetic_state(&c1)?, magnetic_state(&c2)?), (c1, p0, c2)))
-        });
-    let ((s1, s2), (c1, p0, c2)) = match runs {
-        Ok(runs) => runs,
-        Err(e) => {
+    let (c1, p0) = match at(converged, None) {
+        Ok(high) => high,
+        Err(reason) => {
             println!(
-                "rivals: {} {name} at {converged} Ha: {e}",
+                "rivals: {} {name} at {converged} Ha: {reason}",
                 code.adapter().name()
             );
-            return Err(e);
+            for &cutoff in ladder {
+                if let Err(e) = at(cutoff, None) {
+                    println!(
+                        "rivals: {} {name} at {cutoff} Ha: {e}",
+                        code.adapter().name()
+                    );
+                }
+            }
+            return Err(reason);
         }
     };
+    let c2 = converged_v2?;
+    let (s1, s2) = (magnetic_state(&c1)?, magnetic_state(&c2)?);
     let (e0, s0) = ((c1.e, c2.e), c1.seconds);
     println!(
         "rivals: {} {name} at {converged} Ha on {layout:?}: E(V₁) {} Ha, E({scale} V₁) {} Ha, P {p0} GPa in \
@@ -316,7 +378,7 @@ fn measure(
         );
         rows.push(row);
     }
-    Ok((rows, proofs))
+    Ok(rows)
 }
 
 fn row(

@@ -756,14 +756,17 @@ fn a_spin_cell_whose_converged_run_prints_no_moment_fails_by_name() {
     let abinit = format!("{ABINIT}\n{PRESSURE}");
     let root = rivals_tree("tune-state-none", &spin_si(), TUNED, PW, &abinit);
     let (findings, _) = calibrate_abinit(&root, &[]);
+    let [finding] = findings.as_slice() else {
+        panic!("{findings:?}")
+    };
+    let (reason, evidence) = finding.split_once("; refused pairs: ").unwrap();
     assert_eq!(
-        findings,
-        [
-            "rivals: abinit: benchmarks/1_a/input.toml at 20 Ha: moments None μB, no moment on an atom that the cell \
-             starts magnetic"
-        ],
-        "{findings:?}"
+        reason,
+        "rivals: abinit: benchmarks/1_a/input.toml at 20 Ha: moments None μB, no moment on an atom that the cell starts magnetic"
     );
+    let refused: serde_json::Value = serde_json::from_str(evidence).unwrap();
+    assert_eq!(refused[0]["cutoff_ha"], 20.0);
+    assert!(refused[0]["samples"][0]["site_moments_mu_b"].is_null());
 }
 
 #[test]

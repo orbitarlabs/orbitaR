@@ -1480,7 +1480,10 @@ impl Session {
                     .ok_or_else(|| "the case times rivals, but ORBITAR_RIVALS is unset".to_owned())
                     .and_then(|prefix| rival::Rivals::load(&self.root, prefix));
                 match loaded {
-                    Ok(rivals) => Some(rivals),
+                    Ok(mut rivals) => {
+                        rivals.evidence_dir = self.records.join("rival-evidence");
+                        Some(rivals)
+                    }
                     Err(e) => return vec![trace.failed("rivals", engine::Failure::Harness(e))],
                 }
             }
@@ -1537,6 +1540,7 @@ impl Session {
                     RefCell::default();
                 let samples = RefCell::new(BTreeMap::new());
                 let pairs = RefCell::new(BTreeMap::new());
+                let refused_pairs = RefCell::new(BTreeMap::<_, Vec<Value>>::new());
                 let stressed = |b: &Block| match (&b.rival, &rivals) {
                     (_, None) => false,
                     (None, Some(_)) => true,
@@ -1544,7 +1548,7 @@ impl Session {
                         job.code == rival::Rival::Abinit && borrows(&paths, b, rivals)
                     }
                 };
-                let run = |b: &Block, stop: f64, pass: speed::Pass| {
+                let measure_run = |b: &Block, stop: f64, pass: speed::Pass| {
                     let stress = stressed(b)
                         && (pass == speed::Pass::Reference
                             || (pass == speed::Pass::Check && b.rival.is_some()));
@@ -1555,7 +1559,30 @@ impl Session {
                             } else {
                                 rival::Mode::Energy
                             };
-                            rivals.run(job, b.datasets, stop, mode, rival::Clocks::Loss, timeout)?
+                            if stress
+                                && pass == speed::Pass::Check
+                                && let Some(preceding) = refused_pairs.borrow_mut().remove(&(
+                                    b.code(),
+                                    b.index,
+                                    b.threads,
+                                ))
+                            {
+                                rivals.refusals.borrow_mut().extend(preceding);
+                            }
+                            let start = rivals.refusals.borrow().len();
+                            rivals
+                                .run(job, b.datasets, stop, mode, rival::Clocks::Loss, timeout)
+                                .inspect_err(|failure| {
+                                    if stress
+                                        && pass == speed::Pass::Check
+                                        && let Some(Ok(coarse)) =
+                                            samples.borrow_mut().remove(&(b.code(), b.index))
+                                    {
+                                        let (engine::Failure::Harness(reason)
+                                        | engine::Failure::Engine(reason)) = failure;
+                                        rivals.include_coarse(job, &coarse, start, reason);
+                                    }
+                                })?
                         }
                         _ => {
                             let input = if stress {
@@ -1585,22 +1612,32 @@ impl Session {
                                     .borrow_mut()
                                     .remove(&at)
                                     .unwrap_or_else(|| Err("missing first stress run".into()));
-                                let checked = coarse.and_then(|s| {
-                                    rivals.checked_reference(
-                                        job,
-                                        b.datasets,
-                                        s,
-                                        Some((stop, &ran)),
-                                        rivals.pressure_observable(),
-                                        (rival::Clocks::Loss, timeout),
-                                    )
-                                });
+                                let checked = coarse
+                                    .inspect_err(|reason| {
+                                        if let Some(files) = &ran.files {
+                                            rivals.include_check(job, stop, files, reason);
+                                        }
+                                    })
+                                    .and_then(|s| {
+                                        rivals.checked_reference(
+                                            job,
+                                            b.datasets,
+                                            s,
+                                            Some((stop, &ran)),
+                                            rivals.pressure_observable(),
+                                            (rival::Clocks::Loss, timeout),
+                                        )
+                                    });
                                 pressures.borrow_mut().insert(
                                     at,
-                                    checked
-                                        .as_ref()
-                                        .map(|pair| pair.tight.pressure())
-                                        .map_err(Clone::clone),
+                                    checked.as_ref().map(|pair| pair.tight.pressure()).map_err(
+                                        |reason| {
+                                            format!(
+                                                "{reason}; refused pairs: {}",
+                                                json!(rivals.refusals.borrow().as_slice())
+                                            )
+                                        },
+                                    ),
                                 );
                                 if let Ok(pair) = checked {
                                     pairs.borrow_mut().insert(at, pair);
@@ -1615,6 +1652,24 @@ impl Session {
                         }
                     }
                     Ok(ran)
+                };
+                let run = |b: &Block, stop: f64, pass: speed::Pass| {
+                    let result = measure_run(b, stop, pass);
+                    if let Some(rivals) = &rivals {
+                        let events = rivals.take_refusals();
+                        if !events.is_empty() {
+                            let diagnostic = serde_json::json!(events);
+                            refused_pairs
+                                .borrow_mut()
+                                .entry((b.code(), b.index, b.threads))
+                                .or_default()
+                                .extend(events);
+                            return result.map_err(|e: engine::Failure| {
+                                e.map(|s| format!("{s}; refused pairs: {diagnostic}"))
+                            });
+                        }
+                    }
+                    result
                 };
                 let (repeats, speed) = match self.pilot {
                     true => (1, &speed::never_grown(speed)),
@@ -1718,7 +1773,16 @@ impl Session {
                     )
                 });
                 let ran = ran.map(|(timed, fatal)| {
-                    let (all, timed) = split.merged(timed);
+                    let (all, mut timed) = split.merged(timed);
+                    for (b, t) in all.iter().zip(&mut timed) {
+                        if let Some(events) =
+                            refused_pairs
+                                .borrow_mut()
+                                .remove(&(b.code(), b.index, b.threads))
+                        {
+                            t.record.refused_pairs = events;
+                        }
+                    }
                     blocks = all;
                     (timed, fatal)
                 });
@@ -1726,9 +1790,15 @@ impl Session {
                 let ran = ran.and_then(|(timed, fatal)| match fatal {
                     None => Ok(timed),
                     Some(failure) => {
-                        if matches!(failure, engine::Failure::Engine(_)) {
-                            trace.speed.extend(timed.iter().map(|t| json!(t.record)));
-                        }
+                        trace.speed.extend(
+                            timed
+                                .iter()
+                                .filter(|t| {
+                                    matches!(failure, engine::Failure::Engine(_))
+                                        || !t.record.refused_pairs.is_empty()
+                                })
+                                .map(|t| json!(t.record)),
+                        );
                         Err(failure)
                     }
                 });
