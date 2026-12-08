@@ -1,3 +1,6 @@
+mod evidence;
+pub(crate) use evidence::refusal_finding;
+
 use super::{
     GPA_PER_HA_BOHR3,
     engine::{Failure, Run},
@@ -42,6 +45,11 @@ fn supplied_check<T>(coarse_stop: f64, (actual, run): (f64, T)) -> Result<T, Str
     Ok(run)
 }
 
+pub(crate) struct Measured {
+    sample: Sample,
+    files: std::rc::Rc<super::engine::ColdDir>,
+}
+
 type Tensor = [[f64; 3]; 3];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,9 +68,13 @@ fn trace(s: &Tensor) -> f64 {
     (s[0][0] + s[1][1] + s[2][2]) / 3.0
 }
 
+fn pressure_from_tensor(s: &Tensor) -> f64 {
+    -trace(s)
+}
+
 impl Sample {
     pub(crate) fn pressure(&self) -> f64 {
-        -trace(&self.stress_gpa)
+        pressure_from_tensor(&self.stress_gpa)
     }
 }
 
@@ -159,43 +171,61 @@ fn component(token: &str, scale: f64) -> Option<(f64, f64)> {
     (v.is_finite() && half_unit.is_finite()).then_some((v, half_unit))
 }
 
-fn tensor(code: Rival, stdout: &str) -> Option<(Tensor, Tensor)> {
+fn printed_tensor(code: Rival, stdout: &str) -> Result<Option<(Tensor, Tensor)>, String> {
+    let header = match code {
+        Rival::Abinit => "Cartesian components of stress tensor (hartree/bohr^3)",
+        Rival::Qe => "(Ry/bohr**3)",
+    };
+    let Some((_, tail)) = stdout.rsplit_once(header) else {
+        return Ok(None);
+    };
     let mut s = [[0.0; 3]; 3];
     let mut u = s;
-    match code {
-        Rival::Abinit => {
-            let (_, tail) =
-                stdout.rsplit_once("Cartesian components of stress tensor (hartree/bohr^3)")?;
-            let mut rows = tail.trim_start().lines();
-            for (i, (j, k)) in [(2, 1), (2, 0), (1, 0)].into_iter().enumerate() {
-                let words: Vec<_> = rows.next()?.split_whitespace().collect();
-                let [a, b, diag, c, e, off] = words.as_slice() else {
-                    return None;
+    let mut rows = match code {
+        Rival::Abinit => tail.trim_start().lines(),
+        Rival::Qe => {
+            let mut rows = tail.lines();
+            rows.next();
+            rows
+        }
+    };
+    for (i, (j, k)) in [(2, 1), (2, 0), (1, 0)].into_iter().enumerate() {
+        let line = rows.next().unwrap_or_default();
+        let invalid = || {
+            format!(
+                "stress_gpa: invalid tensor row {} after {header}: {line}",
+                i + 1
+            )
+        };
+        let mut words = line.split_whitespace();
+        match code {
+            Rival::Abinit => {
+                let columns: Vec<_> = words.collect();
+                let [a, b, diag, c, e, off] = columns.as_slice() else {
+                    return Err(invalid());
                 };
                 if *a != format!("sigma({}", i + 1)
                     || *b != format!("{})=", i + 1)
                     || *c != format!("sigma({}", j + 1)
                     || *e != format!("{})=", k + 1)
                 {
-                    return None;
+                    return Err(invalid());
                 }
-                (s[i][i], u[i][i]) = component(diag, GPA_PER_HA_BOHR3)?;
-                (s[j][k], u[j][k]) = component(off, GPA_PER_HA_BOHR3)?;
+                (s[i][i], u[i][i]) = component(diag, GPA_PER_HA_BOHR3).ok_or_else(invalid)?;
+                (s[j][k], u[j][k]) = component(off, GPA_PER_HA_BOHR3).ok_or_else(invalid)?;
                 (s[k][j], u[k][j]) = (s[j][k], u[j][k]);
             }
-        }
-        Rival::Qe => {
-            let (_, tail) = stdout.rsplit_once("(Ry/bohr**3)")?;
-            let mut rows = tail.lines().skip(1);
-            for i in 0..3 {
-                let mut cols = rows.next()?.split_whitespace();
-                for j in 0..3 {
-                    (s[i][j], u[i][j]) = component(cols.next()?, -GPA_PER_HA_BOHR3 / 2.0)?;
+            Rival::Qe => {
+                for col in 0..3 {
+                    (s[i][col], u[i][col]) = words
+                        .next()
+                        .and_then(|w| component(w, -GPA_PER_HA_BOHR3 / 2.0))
+                        .ok_or_else(invalid)?;
                 }
             }
         }
     }
-    Some((s, u))
+    Ok(Some((s, u)))
 }
 
 fn why(f: Failure) -> String {
@@ -242,31 +272,43 @@ impl Rivals {
         stop: f64,
         run: &Run,
         observable: Observable,
-    ) -> Result<Sample, String> {
+    ) -> Result<Measured, String> {
+        let files = run.files.clone().ok_or("missing rival reference output")?;
         let quantity = observable.name();
-        let (stress_gpa, resolution_gpa) = tensor(job.code, &run.stdout)
-            .ok_or_else(|| format!("{quantity} unmeasured: missing full stress tensor"))?;
-        let last = run
-            .steps
-            .last()
-            .ok_or_else(|| format!("{quantity} unmeasured: no converged SCF steps"))?;
-        Ok(Sample {
-            stop_ha: stop,
-            steps: run.steps.len(),
-            energy_ha: last.free_energy_ha,
-            stress_gpa,
-            resolution_gpa,
-            moments: job.code.adapter().moments(&run.stdout).unwrap_or_default(),
-            deck_sha256: sha256(self.input_text(job, jth, stop, Mode::Stress)?.as_bytes()),
-            output_sha256: sha256(run.stdout.as_bytes()),
-        })
+        let read = || -> Result<Sample, String> {
+            let (stress_gpa, resolution_gpa) = printed_tensor(job.code, &run.stdout)
+                .ok()
+                .flatten()
+                .ok_or_else(|| format!("{quantity} unmeasured: missing full stress tensor"))?;
+            let last = run
+                .steps
+                .last()
+                .ok_or_else(|| format!("{quantity} unmeasured: no converged SCF steps"))?;
+            Ok(Sample {
+                stop_ha: stop,
+                steps: run.steps.len(),
+                energy_ha: last.free_energy_ha,
+                stress_gpa,
+                resolution_gpa,
+                moments: job.code.adapter().moments(&run.stdout).unwrap_or_default(),
+                deck_sha256: sha256(self.input_text(job, jth, stop, Mode::Stress)?.as_bytes()),
+                output_sha256: sha256(run.stdout.as_bytes()),
+            })
+        };
+        match read() {
+            Ok(sample) => Ok(Measured { sample, files }),
+            Err(reason) => {
+                self.refused(job, &[(stop, &files)], &reason);
+                Err(reason)
+            }
+        }
     }
 
     pub(crate) fn checked_reference(
         &self,
         job: &Job,
         jth: &[(String, Vec<u8>)],
-        mut coarse: Sample,
+        mut coarse: Measured,
         mut first: Option<(f64, &Run)>,
         observable: Observable,
         execution: (Clocks, Duration),
@@ -275,28 +317,49 @@ impl Rivals {
         let (clocks, timeout) = execution;
         let budget = observable.budget();
         let quantity = observable.name();
-        let state = coarse.moments.clone();
-        for stop in stops(coarse.stop_ha, floor).skip(1) {
+        let state = coarse.sample.moments.clone();
+        let mut tried = false;
+        for stop in stops(coarse.sample.stop_ha, floor).skip(1) {
+            tried = true;
             let run;
             let next = match first.take() {
-                Some(supplied) => supplied_check(coarse.stop_ha, supplied)
-                    .map_err(|e| format!("{quantity} unmeasured: {e}"))?,
+                Some((actual, supplied)) => {
+                    supplied_check(coarse.sample.stop_ha, (actual, supplied)).map_err(|reason| {
+                        let reason = format!("{quantity} unmeasured: {reason}");
+                        let mut runs = vec![(coarse.sample.stop_ha, coarse.files.as_ref())];
+                        if let Some(files) = &supplied.files {
+                            runs.push((actual, files));
+                        }
+                        self.refused(job, &runs, &reason);
+                        reason
+                    })?
+                }
                 None => {
+                    let start = self.refusals.borrow().len();
                     run = self
                         .run(job, jth, stop, Mode::Stress, clocks, timeout)
-                        .map_err(why)?;
+                        .map_err(why)
+                        .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
                     &run
                 }
             };
-            let tight = self.stress_sample(job, jth, stop, next, observable)?;
-            if !job.cell.same_state(Some(&tight.moments), &state)
-                || !job.cell.same_state(Some(&state), &tight.moments)
+            let start = self.refusals.borrow().len();
+            let tight = self
+                .stress_sample(job, jth, stop, next, observable)
+                .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
+            let runs = [
+                (coarse.sample.stop_ha, coarse.files.as_ref()),
+                (stop, tight.files.as_ref()),
+            ];
+            if !job.cell.same_state(Some(&tight.sample.moments), &state)
+                || !job.cell.same_state(Some(&state), &tight.sample.moments)
             {
-                return Err(format!(
-                    "{quantity} unmeasured: the checked SCFs differ in magnetic state"
-                ));
+                let reason =
+                    format!("{quantity} unmeasured: the checked SCFs differ in magnetic state");
+                self.refused(job, &runs, &reason);
+                return Err(reason);
             }
-            let pair = Pair::new(coarse, tight, budget);
+            let pair = Pair::new(coarse.sample, tight.sample, budget);
             let passes = match observable {
                 Observable::Pressure { .. } => pair.pressure(budget).is_some(),
                 Observable::Stress { .. } => pair.stress_converged(),
@@ -304,12 +367,24 @@ impl Rivals {
             if passes {
                 return Ok(pair);
             }
-            coarse = pair.tight;
+            self.refused(
+                job,
+                &runs,
+                &format!("{quantity} failed its {budget:e} GPa drift budget or pair validation"),
+            );
+            coarse = Measured {
+                sample: pair.tight,
+                files: tight.files,
+            };
         }
-        if stops(coarse.stop_ha, floor).nth(1).is_none() {
-            return Err(format!(
+        if stops(coarse.sample.stop_ha, floor).nth(1).is_none() {
+            let reason = format!(
                 "{quantity} unmeasured: no passing decade before the stop floor {floor:e} Ha"
-            ));
+            );
+            if !tried {
+                self.refused(job, &[(coarse.sample.stop_ha, &coarse.files)], &reason);
+            }
+            return Err(reason);
         }
         Err(format!(
             "{quantity} unmeasured: no passing pair in {MAX_PAIRS} decades"

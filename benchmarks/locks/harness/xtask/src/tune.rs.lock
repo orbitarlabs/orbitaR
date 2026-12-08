@@ -1,3 +1,3 @@
-sha256 = "a323c0fd9c19af70f10922e7b1e4cf8e11ae679ee38fe8df06dadc8ed3527a32"
-reviewer = "claude-review-75-cc91b82"
-reason = "Rival pressure and stress references must converge for the scored quantity at the next tighter stop. The shared pressure score gives each reference 2.5% of the bound for drift. A floor without a passing pair leaves the bound unmeasured. No tolerance change."
+sha256 = "7c0f0882595e194b5ee04871d7f9b375220ae74d56ad40bee9abf086924a4333"
+reviewer = "claude-review-77-735b082"
+reason = "Retain the evidence for refused rival references and record lower calibration rungs as unmeasured for scoring when their high-cutoff reference fails. This diagnostics change preserves scoring, budgets, tolerances and cutoffs."

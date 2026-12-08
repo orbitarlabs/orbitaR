@@ -270,7 +270,7 @@ enum Cli {
     },
     /// On the claim node: write its [host] and [orbitar] blocks, and with the rivals [qe] and [abinit], into benchmarks/NODE.toml
     Node,
-    /// rivals <job> [code …] [--cell <path> …] [--stress-bound-gpa <GPa>]: on the claim node, freeze rival settings or measure live references
+    /// rivals <job> [code …] [--cell <path> …] [--stress-bound-gpa <GPa>] [--calibration-cutoff-ha <Ha>]: on the claim node, freeze rival settings or measure live references
     Rivals {
         job: tune::Job,
         /// The rivals to tune; every one when none is named. The others keep what TUNED.toml holds.
@@ -282,6 +282,9 @@ enum Cli {
         /// For a tensor reference, require each stress component to converge within its share of this bound (GPa).
         #[arg(long)]
         stress_bound_gpa: Option<f64>,
+        /// Replay a single V1 calibration reference at this cutoff, stop and calibration layout.
+        #[arg(long)]
+        calibration_cutoff_ha: Option<f64>,
     },
     /// atompaw [<family>[/<element>] …] [--install <dir>] [--write]: build each datasets/<family>/<element>.in twice
     /// with the pinned ATOMPAW; --write publishes element by element
@@ -452,7 +455,16 @@ pub fn run(args: &[&str], root: &Path, env: &Env) -> Findings {
             codes,
             cell,
             stress_bound_gpa,
-        } => tune::run(root, job, &codes, &cell, stress_bound_gpa, env),
+            calibration_cutoff_ha,
+        } => tune::run(
+            root,
+            job,
+            &codes,
+            &cell,
+            stress_bound_gpa,
+            calibration_cutoff_ha,
+            env,
+        ),
         Cli::Atompaw {
             inputs,
             install,

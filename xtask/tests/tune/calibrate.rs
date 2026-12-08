@@ -756,14 +756,11 @@ fn a_spin_cell_whose_converged_run_prints_no_moment_fails_by_name() {
     let abinit = format!("{ABINIT}\n{PRESSURE}");
     let root = rivals_tree("tune-state-none", &spin_si(), TUNED, PW, &abinit);
     let (findings, _) = calibrate_abinit(&root, &[]);
-    assert_eq!(
-        findings,
-        [
-            "rivals: abinit: benchmarks/1_a/input.toml at 20 Ha: moments None μB, no moment on an atom that the cell \
-             starts magnetic"
-        ],
-        "{findings:?}"
-    );
+    let [finding] = findings.as_slice() else {
+        panic!("{findings:?}")
+    };
+    assert!(finding.starts_with("rivals: abinit: benchmarks/1_a/input.toml at 20 Ha: moments None μB, no moment on an atom that the cell starts magnetic"));
+    assert!(finding.contains(r#""site_moments_mu_b":null"#));
 }
 
 #[test]

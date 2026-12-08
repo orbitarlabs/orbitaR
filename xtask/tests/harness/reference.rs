@@ -1,3 +1,5 @@
+mod evidence;
+
 use super::rival::{ABINIT, INPUT, PW, TUNED, rivals_tree};
 use xtask::Env;
 

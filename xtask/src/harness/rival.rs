@@ -158,6 +158,10 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
+    pub(crate) fn worker_count(&self) -> usize {
+        self.ranks * self.threads
+    }
+
     pub(crate) fn lines(&self) -> &[String] {
         &self.input
     }
@@ -289,9 +293,12 @@ pub(crate) enum Clocks {
 
 pub(crate) struct Rivals {
     root: PathBuf,
+    pub(super) evidence_dir: PathBuf,
+    pub(super) runs: PathBuf,
     prefix: PathBuf,
     pub(crate) settings: Settings,
     pub(crate) tuned: Tuned,
+    pub(super) refusals: std::cell::RefCell<Vec<serde_json::Value>>,
 }
 
 pub(crate) struct Job {
@@ -303,6 +310,15 @@ pub(crate) struct Job {
     pub(crate) mixing: Vec<String>,
     pub(crate) mpiexec: Vec<String>,
     pub(crate) claim: Option<ClaimPart>,
+}
+
+impl Job {
+    pub(super) fn step_cap(&self) -> usize {
+        self.cell.steps.unwrap_or(match self.code {
+            Rival::Abinit => 500,
+            Rival::Qe => 100,
+        })
+    }
 }
 
 type Dataset = (String, String, Vec<u8>);
@@ -386,6 +402,31 @@ pub(crate) struct ClaimPart {
     pub(crate) busy_cores: usize,
 }
 
+#[derive(Default, Serialize)]
+pub(crate) struct ScfProgress {
+    last_iteration: Option<usize>,
+    last_energy_change_ha: Option<f64>,
+    estimated_accuracy_ha: Option<f64>,
+    pub(super) total_moment_mu_b: Option<f64>,
+    pub(super) stop_message: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) evidence_errors: Vec<String>,
+}
+
+impl ScfProgress {
+    pub(super) fn field<T>(&mut self, name: &str, line: &str, value: Option<T>) -> Option<T> {
+        if value.is_none() {
+            self.evidence_errors
+                .push(format!("{name}: cannot parse {line}"));
+        }
+        value
+    }
+}
+
+pub(super) fn printed_number(token: &str) -> Option<f64> {
+    token.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 pub(crate) trait Adapter: Sync {
     fn name(&self) -> &'static str;
     fn command(&self) -> Command;
@@ -402,7 +443,17 @@ pub(crate) trait Adapter: Sync {
     fn clock(&self, line: &str) -> Option<Clock>;
     fn unconverged(&self, line: &str) -> bool;
 
-    fn moments(&self, stdout: &str) -> Option<Vec<f64>>;
+    fn evidence_outputs(&self) -> &'static [&'static str] {
+        &["stdout"]
+    }
+    fn scf_progress(&self, line: &str, progress: &mut ScfProgress);
+    fn stop_line(&self, line: &str) -> bool;
+    fn total_moment<'a>(&self, line: &'a str) -> Option<&'a str>;
+    fn pressure_line<'a>(&self, line: &'a str) -> Option<(&'a str, f64)>;
+    fn site_moments(&self, stdout: &str) -> Result<Option<Vec<f64>>, String>;
+    fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
+        self.site_moments(stdout).ok().flatten()
+    }
     fn valence(&self, bytes: &[u8]) -> Option<f64>;
     fn datasets(
         &self,
@@ -960,7 +1011,14 @@ impl Rivals {
             prefix: prefix.to_owned(),
             settings,
             tuned,
+            refusals: Default::default(),
+            evidence_dir: root.join("target/rival-evidence"),
+            runs: PathBuf::from("runs"),
         })
+    }
+
+    pub(crate) fn evidence_dir(&self) -> &Path {
+        &self.evidence_dir
     }
 
     pub(crate) fn cutoff(&self, code: Rival, cell: &Cell) -> Result<f64, String> {
@@ -1091,7 +1149,7 @@ impl Rivals {
                 frozen.unwrap_or("none")
             ));
         }
-        if layout.ranks * layout.threads != threads {
+        if layout.worker_count() != threads {
             return Err(format!(
                 "{TUNED}: the {} layout at {threads} threads runs {} ranks × {} threads",
                 code.adapter().name(),
@@ -1156,14 +1214,28 @@ impl Rivals {
             .chain((datasets.iter()).map(|(_, path, bytes)| (path.clone(), bytes.as_slice())))
             .collect();
         let build = |_: &Path| Ok(self.command(job));
-        engine::cold(
+        let capture = (mode == Mode::Stress)
+            .then(|| engine::ColdDir::new(self.evidence_dir(), &self.runs).map(std::rc::Rc::new))
+            .transpose()
+            .map_err(Failure::Harness)?;
+        let result = engine::cold_with_files(
             &files,
             build,
             Stream::Stdout,
             code.adapter().step(),
             timeout,
+            capture.clone(),
         )
-        .and_then(|run| agreed(code, run, clocks, job.cell.steps))
+        .and_then(|run| agreed(code, run, clocks, job.cell.steps));
+        if let Some(dir) = capture {
+            for (_, path, _) in &datasets {
+                let _ = fs::remove_file(dir.path.join(path));
+            }
+            if let Err(Failure::Harness(reason) | Failure::Engine(reason)) = &result {
+                self.refused(job, &[(stop_ha, &dir)], reason);
+            }
+        }
+        result
     }
 
     pub(crate) fn input_text(

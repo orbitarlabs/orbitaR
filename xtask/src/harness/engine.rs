@@ -124,6 +124,7 @@ impl Stream {
 
 pub(crate) struct Run {
     pub(crate) stdout: String,
+    pub(crate) files: Option<std::rc::Rc<ColdDir>>,
     pub(crate) seconds: f64,
     pub(crate) peak_rss_bytes: u64,
     pub(crate) peak_pss_bytes: u64,
@@ -216,7 +217,61 @@ pub(crate) fn cold(
     step: StepLine,
     timeout: Duration,
 ) -> Result<Run, Failure> {
-    let dir = sandbox().map_err(Failure::Harness)?;
+    cold_with_files(files, build, stream, step, timeout, None)
+}
+
+pub(crate) struct ColdDir {
+    pub(crate) directory_error: Option<String>,
+    pub(crate) relative: PathBuf,
+    pub(crate) stdout_error: std::cell::RefCell<Option<String>>,
+    pub(crate) path: PathBuf,
+    keep: std::cell::Cell<bool>,
+}
+
+impl ColdDir {
+    pub(crate) fn new(root: &Path, runs: &Path) -> Result<Self, String> {
+        let parent = root.join(runs);
+        let durable = fs::create_dir_all(&parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))
+            .and_then(|()| sandbox_in(&parent));
+        let (path, directory_error) = match durable {
+            Ok(path) => (path, None),
+            Err(reason) => (sandbox()?, Some(reason)),
+        };
+        Ok(Self {
+            relative: runs.join(path.file_name().unwrap_or_default()),
+            path,
+            directory_error,
+            stdout_error: Default::default(),
+            keep: false.into(),
+        })
+    }
+
+    pub(crate) fn retain(&self) {
+        self.keep.set(self.directory_error.is_none());
+    }
+}
+
+impl Drop for ColdDir {
+    fn drop(&mut self) {
+        if !self.keep.get() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+pub(crate) fn cold_with_files(
+    files: &[(String, &[u8])],
+    build: impl FnOnce(&Path) -> Result<Command, Failure>,
+    stream: Stream,
+    step: StepLine,
+    timeout: Duration,
+    capture: Option<std::rc::Rc<ColdDir>>,
+) -> Result<Run, Failure> {
+    let dir = match &capture {
+        Some(files) => files.path.clone(),
+        None => sandbox().map_err(Failure::Harness)?,
+    };
     let scope = dir.with_extension("scope");
     let result = place(&dir, files)
         .and_then(|()| build(&dir))
@@ -231,10 +286,14 @@ pub(crate) fn cold(
             let mut command = if SHIMMED {
                 let shim = shim_path()?;
                 let mut command = Command::new(&shim);
-                (command.arg(SHIM).arg(stream.names().0))
-                    .arg(timeout.as_millis().to_string())
-                    .arg(built.get_program())
-                    .args(built.get_args());
+                (command.arg(SHIM).arg(if capture.is_some() {
+                    "stdout-file"
+                } else {
+                    stream.names().0
+                }))
+                .arg(timeout.as_millis().to_string())
+                .arg(built.get_program())
+                .args(built.get_args());
                 command
             } else {
                 built
@@ -248,16 +307,24 @@ pub(crate) fn cold(
             if SHIMMED {
                 shimmed(command, timeout)
             } else {
-                watched(&mut command, &dir, stream, timeout)
+                watched(&mut command, &dir, stream, timeout, capture.is_some())
             }
         })
         .and_then(|watch| {
+            if let Some(files) = &capture {
+                files.stdout_error.replace(watch.capture_error.clone());
+            }
             LAST_PEAKS.set(Some([watch.peak_rss_bytes, watch.peak_pss_bytes]));
             finish(watch, stream, step)
         });
-    let _ = fs::remove_dir_all(&dir);
+    if capture.is_none() {
+        let _ = fs::remove_dir_all(&dir);
+    }
     let _ = fs::remove_dir_all(&scope);
-    result
+    result.map(|mut run| {
+        run.files = capture;
+        run
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -422,8 +489,9 @@ pub fn shim(args: &[OsString]) -> ExitCode {
         eprintln!("usage: xtask {SHIM} stdout|stderr <timeout ms> <engine> [args]");
         return ExitCode::FAILURE;
     };
+    let capture = stream == "stdout-file";
     let stream = match stream.to_str() {
-        Some("stdout") => Stream::Stdout,
+        Some("stdout" | "stdout-file") => Stream::Stdout,
         Some("stderr") => Stream::Stderr,
         _ => {
             eprintln!("{SHIM}: the stamped stream is stdout or stderr, not {stream:?}");
@@ -450,7 +518,13 @@ pub fn shim(args: &[OsString]) -> ExitCode {
         .and_then(|dir| {
             let mut command = Command::new(engine);
             command.args(rest);
-            watched(&mut command, &dir, stream, Duration::from_millis(timeout))
+            watched(
+                &mut command,
+                &dir,
+                stream,
+                Duration::from_millis(timeout),
+                capture,
+            )
         });
     if let Some(trace) = std::env::var_os(HOLD_TRACE) {
         let between = format!(
@@ -579,11 +653,15 @@ fn shim_path() -> Result<PathBuf, Failure> {
 }
 
 fn sandbox() -> Result<PathBuf, String> {
+    sandbox_in(&std::env::temp_dir())
+}
+
+fn sandbox_in(parent: &Path) -> Result<PathBuf, String> {
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let tag = RandomState::new().hash_one((std::process::id(), nanos));
-    let dir = std::env::temp_dir().join(format!("orbitar-{tag:016x}"));
+    let dir = parent.join(format!("orbitar-{tag:016x}"));
     fs::create_dir(&dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -606,6 +684,8 @@ fn place(dir: &Path, files: &[(String, &[u8])]) -> Result<(), Failure> {
 
 #[derive(Serialize, Deserialize)]
 struct Watched {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_error: Option<String>,
     lines: Vec<(f64, String)>,
     written: String,
     seconds: f64,
@@ -621,6 +701,7 @@ fn watched(
     dir: &Path,
     stream: Stream,
     timeout: Duration,
+    capture: bool,
 ) -> Result<Watched, Failure> {
     let program = command.get_program().to_string_lossy().into_owned();
     let harness = |e: std::io::Error| Failure::Harness(format!("{program}: {e}"));
@@ -633,6 +714,7 @@ fn watched(
         Stream::Stderr => command.stdout(sink).stderr(Stdio::piped()),
         Stream::Stdout => command.stderr(sink).stdout(Stdio::piped()),
     };
+    let copy = capture.then(|| File::create(dir.join(name)));
     let mut child = spawn(command).map_err(harness)?;
     let start = Instant::now();
     let pipe: Box<dyn Read + Send> = match stream {
@@ -651,7 +733,7 @@ fn watched(
     };
     let (closing, closed) = mpsc::channel::<()>();
     let listener = std::thread::spawn(move || {
-        let lines = listen(pipe, start);
+        let lines = listen(pipe, start, copy);
         drop(closing);
         lines
     });
@@ -696,6 +778,7 @@ fn watched(
     };
     if timed_out_s.is_some() {
         return Ok(Watched {
+            capture_error: None,
             lines: Vec::new(),
             written: String::new(),
             seconds: elapsed.as_secs_f64(),
@@ -705,9 +788,11 @@ fn watched(
             timed_out_s,
         });
     }
-    let lines =
-        (listener.join()).map_err(|_| Failure::Harness(format!("the {name} reader panicked")))?;
+    let (lines, capture_error) = listener
+        .join()
+        .map_err(|_| Failure::Harness(format!("the {name} reader panicked")))?;
     Ok(Watched {
+        capture_error,
         lines,
         written: fs::read_to_string(&path).map_err(file)?,
         seconds: elapsed.as_secs_f64(),
@@ -756,6 +841,7 @@ fn finish(watch: Watched, stream: Stream, step: StepLine) -> Result<Run, Failure
     };
     Ok(Run {
         stdout,
+        files: None,
         seconds: watch.seconds,
         peak_rss_bytes: watch.peak_rss_bytes,
         peak_pss_bytes: watch.peak_pss_bytes,
@@ -784,16 +870,53 @@ fn linux_process_tree_pss_bytes(pid: u32) -> u64 {
         .sum::<u64>()
 }
 
-fn listen(pipe: impl Read, start: Instant) -> Vec<(f64, String)> {
-    (BufReader::new(pipe).split(b'\n'))
+struct OutputCopy<'a> {
+    pipe: Box<dyn Read + Send>,
+    file: File,
+    error: &'a mut Option<String>,
+}
+
+impl Read for OutputCopy<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.pipe.read(bytes)?;
+        if self.error.is_none()
+            && let Err(e) = self.file.write_all(&bytes[..n])
+        {
+            *self.error = Some(e.to_string());
+        }
+        Ok(n)
+    }
+}
+
+fn listen(
+    pipe: Box<dyn Read + Send>,
+    start: Instant,
+    copy: Option<std::io::Result<File>>,
+) -> (Vec<(f64, String)>, Option<String>) {
+    let mut error = None;
+    let pipe: Box<dyn Read + '_> = match copy {
+        Some(Ok(file)) => Box::new(OutputCopy {
+            pipe,
+            file,
+            error: &mut error,
+        }),
+        Some(Err(e)) => {
+            error = Some(e.to_string());
+            pipe
+        }
+        None => pipe,
+    };
+    let lines = BufReader::new(pipe)
+        .split(b'\n')
         .map_while(Result::ok)
-        .map(|line| {
+        .map(|bytes| {
             (
                 start.elapsed().as_secs_f64(),
-                String::from_utf8_lossy(&line).into_owned(),
+                String::from_utf8_lossy(&bytes).into_owned(),
             )
         })
-        .collect()
+        .collect();
+    (lines, error)
 }
 
 fn orbitar_step(line: &str) -> Option<f64> {

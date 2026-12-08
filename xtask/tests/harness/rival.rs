@@ -2518,3 +2518,56 @@ fn a_zero_drift_budget_cannot_certify_a_cutoff_pressure() {
         pair["budget_gpa"] = 0.0.into()
     });
 }
+
+#[test]
+fn a_claim_with_a_missing_reference_tensor_keeps_both_stops_beside_the_attempt_record() {
+    let tuned = TUNED.replace("benchmarks/1_a/input.toml", "benchmarks/9_c/c.toml");
+    let root = rivals_tree("claim-refusal-evidence", INPUT, &tuned, PW, ABINIT);
+    write(&root, "benchmarks/9_c/c.toml", INPUT);
+    let (outcome, record) = claim(&root, true);
+    let Outcome::Fail(why) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(why.contains("missing full stress tensor"), "{why}");
+    let b = blocks(&record, "abinit")[0];
+    let events = b["refused_pairs"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    let runs = events[0]["samples"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        let output = run["output_dir"].as_str().unwrap();
+        assert!(why.contains(output), "{why}");
+        assert!(
+            root.join("records/rival-evidence")
+                .join(output)
+                .join("stdout")
+                .is_file()
+        );
+    }
+    assert!(b["pressure_reference"].is_null());
+}
+
+#[test]
+fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
+    let tuned = TUNED.replace("benchmarks/1_a/input.toml", "benchmarks/9_c/c.toml");
+    let abinit = format!(
+        "{ABINIT}\nabinit_stress 0\nif awk '/^optstress/ {{s=$2}} /^toldfe/ {{h=$2}} END {{exit !(s==1 && h<5e-10)}}' run.abi; then echo 'check stopped early' >&2; exit 7; fi"
+    );
+    let root = rivals_tree("claim-failed-check", INPUT, &tuned, PW, &abinit);
+    write(&root, "benchmarks/9_c/c.toml", INPUT);
+    let (_, record) = claim(&root, true);
+    let b = blocks(&record, "abinit")[0];
+    let events = b["refused_pairs"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(
+        events[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("check stopped early")
+    );
+    let samples = events[0]["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 2);
+    assert_eq!(samples[0]["requested_stop_ha"], 3.674932217565499e-9);
+    assert_eq!(samples[1]["requested_stop_ha"], 3.674932217565499e-9 / 10.0);
+    assert_ne!(samples[0]["output_dir"], samples[1]["output_dir"]);
+}

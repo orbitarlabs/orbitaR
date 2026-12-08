@@ -146,11 +146,20 @@ fn smoke_judges_only_the_records_of_this_run() {
             ("benchmarks/1_a/case.toml", ACTIVE),
             ("target/benchmarks/push/1_a.json", stale),
             ("target/benchmarks/push/keep.txt", "mine\n"),
+            (
+                "target/benchmarks/push/rival-evidence/runs/old/stdout",
+                "old",
+            ),
         ],
     );
     let f = xtask::run(&["smoke"], &root, &fake_cargo(&root, "exit 0"));
     assert!(has(&f, "push: 1_a left no readable record"), "{f:?}");
     assert!(root.join("target/benchmarks/push/keep.txt").exists());
+    assert!(
+        !root
+            .join("target/benchmarks/push/rival-evidence/runs")
+            .exists()
+    );
 }
 
 #[test]
@@ -172,6 +181,10 @@ fn a_run_of_one_case_clears_that_cases_record_and_keeps_its_peers() {
             ),
         ],
     );
+    let runs = root.join("target/benchmarks/push/rival-evidence/runs");
+    for id in ["1_a", "2_b"] {
+        std::fs::create_dir_all(runs.join(id)).unwrap();
+    }
     let f = xtask::run(
         &["bench", "push", "2_b"],
         &root,
@@ -183,6 +196,8 @@ fn a_run_of_one_case_clears_that_cases_record_and_keeps_its_peers() {
         std::fs::read_to_string(root.join("target/benchmarks/push/1_a.json")).unwrap(),
         stale.replace("<id>", "1_a")
     );
+    assert!(runs.join("1_a").exists());
+    assert!(!runs.join("2_b").exists());
 }
 
 #[test]

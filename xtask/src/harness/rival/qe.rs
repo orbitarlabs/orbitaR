@@ -111,7 +111,7 @@ impl Adapter for Qe {
             s,
             "/\n&electrons\n  conv_thr = {:?}\n  electron_maxstep = {}\n  startingpot = 'atomic'\n  startingwfc = 'atomic+random'",
             RY_PER_HA * stop_ha,
-            cell.steps.unwrap_or(100)
+            job.step_cap()
         );
         for line in &job.mixing {
             let _ = writeln!(s, "  {line}");
@@ -174,18 +174,55 @@ impl Adapter for Qe {
         line.contains("convergence NOT achieved")
     }
 
-    fn moments(&self, stdout: &str) -> Option<Vec<f64>> {
-        let (_, block) = stdout.rsplit_once("Magnetic moment per site")?;
-        let rows = (block.lines().skip(1)).take_while(|l| !l.trim().is_empty());
-        rows.map(|l| {
-            l.split_once("magn=")?
-                .1
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()
-        })
-        .collect()
+    fn scf_progress(&self, line: &str, progress: &mut super::ScfProgress) {
+        if let Some(tail) = line.strip_prefix("iteration #") {
+            let iteration = tail.split_whitespace().next().and_then(|s| s.parse().ok());
+            progress.last_iteration = progress.field("last_iteration", line, iteration);
+        } else if let Some(tail) = line.strip_prefix("estimated scf accuracy") {
+            let accuracy = tail
+                .trim()
+                .strip_prefix('<')
+                .and_then(|s| s.strip_suffix("Ry"))
+                .and_then(|s| super::printed_number(s.trim()))
+                .map(|ry| ry / RY_PER_HA);
+            progress.estimated_accuracy_ha =
+                progress.field("estimated_accuracy_ha", line, accuracy);
+        }
+    }
+
+    fn stop_line(&self, line: &str) -> bool {
+        self.unconverged(line) || line.starts_with("convergence has been achieved")
+    }
+
+    fn total_moment<'a>(&self, line: &'a str) -> Option<&'a str> {
+        let tail = line.strip_prefix("total magnetization")?;
+        Some(tail.trim().strip_prefix('=').unwrap_or_default())
+    }
+
+    fn pressure_line<'a>(&self, line: &'a str) -> Option<(&'a str, f64)> {
+        let (_, tail) = line.split_once("(kbar)")?;
+        Some((
+            tail.trim().strip_prefix("P=").unwrap_or_default().trim(),
+            0.1,
+        ))
+    }
+
+    fn site_moments(&self, stdout: &str) -> Result<Option<Vec<f64>>, String> {
+        let Some((_, block)) = stdout.rsplit_once("Magnetic moment per site") else {
+            return Ok(None);
+        };
+        block
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.trim().is_empty())
+            .map(|line| {
+                line.split_once("magn=")
+                    .and_then(|(_, s)| s.split_whitespace().next())
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| format!("site_moments_mu_b: cannot parse {line}"))
+            })
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 
     fn valence(&self, bytes: &[u8]) -> Option<f64> {
