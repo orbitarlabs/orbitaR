@@ -211,3 +211,18 @@ fn rivals_refuse_a_ladder_that_does_not_ascend_below_the_converged_cutoff() {
         );
     }
 }
+
+#[test]
+fn a_stress_reference_requires_a_positive_finite_component_bound() {
+    let root = rivals_tree("invalid-stress-bound", INPUT, TUNED, PW, ABINIT);
+    for bound in ["0", "NaN", "inf"] {
+        let findings = crate::lever(&["rivals", "reference", "--stress-bound-gpa", bound], &root);
+        assert!(
+            has(
+                &findings,
+                "--stress-bound-gpa requires a positive finite component bound"
+            ),
+            "{bound}: {findings:?}"
+        );
+    }
+}

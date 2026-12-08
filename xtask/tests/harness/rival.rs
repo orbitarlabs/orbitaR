@@ -2471,3 +2471,50 @@ fn uncertified_pressure(name: &str, change: impl FnOnce(&mut toml::Table)) {
     );
     assert!(a["e_ha_per_atom"].is_number(), "{a}");
 }
+
+fn uncertified_pair(name: &str, change: impl FnOnce(&mut toml::Value)) {
+    uncertified_pressure(name, |frozen| {
+        let pair = &mut frozen["pressure_references"]["benchmarks/1_a/input.toml"]
+            .as_array_mut()
+            .unwrap()[0]["pair"];
+        change(pair);
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_needs_a_converged_scf_step_in_each_run() {
+    uncertified_pair("pressure-no-steps", |pair| {
+        pair["tight"]["steps"] = 0.into()
+    });
+}
+
+#[test]
+fn two_zero_stops_cannot_certify_a_cutoff_pressure() {
+    uncertified_pair("pressure-zero-stops", |pair| {
+        pair["coarse"]["stop_ha"] = 0.0.into();
+        pair["tight"]["stop_ha"] = 0.0.into();
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_requires_positive_resolution_even_for_shear() {
+    uncertified_pair("pressure-zero-resolution", |pair| {
+        pair["tight"]["resolution_gpa"][0][1] = 0.0.into();
+    });
+}
+
+#[test]
+fn a_cutoff_pressure_pair_requires_a_full_hex_output_digest() {
+    for hash in ["b".repeat(63), "z".repeat(64)] {
+        uncertified_pair("pressure-invalid-digest", |pair| {
+            pair["tight"]["output_sha256"] = hash.into()
+        });
+    }
+}
+
+#[test]
+fn a_zero_drift_budget_cannot_certify_a_cutoff_pressure() {
+    uncertified_pair("pressure-zero-budget", |pair| {
+        pair["budget_gpa"] = 0.0.into()
+    });
+}

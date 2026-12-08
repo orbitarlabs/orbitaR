@@ -838,3 +838,33 @@ fn a_rung_that_exhausts_its_pressure_pairs_keeps_its_converged_energy() {
     assert_eq!(fields[3].as_float(), Some(0.0));
     assert!(fields[4].as_float().unwrap().is_nan());
 }
+
+#[test]
+fn a_reference_refuses_a_magnetic_moment_that_only_matches_in_one_direction() {
+    let abinit = format!(
+        "t=0.01\n{ABINIT}\nabinit_stress 0\nm=$(awk '/^toldfe / {{print ($2>5e-10 ? 1 : 3)}}' run.abi)\n{ABINIT_MOMENT}"
+    );
+    let root = rivals_tree("reference-changed-moment", &spin_si(), TUNED, PW, &abinit);
+    let env = Env {
+        rivals: Some(root.join("rivals")),
+        ..crate::env(false)
+    };
+    let findings = xtask::run(
+        &[
+            "rivals",
+            "reference",
+            "abinit",
+            "--cell",
+            "benchmarks/1_a/input.toml",
+        ],
+        &root,
+        &env,
+    );
+    assert!(
+        has(
+            &findings,
+            "pressure unmeasured: the checked SCFs differ in magnetic state"
+        ),
+        "{findings:?}"
+    );
+}

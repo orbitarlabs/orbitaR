@@ -1,3 +1,3 @@
-sha256 = "9ea7fe89b6262f203217fd5ab1ade5410449757ea73e1a6effdae452e7173d6c"
-reviewer = "claude-review-75-cc91b82"
-reason = "Rival pressure and stress references must converge for the scored quantity at the next tighter stop. The shared pressure score gives each reference 2.5% of the bound for drift. A floor without a passing pair leaves the bound unmeasured. No tolerance change."
+sha256 = "dbf1e45e9ca192e84df60f7a104640300fc0aae93cdbe7816dc6b773c38200e3"
+reviewer = "PENDING"
+reason = "Require public evidence for the rival reference stop ladder, magnetic state, deck identity, tensor labels, printed resolution and drift budget. Score pressure and stress with the same acceptance bounds."

@@ -99,7 +99,6 @@ impl Pair {
     fn decade(&self) -> bool {
         self.policy == POLICY
             && self.budget_gpa.is_finite()
-            && self.budget_gpa > 0.0
             && self.tight.stop_ha > 0.0
             && supplied_check(self.coarse.stop_ha, (self.tight.stop_ha, &self.tight)).is_ok()
             && self.tight.deck_sha256 != self.coarse.deck_sha256
@@ -123,22 +122,15 @@ impl Pair {
             .all(|sample| decks.get(&stress_deck(sample.stop_ha)) == Some(&sample.deck_sha256))
     }
 
-    pub(crate) fn converged_stress_gpa(&self, component_bound_gpa: f64) -> Option<[[f64; 3]; 3]> {
-        let budget = Observable::Stress {
-            component_bound_gpa,
-        }
-        .budget();
-        (self.decade()
-            && budget.is_finite()
-            && budget > 0.0
+    fn stress_converged(&self) -> bool {
+        self.decade()
             && (0..3).all(|i| {
                 (0..3).all(|j| {
                     let drift = (self.coarse.stress_gpa[i][j] - self.tight.stress_gpa[i][j]).abs();
                     drift + self.coarse.resolution_gpa[i][j] + self.tight.resolution_gpa[i][j]
-                        <= budget
+                        <= self.budget_gpa
                 })
-            }))
-        .then_some(self.tight.stress_gpa)
+            })
     }
 
     pub(crate) fn pressure(&self, budget: f64) -> Option<f64> {
@@ -307,9 +299,7 @@ impl Rivals {
             let pair = Pair::new(coarse, tight, budget);
             let passes = match observable {
                 Observable::Pressure { .. } => pair.pressure(budget).is_some(),
-                Observable::Stress {
-                    component_bound_gpa,
-                } => pair.converged_stress_gpa(component_bound_gpa).is_some(),
+                Observable::Stress { .. } => pair.stress_converged(),
             };
             if passes {
                 return Ok(pair);
