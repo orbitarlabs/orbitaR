@@ -1,3 +1,3 @@
 sha256 = "91a3625e80fa5c1954c680e042fed16503be677f04780747892704e8f7bc9f95"
-reviewer = "PENDING"
-reason = "Keep the measured SCF progress, pressure, stress, moments and cold outputs for refused rival references and retain unanchored calibration pairs without changing scoring or cutoffs."
+reviewer = "claude-review-77-0dc24db"
+reason = "Retain the evidence for refused rival references and record lower calibration rungs as unmeasured for scoring when their high-cutoff reference fails. This diagnostics change preserves scoring, budgets, tolerances and cutoffs."
