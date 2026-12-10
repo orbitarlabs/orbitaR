@@ -214,7 +214,7 @@ fn measure(
         let stop = code.stop_kind(mode).start_or(STOP_HA);
         let run = (rivals.run(&job, jth, stop, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
         let sample = (mode == Mode::Stress)
-            .then(|| rivals.stress_sample(&job, jth, stop, &run, rivals.pressure_observable()));
+            .then(|| rivals.stress_sample(&job, stop, &run, rivals.pressure_observable()));
         let e = run
             .steps
             .last()

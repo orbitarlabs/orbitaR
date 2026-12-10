@@ -1,3 +1,3 @@
-sha256 = "f501796d97838bfd3a5d4214f80cd1efff901d5e1f6f63f6901d8b71b241a24f"
-reviewer = "claude-review-78-661c183"
-reason = "ABINIT pressure and stress references require confirmed tolvrs decades from 1e-12 to 1e-18 and must pass the existing observable drift budget. ABINIT energy references and timed runs retain toldfe, QE retains conv_thr, and case tolerances and frozen cutoffs are unchanged."
+sha256 = "8e7bbeb6375e23ef7ec92aba2d26b25d6cc79af9fa030d4ac8f9c67d6139c137"
+reviewer = "claude-review-79-6a9226d"
+reason = "Each untimed ABINIT pressure or stress reference that reaches its SCF cap gets one cold retry at the same stop with the FAQ eigensolver settings. Preserve the capped evidence and certify the deck actually used under the existing drift budget. Timed runs and energy references keep their original decks."
