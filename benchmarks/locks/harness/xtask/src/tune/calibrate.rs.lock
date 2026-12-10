@@ -1,3 +1,3 @@
-sha256 = "69eff2644a45b2b78ec5f87033e5844bcd0126ffd3655322ea13d9377e466fec"
-reviewer = "claude-review-78-661c183"
-reason = "ABINIT pressure and stress references require confirmed tolvrs decades from 1e-12 to 1e-18 and must pass the existing observable drift budget. ABINIT energy references and timed runs retain toldfe, QE retains conv_thr, and case tolerances and frozen cutoffs are unchanged."
+sha256 = "c1caf9d9c59eed8dcf33e762cac341243a89bca94a9d43c8cd12214e78c15016"
+reviewer = "PENDING"
+reason = "A capped untimed ABINIT pressure or stress reference retries once from cold with the FAQ eigensolver settings. Evidence retains the original cap and the certified deck identity. Both attempts use the same stop, mixing, cutoff and drift budget."

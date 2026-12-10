@@ -442,6 +442,9 @@ pub(crate) trait Adapter: Sync {
         mode: Mode,
         datasets: &[(String, String, Vec<u8>)],
     ) -> Result<String, String>;
+    fn capped_retry(&self, _mode: Mode, _deck: &str) -> Option<String> {
+        None
+    }
     fn step(&self) -> engine::StepLine;
     fn clock(&self, line: &str) -> Option<Clock>;
     fn unconverged(&self, line: &str) -> bool;
@@ -1208,37 +1211,63 @@ impl Rivals {
         timeout: Duration,
     ) -> Result<Run, Failure> {
         let (code, adapter) = (job.code, job.code.adapter());
-        let (datasets, text) = self
+        let (datasets, mut text) = self
             .input(job, jth, stop_ha, mode)
             .map_err(Failure::Harness)?;
         same_valence(code, &job.cell, &datasets, jth)?;
         let (name, _) = adapter.input_file();
-        let files: Vec<(String, &[u8])> = std::iter::once((name.to_owned(), text.as_bytes()))
-            .chain((datasets.iter()).map(|(_, path, bytes)| (path.clone(), bytes.as_slice())))
-            .collect();
-        let build = |_: &Path| Ok(self.command(job));
-        let capture = (mode == Mode::Stress)
-            .then(|| engine::ColdDir::new(self.evidence_dir(), &self.runs).map(std::rc::Rc::new))
-            .transpose()
-            .map_err(Failure::Harness)?;
-        let result = engine::cold_with_files(
-            &files,
-            build,
-            Stream::Stdout,
-            code.adapter().step(),
-            timeout,
-            capture.clone(),
-        )
-        .and_then(|run| agreed(code, run, clocks, job.cell.steps));
-        if let Some(dir) = capture {
-            for (_, path, _) in &datasets {
-                let _ = fs::remove_file(dir.path.join(path));
+        let mut retried = false;
+        loop {
+            let files: Vec<(String, &[u8])> = std::iter::once((name.to_owned(), text.as_bytes()))
+                .chain((datasets.iter()).map(|(_, path, bytes)| (path.clone(), bytes.as_slice())))
+                .collect();
+            let build = |_: &Path| Ok(self.command(job));
+            let capture = (mode == Mode::Stress)
+                .then(|| {
+                    engine::ColdDir::new(
+                        self.evidence_dir(),
+                        &self.runs,
+                        super::reuse::sha256(text.as_bytes()),
+                    )
+                    .map(std::rc::Rc::new)
+                })
+                .transpose()
+                .map_err(Failure::Harness)?;
+            let raw = engine::cold_with_files(
+                &files,
+                build,
+                Stream::Stdout,
+                code.adapter().step(),
+                timeout,
+                capture.clone(),
+            );
+            let cap = raw
+                .as_ref()
+                .ok()
+                .and_then(|run| cap_failure(code, run, job.cell.steps));
+            let capped = cap.is_some();
+            let result = match cap {
+                Some(failure) => Err(failure),
+                None => raw.and_then(|run| agreed(code, run, clocks)),
+            };
+            if let Some(dir) = capture {
+                for (_, path, _) in &datasets {
+                    let _ = fs::remove_file(dir.path.join(path));
+                }
+                if let Err(Failure::Harness(reason) | Failure::Engine(reason)) = &result {
+                    self.refused(job, &[(stop_ha, &dir)], reason);
+                }
             }
-            if let Err(Failure::Harness(reason) | Failure::Engine(reason)) = &result {
-                self.refused(job, &[(stop_ha, &dir)], reason);
+            if capped
+                && !retried
+                && let Some(retry) = adapter.capped_retry(mode, &text)
+            {
+                retried = true;
+                text = retry;
+            } else {
+                return result;
             }
         }
-        result
     }
 
     pub(crate) fn input_text(
@@ -1352,9 +1381,8 @@ impl Rivals {
     }
 }
 
-fn agreed(code: Rival, run: Run, clocks: Clocks, cap: Option<usize>) -> Result<Run, Failure> {
+fn cap_failure(code: Rival, run: &Run, cap: Option<usize>) -> Option<Failure> {
     let name = code.adapter().name();
-    let lost = |why: String| Err(Failure::Engine(format!("{name}: {why}")));
     for (_, line) in &run.lines {
         if code.adapter().unconverged(line) {
             let changes: Vec<String> =
@@ -1367,18 +1395,24 @@ fn agreed(code: Rival, run: Run, clocks: Clocks, cap: Option<usize>) -> Result<R
                 run.steps.len(),
                 changes.join(", ")
             );
-            return match cap {
-                Some(cap) => Err(Failure::Harness(format!(
+            return Some(match cap {
+                Some(cap) => Failure::Harness(format!(
                     "{name}: {why}, at the input's step cap scf.max_iterations = {cap}, which every code shares: \
                      the cap, not {name}, stopped it, so it is no loss; raise the cap"
-                ))),
-                None => lost(why),
-            };
+                )),
+                None => Failure::Engine(format!("{name}: {why}")),
+            });
         }
     }
+    None
+}
+
+fn agreed(code: Rival, run: Run, clocks: Clocks) -> Result<Run, Failure> {
     match (clocks_agree(code, &run.lines), clocks) {
         (Ok(()), _) => Ok(run),
-        (Err(why), Clocks::Loss) => lost(why),
+        (Err(why), Clocks::Loss) => {
+            Err(Failure::Engine(format!("{}: {why}", code.adapter().name())))
+        }
         (Err(why), Clocks::Warning) => {
             println!("rivals: {}: warning: {why}", code.adapter().name());
             Ok(run)

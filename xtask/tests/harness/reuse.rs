@@ -805,7 +805,7 @@ fn a_supplied_check_one_decade_beyond_the_next_tighter_stop_is_refused() {
     });
 }
 
-fn replay_pressure(name: &str, damage: impl FnOnce(&mut Value)) -> Value {
+fn replay_pressure(name: &str, cap_tight: bool, damage: impl FnOnce(&mut Value)) -> Value {
     let (root, earlier) = reusable(name);
     write(
         &root,
@@ -814,6 +814,9 @@ fn replay_pressure(name: &str, damage: impl FnOnce(&mut Value)) -> Value {
     );
     let path = root.join("rivals/abinit/bin/abinit");
     let mut body = std::fs::read_to_string(&path).unwrap();
+    if cap_tight {
+        body.push_str("\nif grep -qx 'tolvrs 1e-13' run.abi && ! grep -q '^tolrde ' run.abi; then echo 'nstep=500 was not enough SCF cycles to converge'; exit 0; fi\n");
+    }
     body.push_str("\nif grep -q '^optstress 1' run.abi; then abinit_stress 0; fi\n");
     std::fs::write(path, body).unwrap();
     git(&root, &["add", "-A"]);
@@ -831,7 +834,12 @@ fn replay_pressure(name: &str, damage: impl FnOnce(&mut Value)) -> Value {
     let decks = &block["reuse_key"]["decks"];
     assert_eq!(decks["stress_1e-12"], pair["coarse"]["deck_sha256"]);
     assert_ne!(decks["reference"], decks["stress_1e-12"]);
-    assert_eq!(decks["stress_1e-13"], pair["tight"]["deck_sha256"]);
+    let tight = if cap_tight {
+        "stress_1e-13_retry"
+    } else {
+        "stress_1e-13"
+    };
+    assert_eq!(decks[tight], pair["tight"]["deck_sha256"]);
     assert_ne!(decks["check"], decks["stress_1e-13"]);
     assert_ne!(decks["check"], decks["reference"]);
     damage(block);
@@ -847,7 +855,7 @@ fn replayed_pressure(record: &Value) -> &Value {
 }
 
 fn damaged_pressure_is_rerun(name: &str, damage: impl FnOnce(&mut Value)) {
-    let second = replay_pressure(name, damage);
+    let second = replay_pressure(name, false, damage);
     let block = replayed_pressure(&second);
     assert!(
         block["reused"].is_null() && block["pressure_reference"].is_object(),
@@ -872,7 +880,7 @@ fn a_reference_from_a_different_stress_deck_requires_a_fresh_run() {
 
 #[test]
 fn a_pressure_pair_from_both_recorded_decks_is_reused() {
-    let second = replay_pressure("reuse-matching-stress-decks", |_| {});
+    let second = replay_pressure("reuse-matching-stress-decks", false, |_| {});
     let block = replayed_pressure(&second);
     assert!(
         block["reused"].is_object(),
@@ -880,4 +888,14 @@ fn a_pressure_pair_from_both_recorded_decks_is_reused() {
         why_of(&second, "abinit")
     );
     assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
+}
+
+#[test]
+fn a_pair_with_a_cold_retry_is_reused_with_its_actual_deck() {
+    let second = replay_pressure("reuse-retried-stress-deck", true, |_| {});
+    assert!(
+        replayed_pressure(&second)["reused"].is_object(),
+        "{:?}",
+        why_of(&second, "abinit")
+    );
 }

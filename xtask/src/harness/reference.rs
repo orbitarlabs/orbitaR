@@ -151,8 +151,8 @@ pub(crate) fn pressure_budget(bound: f64) -> f64 {
     bound * REFERENCE_DRIFT_SHARE / pressure_score(live_reference_count, cutoff_reference_count)
 }
 
-pub(crate) fn stress_deck(stop: f64) -> String {
-    format!("stress_{stop:e}")
+pub(crate) fn stress_decks(stop: f64) -> [String; 2] {
+    [format!("stress_{stop:e}"), format!("stress_{stop:e}_retry")]
 }
 
 pub(crate) struct Measured {
@@ -243,9 +243,11 @@ impl Pair {
     }
 
     pub(crate) fn uses_decks(&self, decks: &std::collections::BTreeMap<String, String>) -> bool {
-        [&self.coarse, &self.tight]
-            .iter()
-            .all(|sample| decks.get(&stress_deck(sample.stop.value())) == Some(&sample.deck_sha256))
+        [&self.coarse, &self.tight].iter().all(|sample| {
+            stress_decks(sample.stop.value())
+                .iter()
+                .any(|key| decks.get(key) == Some(&sample.deck_sha256))
+        })
     }
 
     fn stress_converged(&self, code: Rival) -> bool {
@@ -382,7 +384,6 @@ impl Rivals {
     pub(crate) fn stress_sample(
         &self,
         job: &Job,
-        jth: &[(String, Vec<u8>)],
         stop: f64,
         run: &Run,
         observable: Observable,
@@ -408,10 +409,7 @@ impl Rivals {
                 stress_gpa,
                 resolution_gpa,
                 moments: job.code.adapter().moments(&run.stdout).unwrap_or_default(),
-                deck_sha256: sha256(
-                    self.input_text(job, jth, stop.value(), Mode::Stress)?
-                        .as_bytes(),
-                ),
+                deck_sha256: files.deck_sha256.clone(),
                 output_sha256: sha256(run.stdout.as_bytes()),
             })
         };
@@ -435,7 +433,7 @@ impl Rivals {
         let run = self
             .run(job, jth, stop, Mode::Stress, execution.0, execution.1)
             .map_err(why)?;
-        let coarse = self.stress_sample(job, jth, stop, &run, observable)?;
+        let coarse = self.stress_sample(job, stop, &run, observable)?;
         self.checked_reference(job, jth, coarse, observable, execution)
     }
 
@@ -468,7 +466,7 @@ impl Rivals {
                 .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
             let start = self.refusals.borrow().len();
             let tight = self
-                .stress_sample(job, jth, stop, &next, observable)
+                .stress_sample(job, stop, &next, observable)
                 .inspect_err(|reason| self.include_coarse(job, &coarse, start, reason))?;
             let runs = [
                 (coarse.sample.stop.value(), coarse.files.as_ref()),

@@ -916,7 +916,7 @@ fn capped() -> String {
 fn a_rival_that_the_input_step_cap_stops_unconverged_stops_the_claim_and_is_no_loss() {
     let abinit = ABINIT.replace(
         "echo \" Proc.",
-        "echo ' nstep=6 was not enough SCF cycles to converge'\necho \" Proc.",
+        "if ! grep -q '^tolrde ' run.abi; then echo ' nstep=6 was not enough SCF cycles to converge'; fi\necho \" Proc.",
     );
     let root = rivals_tree("rival-capped", &capped(), TUNED, PW, &abinit);
     let (outcome, record) = claim(&root, true);

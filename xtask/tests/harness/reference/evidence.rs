@@ -582,7 +582,9 @@ fn capped_scfs_report_the_last_iteration_and_the_rivals_termination_message() {
         let root = capped_fixture("capped-reference", qe);
         let (findings, row) = replay(&root, code);
         assert!(crate::has(&findings, message), "{findings:?}");
-        let sample = &row["refused_pairs"][0]["samples"][0];
+        let attempts = row["refused_pairs"].as_array().unwrap();
+        assert_eq!(attempts.len(), if code == "abinit" { 2 } else { 1 });
+        let sample = &attempts.last().unwrap()["samples"][0];
         assert!(row["pressure_reference"].is_null());
         if code == "abinit" {
             assert_eq!(sample["requested_tolvrs"], 1e-12);
@@ -667,4 +669,92 @@ fn an_unwritable_archive_preserves_the_reference_decision_and_reports_the_missin
             }
         }
     }
+}
+
+#[test]
+fn a_capped_silicon_reference_retries_cold_and_certifies_the_decks_it_used() {
+    use sha2::{Digest, Sha256};
+    let input = include_str!("../../../../benchmarks/11_speed_scaling/input.toml");
+    let tuned = format!("{TUNED}\n[abinit.mixing]\ninput = [\"diemac 10.0\", \"diemix 0.3\"]\n");
+    let root = rivals_tree("silicon-pressure-retry", input, &tuned, PW, "");
+    for (name, output) in [
+        ("capped", include_str!("fixtures/si2-170-capped.abo")),
+        ("1e-12", include_str!("fixtures/si2-170-1e-12.abo")),
+        ("1e-13", include_str!("fixtures/si2-170-1e-13.abo")),
+    ] {
+        write(&root, &format!("{name}.abo"), output);
+    }
+    let replay = format!(
+        r#"set -eu
+root='{}'
+test ! -e previous-scf
+touch previous-scf
+limit=$(awk '/^tolvrs / {{print $2}}' run.abi)
+if grep -q '^tolrde ' run.abi; then
+    cp run.abi "$root/$limit.retry"
+    cp "$root/$limit.abo" run.abo
+else
+    cp run.abi "$root/$limit.original"
+    cp "$root/capped.abo" run.abo
+fi
+cat run.abo"#,
+        root.display()
+    );
+    super::super::rival::script(&root.join("rivals/abinit/bin/abinit"), &replay);
+    let (findings, row) = replay_at(&root, "abinit", "170");
+    assert!(findings.is_empty(), "{findings:?}");
+    let pair = &row["pressure_reference"];
+    let refusals = row["refused_pairs"].as_array().unwrap();
+    assert_eq!(refusals.len(), 2);
+    for ((side, stop, steps), refusal) in [("coarse", "1e-12", 94), ("tight", "1e-13", 122)]
+        .into_iter()
+        .zip(refusals)
+    {
+        let sample = &refusal["samples"][0];
+        assert_eq!(sample["last_iteration"], 500);
+        let original = fs::read_to_string(root.join(format!("{stop}.original"))).unwrap();
+        let saved = root
+            .join("target/rival-evidence")
+            .join(sample["output_dir"].as_str().unwrap());
+        assert_eq!(fs::read_to_string(saved.join("run.abi")).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(saved.join("run.abo")).unwrap(),
+            include_str!("fixtures/si2-170-capped.abo")
+        );
+        let retry = fs::read_to_string(root.join(format!("{stop}.retry"))).unwrap();
+        assert_eq!(
+            retry,
+            format!("{original}tolrde 0.001\nnline 8\nnnsclo 2\n"),
+            "ABINIT Ground-state FAQ: “set tolrde to 0.001, increase the value of nline” (https://docs.abinit.org/faq/ground_state/#the-scf-cycle-does-not-converge)"
+        );
+        assert_eq!(pair[side]["steps"], steps);
+        assert_eq!(
+            pair[side]["deck_sha256"],
+            crate::harness::hex(&Sha256::digest(retry.as_bytes()))
+        );
+    }
+    assert!((pair["pressure_change_gpa"].as_f64().unwrap() - 3.53052e-7).abs() < 1e-12);
+    assert!((pair["budget_gpa"].as_f64().unwrap() - 0.0025).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_failed_tight_retry_keeps_its_coarse_partner_and_the_first_cap() {
+    let abinit = r#"if grep -qx 'tolvrs 1e-12' run.abi; then abinit_stress 0
+elif grep -q '^tolrde ' run.abi; then echo 'retry failed' >&2; exit 3
+else echo ' nstep=   37 was not enough SCF cycles to converge;'
+fi"#;
+    let root = fixture("tight-retry-failed", abinit, "");
+    let (findings, row) = replay(&root, "abinit");
+    assert!(crate::has(&findings, "retry failed"), "{findings:?}");
+    assert!(row["pressure_reference"].is_null());
+    let events = row["refused_pairs"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    let first = events[0]["samples"].as_array().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["requested_tolvrs"], 1e-13);
+    let final_pair = events[1]["samples"].as_array().unwrap();
+    assert_eq!(final_pair.len(), 2);
+    assert_eq!(final_pair[0]["requested_tolvrs"], 1e-12);
+    assert_eq!(final_pair[1]["requested_tolvrs"], 1e-13);
+    assert_ne!(first[0]["output_dir"], final_pair[1]["output_dir"]);
 }
