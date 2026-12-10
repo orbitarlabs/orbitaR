@@ -725,7 +725,10 @@ cat run.abo"#,
         assert_eq!(
             retry,
             format!("{original}tolrde 0.001\nnline 8\nnnsclo 2\n"),
-            "ABINIT Ground-state FAQ: “set tolrde to 0.001, increase the value of nline” (https://docs.abinit.org/faq/ground_state/#the-scf-cycle-does-not-converge)"
+            "When adjusting mixing does not resolve the stall, the ABINIT Ground-state FAQ advises \
+             “set tolrde to 0.001”, increase nline to “6 or 8 instead of the default 4”, and increase \
+             nnsclo to “2 instead of the default”. \
+             https://docs.abinit.org/faq/ground_state/#the-scf-cycle-does-not-converge"
         );
         assert_eq!(pair[side]["steps"], steps);
         assert_eq!(

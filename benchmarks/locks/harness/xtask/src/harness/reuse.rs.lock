@@ -1,3 +1,3 @@
 sha256 = "8e7bbeb6375e23ef7ec92aba2d26b25d6cc79af9fa030d4ac8f9c67d6139c137"
-reviewer = "PENDING"
-reason = "A capped untimed ABINIT pressure or stress reference retries once from cold with the FAQ eigensolver settings. Evidence retains the original cap and the certified deck identity. Both attempts use the same stop, mixing, cutoff and drift budget."
+reviewer = "claude-review-79-6a9226d"
+reason = "Each untimed ABINIT pressure or stress reference that reaches its SCF cap gets one cold retry at the same stop with the FAQ eigensolver settings. Preserve the capped evidence and certify the deck actually used under the existing drift budget. Timed runs and energy references keep their original decks."
