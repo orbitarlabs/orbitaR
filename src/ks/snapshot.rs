@@ -1,10 +1,11 @@
 use super::crystal::{Crystal, Density, Vectors};
 use super::scf::{Iteration, LdosMode, State};
+use super::storage::Block;
 use super::{Failure, Mixer, Weight};
 use crate::model::Draft;
 use crate::paw::Dataset;
 use crate::pw::{Mat, c64};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 pub(crate) trait OpenCheckpoint {
     type Files: CheckpointFiles;
@@ -12,7 +13,7 @@ pub(crate) trait OpenCheckpoint {
 }
 
 pub(crate) trait CheckpointFiles {
-    fn load(&self) -> Option<Vec<u8>>;
+    fn load(&self, streamed: bool) -> Option<Box<dyn Read>>;
     fn due(&self) -> bool;
     fn save(&mut self, snapshot: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()>;
     fn clear(&self);
@@ -72,30 +73,30 @@ impl Writer<'_> {
     }
 }
 
-pub(super) struct Reader<'a>(pub(super) &'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a mut dyn Read);
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (value, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(value)
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let mut bytes = [0; N];
+        self.0.read_exact(&mut bytes).ok()?;
+        Some(bytes)
     }
     pub(super) fn integer(&mut self) -> Option<u64> {
-        let n = u64::from_le_bytes(self.take(8)?.try_into().ok()?);
+        let n = u64::from_le_bytes(self.take()?);
         (n < INTEGER_LIMIT).then_some(n)
     }
     pub(super) fn count(&mut self) -> Option<usize> {
         self.integer()?.try_into().ok()
     }
     pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.take(1)? {
+        match self.take::<1>()? {
             [0] => Some(false),
             [1] => Some(true),
             _ => None,
         }
     }
     pub(super) fn float(&mut self) -> Option<f64> {
-        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        Some(f64::from_le_bytes(self.take()?))
     }
     pub(super) fn complex(&mut self) -> Option<c64> {
         Some(c64::new(self.float()?, self.float()?))
@@ -132,9 +133,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(super) type Snapshot = Iteration<Vectors>;
-
-impl Snapshot {
+impl<B: Block> Iteration<B> {
     pub(super) fn write(&self, out: &mut dyn Write) -> io::Result<()> {
         let w = &mut Writer(out);
         let s = &self.state;
@@ -157,19 +156,22 @@ impl Snapshot {
         }
         w.flag(s.bands_converged)?;
         w.flag(s.still_growing)?;
-        w.array(&self.guesses, |w, spin| w.array(spin, |w, v| v.snapshot(w)))?;
+        w.array(&self.guesses, |w, spin| {
+            w.array(spin, |w, v| v.view()?.snapshot(w))
+        })?;
         s.input.snapshot(w)?;
         s.mixer.snapshot(w)
     }
 
     pub(super) fn restored(
-        bytes: &[u8],
+        input: &mut dyn Read,
         crystal: &Crystal<'_>,
         most: usize,
         free: &Density,
         mixing: &[Weight],
+        mut retain: impl FnMut(usize, Vectors) -> Option<B>,
     ) -> Option<Self> {
-        let mut r = Reader(bytes);
+        let mut r = Reader(input);
         let step = r.count()?;
         let reported = r.count()?;
         if step == 0 || reported == 0 || reported > most {
@@ -178,7 +180,7 @@ impl Snapshot {
         let seeds = r.integer()?..;
         let tolerance = r.float()?;
         let smallest_density_change = r.float()?;
-        let ldos_mode = match r.take(1)? {
+        let ldos_mode = match r.take::<1>()? {
             [0] => LdosMode::Off,
             [1] => LdosMode::Watching(r.count()?),
             [2] => LdosMode::On,
@@ -192,17 +194,19 @@ impl Snapshot {
         let change = (r.float()?, r.float()?, r.float()?);
         let bands_converged = r.flag()?;
         let still_growing = r.flag()?;
+        let mut indices = 0..;
         let guesses = r.array(crystal.spins, |r| {
             r.exact(crystal.points.len())?;
             crystal
                 .points
                 .iter()
-                .map(|p| p.restored_vectors(r, reported))
+                .zip(&mut indices)
+                .map(|(p, i)| retain(i, p.restored_vectors(r, reported)?))
                 .collect()
         })?;
         let input = free.restored(&mut r)?;
         let mixer = Mixer::restored(&mut r, mixing)?;
-        r.0.is_empty().then_some(Self {
+        (r.0.read(&mut [0; 1]).ok()? == 0).then_some(Self {
             guesses,
             state: State {
                 step,

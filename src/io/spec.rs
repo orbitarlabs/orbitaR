@@ -109,6 +109,7 @@ struct OccupationKeys {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ScfKeys {
+    memory_budget_mib: Option<usize>,
     energy_tolerance_ha: Option<f64>,
     max_iterations: Option<usize>,
     mixer: Option<String>,
@@ -219,6 +220,7 @@ pub fn read_spec(text: &str) -> Result<Spec, String> {
     draft.moments = input.spin.moments;
     draft.width_ha = occupations.width_ha;
     draft.energy_tolerance_ha = scf.energy_tolerance_ha.unwrap_or(draft.energy_tolerance_ha);
+    draft.memory_budget_mib = scf.memory_budget_mib;
     draft.max_iterations = scf.max_iterations.unwrap_or(draft.max_iterations);
     let mixers = [
         ("linear", Mixer::Linear),

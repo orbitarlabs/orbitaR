@@ -1,3 +1,5 @@
+mod memory;
+
 use super::scf::{Datasets, ONE, input, solve, synthetic, synthetic_meta};
 use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
 use orbitar::io::read_spec;

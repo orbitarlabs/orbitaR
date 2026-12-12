@@ -1,9 +1,11 @@
+mod memory;
 pub(super) use super::density::Density;
 use super::density::{Columns, Occupied, Sums};
 use super::diagnosis::{Diagnosis, SphereState};
 pub(super) use super::field::Field;
 use super::mixer::MIXING_DAMPING;
 use super::run::Discretization;
+use super::storage::{Block, Shelf, failure};
 use super::{
     Failure, Hamiltonian, Local, Nonlocal, Weight, ewald_energy_ha, ewald_forces_ha_bohr,
     ewald_stress_ha_bohr3,
@@ -16,6 +18,7 @@ use crate::pw::{
     kinetic_strain, lowest, per_point, pool_threads, random, ritz_start, ritz_start_paired,
 };
 use crate::xc::Variable;
+use memory::{budget_error, grid_reserve};
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -134,9 +137,9 @@ struct Symmetry {
     cartesian: [[f64; 3]; 3],
 }
 
-pub(super) enum Start {
+pub(super) enum Start<B = Vectors> {
     Atoms { columns: usize, seed: u64 },
-    Warm(Vectors),
+    Warm(B),
 }
 
 #[derive(Clone)]
@@ -146,6 +149,13 @@ pub(super) enum Vectors {
 }
 
 impl Vectors {
+    pub(super) fn nrows(&self) -> usize {
+        match self {
+            Self::Complex(x) => x.nrows(),
+            Self::Real(x) => x.nrows(),
+        }
+    }
+
     pub(super) fn ncols(&self) -> usize {
         match self {
             Self::Complex(x) => x.ncols(),
@@ -168,9 +178,9 @@ impl Vectors {
     }
 }
 
-pub(super) struct Bands {
+pub(super) struct Bands<B = Vectors> {
     pub(super) values: Vec<f64>,
-    pub(super) vectors: Vectors,
+    pub(super) vectors: B,
     pub(super) converged: bool,
 }
 
@@ -205,6 +215,12 @@ impl<'a> Crystal<'a> {
             (&draft.cell, draft.cutoff_ha, spec.density_cutoff_ha());
         let coarse = Grid::coarse(cell, cutoff);
         let fine = Grid::fine(density_cutoff, &coarse);
+        if let Some(mib) = draft.memory_budget_mib {
+            let grids = grid_reserve(spec, &coarse, &fine);
+            if grids > (mib as u128) << 20 {
+                return Err(budget_error(grids));
+            }
+        }
         let largest_l = (datasets.iter())
             .flat_map(|d| d.draft().channels.iter().map(|c| c.l))
             .max()
@@ -326,7 +342,7 @@ impl<'a> Crystal<'a> {
             (Vec::new(), Vec::new(), images)
         };
         let kpoints = draft.kpoints.irreducible(&rotations);
-        let points = per_point(kpoints.points().len(), |point| {
+        let build_point = |point: usize| {
             let k = kpoints.points()[point];
             let basis = Basis::sphere(cell, k, cutoff);
             let fft =
@@ -347,7 +363,25 @@ impl<'a> Crystal<'a> {
                 fft,
                 projectors,
             }
-        });
+        };
+        let points = if let Some(mib) = draft.memory_budget_mib {
+            let limit = mib as u128 * (1 << 20);
+            let mut bytes = grid_reserve(spec, &coarse, &fine)
+                + (kpoints.points().len() + draft.kpoints.points().len()) as u128
+                    * memory::KPOINT_METADATA_BYTES;
+            (0..kpoints.points().len())
+                .map(|i| {
+                    let point = build_point(i);
+                    bytes += point.geometry_bytes();
+                    if bytes > limit {
+                        return Err(budget_error(bytes));
+                    }
+                    Ok(point)
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            per_point(kpoints.points().len(), build_point)
+        };
         let mut crystal = Self {
             spec,
             local: Vec::new(),
@@ -641,21 +675,37 @@ impl<'a> Crystal<'a> {
         }
     }
 
-    pub(super) fn bands(
+    pub(super) fn bands<S: Shelf>(
         &self,
         pool: Option<&Pool>,
         field: &Field,
-        starts: Vec<Vec<Start>>,
+        starts: Vec<Vec<Start<S::Block>>>,
         converged: usize,
         tolerance: f64,
-    ) -> Vec<Vec<Bands>> {
-        let solve =
-            |spin, point, start| self.solve(field, spin, point, start, converged, tolerance);
+        shelf: &S,
+    ) -> Result<Vec<Vec<Bands<S::Block>>>, Failure> {
+        let solve = |spin, k: usize, start| {
+            let start = match start {
+                Start::Atoms { columns, seed } => Start::Atoms { columns, seed },
+                Start::Warm(v) => Start::Warm(Block::unpack(v).map_err(failure)?),
+            };
+            let b = self.solve(field, spin, &self.points[k], start, converged, tolerance);
+            let vectors = shelf
+                .hold(spin * self.points.len() + k, b.vectors)
+                .map_err(failure)?;
+            Ok(Bands {
+                vectors,
+                values: b.values,
+                converged: b.converged,
+            })
+        };
         let Some(pool) = pool else {
             return (starts.into_iter().enumerate())
                 .map(|(spin, starts)| {
-                    (self.points.iter().zip(starts))
-                        .map(|(point, start)| solve(spin, point, start))
+                    starts
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, start)| solve(spin, k, start))
                         .collect()
                 })
                 .collect();
@@ -667,26 +717,31 @@ impl<'a> Crystal<'a> {
             loop {
                 let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
                 let Some((task, guess)) = next else {
-                    return done;
+                    return Ok(done);
                 };
                 let (spin, k) = (task / self.points.len(), task % self.points.len());
-                done.push((task, solve(spin, &self.points[k], guess)));
+                done.push((task, solve(spin, k, guess)?));
             }
         };
-        let results: Vec<Vec<(usize, Bands)>> =
+        let results: Vec<Result<Vec<_>, Failure>> =
             pool.run(|| per_point(SOLVES_IN_FLIGHT, |_| in_flight()));
-        let mut solved: Vec<(usize, Bands)> = results.into_iter().flatten().collect();
+        let mut solved: Vec<_> = results
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         solved.sort_by_key(|&(task, _)| task);
         let mut solved = solved.into_iter().map(|(_, bands)| bands);
-        (0..spins)
+        Ok((0..spins)
             .map(|_| solved.by_ref().take(self.points.len()).collect())
-            .collect()
+            .collect())
     }
 
-    pub(super) fn forces(
+    pub(super) fn forces<B: Block>(
         &self,
         density: &Density,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         occupations: &[Vec<Vec<f64>>],
     ) -> Result<Vec<[f64; 3]>, Failure> {
         let fine = self.fine(density);
@@ -694,7 +749,7 @@ impl<'a> Crystal<'a> {
         let mut forces = ewald_forces_ha_bohr(&self.spec.draft().cell, &self.ions())?;
         self.form_factor_forces(&fine, &mut forces);
         self.compensation_forces(density, &fine, &mut forces);
-        self.nonlocal_forces(&field, bands, occupations, &mut forces);
+        self.nonlocal_forces(&field, bands, occupations, &mut forces)?;
         Ok(self.symmetrized_forces(forces))
     }
 
@@ -740,13 +795,13 @@ impl<'a> Crystal<'a> {
         forces.copy_from_slice(&added);
     }
 
-    fn nonlocal_forces(
+    fn nonlocal_forces<B: Block>(
         &self,
         field: &Field,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         occupations: &[Vec<Vec<f64>>],
         forces: &mut [[f64; 3]],
-    ) {
+    ) -> Result<(), Failure> {
         let cell = &self.spec.draft().cell;
         let weights = self.kpoints.weights();
         for (spin, (bands, occupations)) in bands.iter().zip(occupations).enumerate() {
@@ -754,7 +809,8 @@ impl<'a> Crystal<'a> {
                 .zip(bands.iter().zip(occupations))
                 .zip(weights);
             for (((point, &k), (b, f)), &weight) in solved {
-                let x = point.columns(&b.vectors);
+                let vectors = b.vectors.view().map_err(failure)?;
+                let x = point.columns(&vectors);
                 for (a, projectors) in self.projectors(point).iter().enumerate() {
                     let p = x.projections(projectors, f.len());
                     let m = self.residual_projections(field, spin, a, &p, &b.values);
@@ -779,6 +835,7 @@ impl<'a> Crystal<'a> {
                 }
             }
         }
+        Ok(())
     }
 
     fn residual_projections(
@@ -800,10 +857,10 @@ impl<'a> Crystal<'a> {
         })
     }
 
-    pub(super) fn stress(
+    pub(super) fn stress<B: Block>(
         &self,
         density: &Density,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         occupations: &[Vec<Vec<f64>>],
     ) -> Result<[[f64; 3]; 3], Failure> {
         let cell = &self.spec.draft().cell;
@@ -814,7 +871,7 @@ impl<'a> Crystal<'a> {
             ewald_stress_ha_bohr3(cell, &self.ions())?.map(|row| row.map(|x| x * volume));
         let parts = [
             self.density_strain(density, &fine),
-            self.band_strain(&field, bands, occupations),
+            self.band_strain(&field, bands, occupations)?,
             self.frame_strain(density),
         ];
         for part in parts {
@@ -900,12 +957,12 @@ impl<'a> Crystal<'a> {
         strain
     }
 
-    fn band_strain(
+    fn band_strain<B: Block>(
         &self,
         field: &Field,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         occupations: &[Vec<Vec<f64>>],
-    ) -> [[f64; 3]; 3] {
+    ) -> Result<[[f64; 3]; 3], Failure> {
         let cell = &self.spec.draft().cell;
         let volume = cell.volume();
         let weights = self.kpoints.weights();
@@ -916,7 +973,8 @@ impl<'a> Crystal<'a> {
                 .zip(bands.iter().zip(occupations))
                 .zip(weights);
             for (((point, &k), (b, f)), &weight) in solved {
-                let x = point.columns(&b.vectors);
+                let vectors = b.vectors.view().map_err(failure)?;
+                let x = point.columns(&vectors);
                 for (g, m) in point.basis.millers().iter().enumerate() {
                     let q = cell.wavevector(std::array::from_fn(|i| k[i] + f64::from(m[i])));
                     let held: f64 = (f.iter().enumerate())
@@ -962,7 +1020,7 @@ impl<'a> Crystal<'a> {
                 }
             }
         }
-        strain
+        Ok(strain)
     }
 
     fn frame_strain(&self, density: &Density) -> [[f64; 3]; 3] {
@@ -1208,11 +1266,11 @@ impl<'a> Crystal<'a> {
         })
     }
 
-    pub(super) fn output(
+    pub(super) fn output<B: Block>(
         &self,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         occupations: &[Vec<Vec<f64>>],
-    ) -> (Density, f64) {
+    ) -> Result<(Density, f64), Failure> {
         let draft = self.spec.draft();
         let n = self.coarse.points().len();
         let mut kinetic_ha = Default::default();
@@ -1230,10 +1288,11 @@ impl<'a> Crystal<'a> {
                 self.points.iter().zip(bands).zip(occupations).zip(weights)
             {
                 let projectors = self.projectors(point);
+                let vectors = b.vectors.view().map_err(failure)?;
                 let k = Occupied {
                     fft: &point.fft,
                     basis: &point.basis,
-                    vectors: point.columns(&b.vectors),
+                    vectors: point.columns(&vectors),
                     occupations: f,
                     weight,
                     projectors: &projectors,
@@ -1255,7 +1314,7 @@ impl<'a> Crystal<'a> {
             onsite,
             kinetic,
         };
-        (self.symmetrized(density), kinetic_ha.total())
+        Ok((self.symmetrized(density), kinetic_ha.total()))
     }
 
     fn symmetrized(&self, density: Density) -> Density {
@@ -1300,13 +1359,13 @@ impl<'a> Crystal<'a> {
         }
     }
 
-    pub(super) fn thermal_density(
+    pub(super) fn thermal_density<B: Block>(
         &self,
-        bands: &[Vec<Bands>],
+        bands: &[Vec<Bands<B>>],
         eigenvalues: &[Vec<f64>],
         fermi_level: f64,
         width: f64,
-    ) -> Option<Vec<c64>> {
+    ) -> Result<Option<Vec<c64>>, Failure> {
         let weights: Vec<Vec<f64>> = eigenvalues
             .iter()
             .map(|point| {
@@ -1320,13 +1379,13 @@ impl<'a> Crystal<'a> {
             })
             .collect();
         if weights.iter().flatten().any(|w| !w.is_finite()) {
-            return None;
+            return Ok(None);
         }
         if weights.iter().flatten().all(|&w| w == 0.0) {
-            return Some(vec![c64::default(); self.sphere.len()]);
+            return Ok(Some(vec![c64::default(); self.sphere.len()]));
         }
-        let (mut density, _) = self.output(bands, &[weights]);
-        Some(density.smooth.remove(0))
+        let (mut density, _) = self.output(bands, &[weights])?;
+        Ok(Some(density.smooth.remove(0)))
     }
 
     pub(super) fn kerker_hartree_powers(&self, input: &Density, output: &Density) -> (f64, f64) {
@@ -1599,15 +1658,29 @@ impl Point {
         r: &mut super::snapshot::Reader<'_>,
         reported: usize,
     ) -> Option<Vectors> {
-        let real = r.flag()?;
-        let rows = self.fft.len();
-        let columns = reported..=rows;
-        if real {
-            self.real.as_ref()?;
-            r.matrix(rows, columns, |r| r.float()).map(Vectors::Real)
+        Vectors::read(
+            r,
+            self.fft.len(),
+            reported..=self.fft.len(),
+            self.real.is_some(),
+        )
+    }
+}
+
+impl Vectors {
+    pub(super) fn read(
+        r: &mut super::snapshot::Reader<'_>,
+        rows: usize,
+        columns: std::ops::RangeInclusive<usize>,
+        paired: bool,
+    ) -> Option<Self> {
+        if r.flag()? {
+            if !paired {
+                return None;
+            }
+            r.matrix(rows, columns, |r| r.float()).map(Self::Real)
         } else {
-            r.matrix(rows, columns, |r| r.complex())
-                .map(Vectors::Complex)
+            r.matrix(rows, columns, |r| r.complex()).map(Self::Complex)
         }
     }
 }

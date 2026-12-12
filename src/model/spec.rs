@@ -87,6 +87,7 @@ pub struct Draft {
     pub discretization: bool,
     pub probe: Option<Probe>,
     pub checkpoint: Option<Checkpoint>,
+    pub memory_budget_mib: Option<usize>,
     pub threads: Option<NonZeroUsize>,
 }
 
@@ -116,13 +117,17 @@ impl Draft {
             discretization: false,
             probe: None,
             checkpoint: None,
+            memory_budget_mib: None,
             threads: None,
         }
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct Spec(Draft);
+pub struct Spec {
+    draft: Draft,
+    pub(crate) run_directory: std::path::PathBuf,
+}
 
 impl TryFrom<Draft> for Spec {
     type Error = String;
@@ -139,6 +144,16 @@ impl TryFrom<Draft> for Spec {
                 .all(|(_, p)| p.iter().all(|x| x.is_finite())),
             "structure.positions_fractional: every entry must be finite",
         )?;
+        if let Some(mib) = draft.memory_budget_mib {
+            rule(
+                mib > 0 && mib.checked_mul(1 << 20).is_some(),
+                "scf.memory_budget_mib must be a positive representable byte budget",
+            )?;
+            rule(
+                !draft.atoms.is_empty() && draft.probe.is_none(),
+                "scf.memory_budget_mib requires an SCF calculation",
+            )?;
+        }
         if let Some(save) = &draft.checkpoint {
             rule(
                 !save.directory.as_os_str().is_empty(),
@@ -226,7 +241,10 @@ impl TryFrom<Draft> for Spec {
             draft.max_iterations > 0,
             "scf.max_iterations must be at least 1",
         )?;
-        Ok(Self(draft))
+        Ok(Self {
+            draft,
+            run_directory: Default::default(),
+        })
     }
 }
 
@@ -317,26 +335,31 @@ fn positive(x: f64) -> bool {
 }
 
 impl Spec {
-    pub(crate) fn resolve_checkpoint(&mut self, parent: &std::path::Path) {
-        if let Some(setting) = &mut self.0.checkpoint {
+    pub fn resolve_directory(&mut self, parent: &std::path::Path) {
+        if self.draft.memory_budget_mib.is_some() {
+            self.run_directory = parent.to_owned();
+        }
+        if let Some(setting) = &mut self.draft.checkpoint {
             setting.directory = parent.join(&setting.directory);
         }
     }
 
     pub fn draft(&self) -> &Draft {
-        &self.0
+        &self.draft
     }
 
     pub fn functional(&self) -> Functional {
-        self.0.functional.unwrap_or(Functional::Pbe)
+        self.draft.functional.unwrap_or(Functional::Pbe)
     }
 
     pub fn density_cutoff_ha(&self) -> f64 {
-        self.0.density_cutoff_ha.unwrap_or(2.0 * self.0.cutoff_ha)
+        self.draft
+            .density_cutoff_ha
+            .unwrap_or(2.0 * self.draft.cutoff_ha)
     }
 
     pub fn threads(&self) -> NonZeroUsize {
-        (self.0.threads)
+        (self.draft.threads)
             .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
     }
 }

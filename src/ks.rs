@@ -10,6 +10,8 @@ mod probe;
 mod run;
 mod scf;
 mod snapshot;
+mod storage;
+pub(crate) use storage::{OpenScratch, ScratchIo};
 
 pub(crate) use snapshot::{CheckpointFiles, OpenCheckpoint};
 

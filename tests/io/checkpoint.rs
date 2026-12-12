@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 const OUTPUTS: &str = "\n[outputs]\nstep_energies = true\n";
 const HEADER: &[u8] = b"orbitaR SCF\x01";
 
-fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     directory(name, &[("datasets/C.xml", xml(&synthetic_draft()))])
 }
 
-fn deck(options: &str) -> String {
+pub(crate) fn deck(options: &str) -> String {
     carbon(&format!(
         "\n[datasets]\nfiles = {{ C = \"C.xml\" }}\n{options}"
     ))

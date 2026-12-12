@@ -167,6 +167,11 @@ pub struct Sampled {
 }
 
 impl Sampled {
+    pub(crate) fn sample_bytes(&self) -> usize {
+        (self.radial.capacity() + self.ylm.capacity()) * size_of::<f64>()
+            + self.ls.capacity() * size_of::<usize>()
+    }
+
     pub fn at(&self, basis: &Basis, position: [f64; 3]) -> Mat<c64> {
         let rows = basis.millers().len();
         assert_eq!(

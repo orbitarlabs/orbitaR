@@ -62,7 +62,8 @@ fn drive_spec(
                     .map_err(|_| protocol("POSDATA: a negative atom count"))?;
                 count(&template, atoms)?;
                 let positions = read_f64s(&mut stream, 3 * atoms)?;
-                let spec = geometry(&template, cell, &positions)?;
+                let mut spec = geometry(&template, cell, &positions)?;
+                spec.resolve_directory(directory);
                 let datasets = directory.join(&spec.draft().dataset_directory);
                 let mut files = DatasetFiles::at(&spec, &datasets);
                 let outcome = session.run(&spec, |z| files.read(z), |_, _| {})?;

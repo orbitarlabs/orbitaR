@@ -467,6 +467,16 @@ pub struct SphereFft {
 }
 
 impl SphereFft {
+    pub(crate) fn index_bytes(&self) -> usize {
+        self.rows.capacity()
+            + self.planes.capacity()
+            + size_of::<usize>()
+                * (self.slots.capacity()
+                    + self.columns.capacity()
+                    + self.lines.iter().map(Vec::capacity).sum::<usize>())
+            + self.lines.capacity() * size_of::<Vec<usize>>()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }

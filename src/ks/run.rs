@@ -95,8 +95,8 @@ impl Session {
         dataset: impl FnMut(u8) -> Result<Dataset, Failure>,
         on_step: impl FnMut(usize, f64),
     ) -> Result<Outcome, Failure> {
-        let warm = self.warm.take();
-        let (outcome, next, _) = solve(spec, dataset, warm.as_ref(), false, on_step)?;
+        let mut warm = self.warm.take();
+        let (outcome, next, _) = solve(spec, dataset, warm.as_mut(), false, on_step)?;
         self.warm = next;
         Ok(outcome)
     }
@@ -131,7 +131,7 @@ pub(super) fn checked(spec: &Spec, z: u8, given: Dataset) -> Result<Dataset, Fai
 fn solve(
     spec: &Spec,
     mut dataset: impl FnMut(u8) -> Result<Dataset, Failure>,
-    warm: Option<&Warm>,
+    warm: Option<&mut Warm>,
     diagnose: bool,
     on_step: impl FnMut(usize, f64),
 ) -> Result<(Outcome, Option<Warm>, Option<Diagnosis>), Failure> {

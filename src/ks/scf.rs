@@ -1,7 +1,8 @@
-use super::crystal::{Crystal, Density, Field, Start, Vectors};
+use super::crystal::{Crystal, Density, Field, Start};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
-use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
+use super::snapshot::{CheckpointFiles, OpenCheckpoint};
+use super::storage::{Block, Budgeted, Memory, Shelf, WarmBlocks, failure};
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
@@ -70,7 +71,7 @@ pub(super) struct Warm {
 
 struct Solution {
     reported: usize,
-    vectors: Vec<Vec<Vectors>>,
+    vectors: WarmBlocks,
     output: Density,
 }
 
@@ -115,7 +116,21 @@ struct ScfProblem<'a> {
 pub(super) fn ground_state(
     spec: &Spec,
     datasets: &[Dataset],
-    warm: Option<&Warm>,
+    warm: Option<&mut Warm>,
+    diagnose: bool,
+    on_step: impl FnMut(usize, f64),
+) -> Result<(Ground, Warm), Failure> {
+    if spec.draft().memory_budget_mib.is_some() {
+        ground_with::<Budgeted>(spec, datasets, warm, diagnose, on_step)
+    } else {
+        ground_with::<Memory>(spec, datasets, warm, diagnose, on_step)
+    }
+}
+
+fn ground_with<S: Shelf>(
+    spec: &Spec,
+    datasets: &[Dataset],
+    warm: Option<&mut Warm>,
     diagnose: bool,
     mut on_step: impl FnMut(usize, f64),
 ) -> Result<(Ground, Warm), Failure> {
@@ -144,6 +159,7 @@ pub(super) fn ground_state(
     }
     let free = on(pool.as_ref(), || crystal.guess());
     let settings = Draft {
+        memory_budget_mib: None,
         atoms: draft.atoms.iter().map(|&(z, _)| (z, [0.0; 3])).collect(),
         ..draft.clone()
     };
@@ -153,9 +169,12 @@ pub(super) fn ground_state(
         .as_ref()
         .map(|setting| setting.open(draft, datasets))
         .transpose()?;
-    let (fresh, mixing) = Iteration::fresh(&crystal, reported, warm, &free);
+    let cold = warm.is_none();
+    let first_reported = warm.as_ref().map_or(reported, |w| w.solution.reported);
+    let first_shelf = S::for_geometry(&crystal, first_reported + EXTRA_BANDS_AT_REPORTED_EDGE)?;
+    let (fresh, mixing) = Iteration::fresh(&crystal, reported, warm, &free, &first_shelf)?;
     let valence = (crystal.electrons / 2.0) as usize;
-    let can_use_ldos = warm.is_none()
+    let can_use_ldos = cold
         && smearing == Smearing::FermiDirac
         && crystal.spins == 1
         && fresh.state.input.kinetic.is_none()
@@ -183,15 +202,30 @@ pub(super) fn ground_state(
         can_use_ldos,
         stops,
     };
+    let mut restore_error = None;
     let restored = store.as_ref().and_then(|store| {
-        Snapshot::restored(
-            &store.load()?,
+        let mut input = store.load(S::BUDGETED)?;
+        let mut destination = None;
+        Iteration::restored(
+            &mut input,
             &crystal,
             problem.most,
             &free,
             &problem.mixing,
+            |i, v| {
+                let result = (|| {
+                    if destination.is_none() {
+                        destination = Some(first_shelf.with_columns(&crystal, v.ncols())?);
+                    }
+                    destination.as_ref().unwrap().hold(i, v).map_err(failure)
+                })();
+                result.map_err(|e| restore_error = Some(e)).ok()
+            },
         )
     });
+    if let Some(error) = restore_error {
+        return Err(error);
+    }
     let resumed_at_step = restored.as_ref().map(|it| it.state.step);
     let mut it = restored.map(Iteration::into_starts).unwrap_or(fresh);
     let io_error = |e: std::io::Error| Failure::Invalid(format!("checkpoint: {e}"));
@@ -199,7 +233,7 @@ pub(super) fn ground_state(
         if it.state.step >= draft.max_iterations {
             return Err(it.state.unconverged(problem.stops));
         }
-        match problem.advance(it, diagnose, &mut on_step)? {
+        match problem.advance::<S>(it, diagnose, &mut on_step, &first_shelf)? {
             Advance::Continue(next) => {
                 if let Some(store) = store.as_mut().filter(|s| s.due()) {
                     store.save(|out| next.write(out)).map_err(io_error)?;
@@ -222,8 +256,8 @@ pub(super) fn ground_state(
     Ok((ground, next))
 }
 
-enum Advance {
-    Continue(Snapshot),
+enum Advance<B> {
+    Continue(Iteration<B>),
     Done(Box<Ground>, Solution),
 }
 
@@ -234,19 +268,25 @@ pub(super) enum LdosMode {
     On,
 }
 
-impl Iteration<Start> {
-    fn fresh(
+impl<B: Block> Iteration<Start<B>> {
+    fn fresh<S: Shelf<Block = B>>(
         crystal: &Crystal<'_>,
         mut reported: usize,
-        warm: Option<&Warm>,
+        warm: Option<&mut Warm>,
         free: &Density,
-    ) -> (Self, Vec<Weight>) {
+        shelf: &S,
+    ) -> Result<(Self, Vec<Weight>), Failure> {
         let mut seeds = 1..;
-        let (guesses, input): (Vec<Vec<Start>>, _) = match warm {
+        let (guesses, input): (Vec<Vec<Start<B>>>, _) = match warm {
             Some(w) => {
                 reported = w.solution.reported;
-                let vectors = (w.solution.vectors.iter())
-                    .map(|spin| spin.iter().map(|v| Start::Warm(v.clone())).collect())
+                let vectors = w
+                    .solution
+                    .vectors
+                    .transfer(shelf)
+                    .map_err(failure)?
+                    .into_iter()
+                    .map(|spin| spin.into_iter().map(Start::Warm).collect())
                     .collect();
                 (vectors, w.solution.output.moved(&w.free, free))
             }
@@ -266,7 +306,7 @@ impl Iteration<Start> {
         };
         let (_, mixing): (Vec<f64>, Vec<Weight>) = crystal.components(&input).into_iter().unzip();
         let mixer = Mixer::damped(&mixing);
-        (
+        Ok((
             Self {
                 guesses,
                 state: State {
@@ -285,7 +325,7 @@ impl Iteration<Start> {
                 },
             },
             mixing,
-        )
+        ))
     }
 }
 
@@ -298,12 +338,13 @@ impl ScfProblem<'_> {
             .collect()
     }
 
-    fn advance(
+    fn advance<S: Shelf>(
         &self,
-        it: Iteration<Start>,
+        it: Iteration<Start<S::Block>>,
         diagnose: bool,
         on_step: &mut impl FnMut(usize, f64),
-    ) -> Result<Advance, Failure> {
+        initial: &S,
+    ) -> Result<Advance<S::Block>, Failure> {
         let Iteration { guesses, state } = it;
         let State {
             step,
@@ -324,7 +365,8 @@ impl ScfProblem<'_> {
         let field = on(pool.as_ref(), || {
             crystal.field(&input, &crystal.fine(&input))
         });
-        let bands = crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance);
+        let shelf = initial.with_columns(crystal, reported + EXTRA_BANDS_AT_REPORTED_EDGE)?;
+        let bands = crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance, &shelf)?;
         let eigenvalues: Vec<Vec<Vec<f64>>> = (bands.iter())
             .map(|spin| {
                 (spin.iter())
@@ -349,7 +391,7 @@ impl ScfProblem<'_> {
             .min(self.most),
             false => reported,
         };
-        let (output, kinetic_ha) = on(pool.as_ref(), || crystal.output(&bands, &counted));
+        let (output, kinetic_ha) = on(pool.as_ref(), || crystal.output(&bands, &counted))?;
         let change = crystal.change(&input, &output);
         let converged = bands.iter().flatten().all(|b| b.converged);
         let growing = self.adaptive && short && reported < self.most;
@@ -430,9 +472,12 @@ impl ScfProblem<'_> {
             };
             let solution = Solution {
                 reported,
-                vectors: (bands.into_iter())
-                    .map(|spin| spin.into_iter().map(|b| b.vectors).collect())
-                    .collect(),
+                vectors: S::finish(
+                    bands
+                        .into_iter()
+                        .map(|spin| spin.into_iter().map(|b| b.vectors).collect())
+                        .collect(),
+                ),
                 output,
             };
             return Ok(Advance::Done(Box::new(ground), solution));
@@ -461,7 +506,7 @@ impl ScfProblem<'_> {
         let mut ldos = if added == 0 && eligible {
             on(pool.as_ref(), || {
                 crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)
-            })
+            })?
         } else {
             None
         };
@@ -484,13 +529,24 @@ impl ScfProblem<'_> {
                 EIGENSOLVER_TOLERANCE_BOUNDS[1],
             );
         }
-        let guesses = (bands.into_iter())
+        let wider = (added != 0)
+            .then(|| initial.with_columns(crystal, grown + EXTRA_BANDS_AT_REPORTED_EDGE))
+            .transpose()?;
+        let mut indices = 0..;
+        let guesses = bands
+            .into_iter()
             .map(|spin| {
-                (spin.into_iter().zip(seeds.by_ref()))
-                    .map(|(b, seed)| b.vectors.widened(added, seed))
-                    .collect()
+                spin.into_iter()
+                    .zip(seeds.by_ref())
+                    .zip(&mut indices)
+                    .map(|((b, seed), i)| match &wider {
+                        None => Ok(b.vectors),
+                        Some(shelf) => shelf.hold(i, b.vectors.unpack()?.widened(added, seed)),
+                    })
+                    .collect::<std::io::Result<Vec<_>>>()
             })
-            .collect();
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(failure)?;
         if added == 0 {
             input = on(pool.as_ref(), || {
                 let (x, y) = (self.density_values(&input), self.density_values(&output));
@@ -587,8 +643,8 @@ fn strongly_damped(weight: &Weight) -> bool {
     weight.damping < 0.5 * MIXING_DAMPING
 }
 
-impl Iteration<Vectors> {
-    fn into_starts(self) -> Iteration<Start> {
+impl<B> Iteration<B> {
+    fn into_starts(self) -> Iteration<Start<B>> {
         Iteration {
             state: self.state,
             guesses: self

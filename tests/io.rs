@@ -1,4 +1,4 @@
-mod checkpoint;
+pub(crate) mod checkpoint;
 mod family;
 mod ipi;
 mod outcome;

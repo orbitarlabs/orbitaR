@@ -3,7 +3,7 @@ use crate::model::{Checkpoint, Draft};
 use crate::paw::Dataset;
 use sha2::{Digest, Sha256};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -50,6 +50,7 @@ fn engine_id() -> io::Result<Hash> {
 fn key(draft: &Draft, datasets: &[Dataset]) -> io::Result<Hash> {
     let mut settings = draft.clone();
     settings.checkpoint = None;
+    settings.memory_budget_mib = None;
     settings.max_iterations = 0;
     settings.threads = None;
     settings.forces = false;
@@ -177,7 +178,7 @@ impl CheckpointFiles for Store {
         clippy::disallowed_types,
         reason = "read a complete checkpoint for the current calculation"
     )]
-    fn load(&self) -> Option<Vec<u8>> {
+    fn load(&self, streamed: bool) -> Option<Box<dyn Read>> {
         let mut file = std::fs::File::open(&self.path).ok()?;
         let mut header = [0; HEADER.len()];
         let mut key = Hash::default();
@@ -186,16 +187,35 @@ impl CheckpointFiles for Store {
         if header != HEADER || key != self.key {
             return None;
         }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).ok()?;
-        let len = bytes.len().checked_sub(size_of::<Hash>())?;
-        let (payload, seal) = bytes.split_at(len);
-        if Sha256::digest(payload).as_slice() == seal {
+        if !streamed {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).ok()?;
+            let len = bytes.len().checked_sub(size_of::<Hash>())?;
+            let (payload, seal) = bytes.split_at(len);
+            if Sha256::digest(payload).as_slice() != seal {
+                return None;
+            }
             bytes.truncate(len);
-            Some(bytes)
-        } else {
-            None
+            return Some(Box::new(io::Cursor::new(bytes)));
         }
+        let start = file.stream_position().ok()?;
+        let len = file
+            .metadata()
+            .ok()?
+            .len()
+            .checked_sub(start + size_of::<Hash>() as u64)?;
+        let mut seal = Sealed {
+            output: io::sink(),
+            hash: Sha256::new(),
+        };
+        io::copy(&mut (&mut file).take(len), &mut seal).ok()?;
+        let mut expected = Hash::default();
+        file.read_exact(&mut expected).ok()?;
+        if seal.hash.finalize().as_slice() != expected {
+            return None;
+        }
+        file.seek(SeekFrom::Start(start)).ok()?;
+        Some(Box::new(BufReader::new(file.take(len))))
     }
 
     #[expect(
@@ -242,5 +262,27 @@ impl CheckpointFiles for Store {
                 self.path.display()
             );
         }
+    }
+}
+
+impl crate::ks::OpenScratch for Path {
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "only the creating process can access the unlinked SCF scratch file"
+    )]
+    fn scratch(&self) -> io::Result<impl crate::ks::ScratchIo + 'static> {
+        let nonce = RandomState::new().hash_one(());
+        let path = self.join(format!(".orbitar-{nonce:016x}.scratch"));
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).read(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 1 << 26);
+        let file = options.open(&path)?;
+        #[cfg(not(windows))]
+        std::fs::remove_file(path)?;
+        Ok(file)
     }
 }
