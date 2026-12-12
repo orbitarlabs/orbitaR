@@ -194,3 +194,21 @@ fn a_file_that_holds_another_element_or_none_fails_by_its_path() {
         "{missing:?}"
     );
 }
+
+#[test]
+fn a_profiled_run_reports_its_file_reading_seconds() {
+    let profiled = format!("{OWN_CARBON}\n[outputs]\nprofile = true\n");
+    let root = directory(
+        "profile",
+        &[
+            ("case/input.toml", carbon(&profiled)),
+            ("case/datasets/own/C.xml", xml(&synthetic_draft())),
+        ],
+    );
+    let json = run_file(root.join("case/input.toml").to_str().unwrap(), |_, _| {}).unwrap();
+    let fields: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        fields["profile"]["seconds"]["io"].as_f64().unwrap() > 0.0,
+        "{json}"
+    );
+}

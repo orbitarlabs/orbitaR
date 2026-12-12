@@ -105,7 +105,7 @@ impl<'a> DatasetFiles<'a> {
 
     pub fn json(&self, outcome: &Outcome) -> String {
         let mut fields = super::outcome::fields(outcome);
-        if let Some(seconds) = fields.pointer_mut("/profile/seconds") {
+        if let Some(seconds) = (fields.get_mut("profile")).and_then(|p| p.get_mut("seconds")) {
             seconds["io"] = json!(self.reading.as_secs_f64());
         }
         self.named(fields.to_string())

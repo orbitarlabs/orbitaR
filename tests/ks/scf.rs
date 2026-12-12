@@ -1282,21 +1282,22 @@ fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     assert!(json.get("ldos_fallback_steps").is_none());
 }
 
-fn profiled(threads: usize) -> (Outcome, Vec<usize>) {
+fn profiled(threads: usize) -> (Outcome, Vec<usize>, std::time::Duration) {
     let two = [[0.1, 0.2, 0.3], [0.6, 0.7, 0.8]];
     let extra = format!(
         "\n[outputs]\nprofile = true\nstep_energies = true\n\n[parallel]\nthreads = {threads}\n"
     );
     let mut reported = Vec::new();
     let spec = read_spec(&input(&two, &extra)).unwrap();
+    let clock = std::time::Instant::now();
     let outcome = run(&spec, synthetic, |step, _| reported.push(step)).unwrap();
-    (outcome, reported)
+    (outcome, reported, clock.elapsed())
 }
 
 #[test]
 fn profile_counts_do_not_depend_on_the_thread_count() {
     let deterministic = |threads| {
-        let (outcome, _) = profiled(threads);
+        let (outcome, _, _) = profiled(threads);
         let profile = outcome.profile().unwrap().clone();
         let steps: Vec<_> = (profile.steps.iter())
             .map(|s| {
@@ -1323,14 +1324,15 @@ fn profile_counts_do_not_depend_on_the_thread_count() {
 }
 
 #[test]
-fn profile_steps_follow_on_step_and_the_clock_from_solver_entry() {
-    let (outcome, reported) = profiled(1);
+fn profile_steps_follow_on_step_and_count_seconds_from_solver_entry_within_the_run() {
+    let (outcome, reported, run) = profiled(1);
     let profile = outcome.profile().unwrap();
     let steps: Vec<usize> = profile.steps.iter().map(|s| s.step).collect();
     assert_eq!(steps, reported);
     assert_eq!(steps.len(), outcome.scf().unwrap().steps);
     let since: Vec<_> = profile.steps.iter().map(|s| s.since_solver_entry).collect();
     assert!(since.is_sorted() && profile.seconds.setup <= since[0]);
+    assert!(since[since.len() - 1] <= run);
     let last = profile.steps.last().unwrap();
     assert_eq!(last.preconditioner, None);
     assert_eq!(
@@ -1347,7 +1349,7 @@ fn profile_steps_follow_on_step_and_the_clock_from_solver_entry() {
 
 #[test]
 fn the_profile_total_is_the_sum_of_its_steps() {
-    let (outcome, _) = profiled(1);
+    let (outcome, _, _) = profiled(1);
     let profile = outcome.profile().unwrap();
     let total = profile.total();
     let sum = |f: fn(&orbitar::ks::Counts) -> u64| {
