@@ -1,3 +1,3 @@
-sha256 = "eade6b839f0bbd53c16fb14521848b92ed1905ec5c0555a6b5257edbbe2e1c09"
-reviewer = "claude-review3-48-ef65fb3"
-reason = "Check standard pull request headings and reviewer bullets"
+sha256 = "a5d764d8f136c4e0325545f9532bbb45d925185bf7eb142315695899e9bf8190"
+reviewer = "codex-review-82-89ade77"
+reason = "README line cap 126 to 130 for the checkpoint example lines"
