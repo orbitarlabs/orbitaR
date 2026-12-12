@@ -768,6 +768,28 @@ fn the_runner_counts_a_case_its_tier_skips_as_skipped_never_as_passed() {
 }
 
 #[test]
+fn the_runner_counts_a_failed_case_as_ran() {
+    let root = tree(
+        "harness-tally-failed",
+        &[
+            ("benchmarks/1_a/case.toml", CASE),
+            ("benchmarks/1_a/input.toml", INPUT),
+        ],
+    );
+    fn wrong(_: &Evidence) -> Result<Metrics, String> {
+        Err("no code yet".into())
+    }
+    let bin = engine(&root, GOOD);
+    let session = Session::new(&root, &bin, Tier::Push, &root.join("records"));
+    let ran = libtest_mimic::run(
+        &libtest_mimic::Arguments::default(),
+        vec![trial(session, "1_a", wrong)],
+    );
+    assert_eq!((ran.num_passed, ran.num_failed, ran.num_ignored), (0, 1, 0));
+    assert_eq!(tally(&ran), "benchmarks: 1 case(s) ran, 0 skipped");
+}
+
+#[test]
 fn skips_and_outcome_names_follow_the_tier_and_status() {
     let retired = CASE.replace("\"active\"", "\"retired\"");
     let (outcome, _root) = run_case("harness-retired", &retired, INPUT, GOOD, honest);

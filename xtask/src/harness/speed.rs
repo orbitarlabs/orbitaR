@@ -463,6 +463,56 @@ pub(crate) fn memory(records: &[&BlockRecord], logs: Logs) -> Metrics {
     Metrics::from([(RSS_EXPONENT.to_owned(), exponent)])
 }
 
+pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
+    let at = format!(
+        "{} {} at {} threads",
+        block.code, block.input, block.threads
+    );
+    let runs = block.t_delta_s.len();
+    let lengths = [
+        block.wall_s.len(),
+        block.peak_rss_bytes.len(),
+        block.peak_pss_bytes.len(),
+    ];
+    let steps = block.steps.len();
+    if lengths.iter().any(|&n| n != runs) || (steps != 0 && steps != runs) {
+        return Err(format!(
+            "holds for {at} {runs} times to accuracy, {} wall times, {} RSS peaks, {} PSS peaks and {steps} step counts; each run gives one of each",
+            lengths[0], lengths[1], lengths[2]
+        ));
+    }
+    let (warm_t, warm_wall) = (&block.warmup["t_delta_s"], &block.warmup["wall_s"]);
+    let warmup = match (warm_t.is_null(), warm_wall.is_null()) {
+        (true, true) => None,
+        _ => Some((
+            warm_t.as_f64().unwrap_or(f64::NAN),
+            warm_wall.as_f64().unwrap_or(f64::NAN),
+        )),
+    };
+    let pairs = (block.t_delta_s.iter().copied())
+        .zip(block.wall_s.iter().copied())
+        .chain(warmup);
+    for (t, wall) in pairs {
+        if !(t > 0.0 && t <= wall && wall.is_finite()) {
+            return Err(format!(
+                "times {at} to accuracy in {t} s of a {wall} s run; a run reaches accuracy within (0, wall]"
+            ));
+        }
+    }
+    if block.timing
+        != timing(
+            &block.t_delta_s,
+            &block.peak_rss_bytes,
+            &block.peak_pss_bytes,
+        )
+    {
+        return Err(format!(
+            "the speed block of {at} sums up other numbers than its samples give"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn timing(t: &[f64], rss: &[u64], pss: &[u64]) -> Option<Timing> {
     let (low, high) = (t.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| {
         (l.min(x), h.max(x))

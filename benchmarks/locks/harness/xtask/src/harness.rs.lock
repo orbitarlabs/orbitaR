@@ -1,3 +1,3 @@
-sha256 = "2ac26cf57d6e983d1caefe2b88e7d776e2313a600903769784692f3ff2a40b66"
+sha256 = "25c948bc880b0ffd8fde5f9ae0ef192d0a128347726467b25552f2297cfe2d75"
 reviewer = "PENDING"
-reason = "record checks: reject a time to accuracy past its wall time, unequal sample lists, summaries their samples do not give, zero or malformed hashes, accuracy flags their scores contradict, and readouts the replay cannot derive; the runner reports a skipped case as skipped"
+reason = "record checks: one sample check in the harness for replay and records, typed accuracy blocks with targets from the rival settings and residuals of at least zero, warm-ups with both times, rival settings held to their reuse key, and render refuses every record the collector refuses; the runner counts a failed case as ran"

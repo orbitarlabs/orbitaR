@@ -165,6 +165,16 @@ pub(super) fn block(code: &str, input: &str, atoms: usize, t: f64, pss: u64, lon
     })
 }
 
+pub(super) fn accuracy() -> Value {
+    json!({
+        "d_ha_per_atom": 0.0, "d_e1_ha_per_atom": 0.0,
+        "e2_orbitar_ha": -1.9, "e2_abinit_ha": -1.9,
+        "e_ha_per_atom": 1e-6, "target_energy_difference_ha_per_atom": 3.674_932_217_565_499e-5,
+        "p_orbitar_gpa": 1.0, "p_abinit_gpa": 1.03125, "d_p_gpa": 0.03125, "e_p_gpa": 0.0125,
+        "target_pressure_gpa": 0.1, "pressure_holds": true,
+    })
+}
+
 pub(super) fn measured_record(commit: &str, cells: &[Cell]) -> Value {
     let mut speed = Vec::new();
     for c in cells {

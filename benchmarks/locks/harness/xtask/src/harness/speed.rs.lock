@@ -1,3 +1,3 @@
-sha256 = "8e6db03d681387dc2230ced1b70953000b529ed9b49facc5044b211dfb38ec29"
-reviewer = "fable-review-87-024f104"
-reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, chosen from X0b (done); X0c: harness/direct QE 1.018, orbitaR 0.996, ABINIT 1.027 against the 1.02 bar (gaas only; X0d finds its source)"
+sha256 = "665817ea45850988ef247694a4526537dd0cfc8ccd3f42065a7c937b8edf8465"
+reviewer = "PENDING"
+reason = "record checks: one sample check in the harness for replay and records, typed accuracy blocks with targets from the rival settings and residuals of at least zero, warm-ups with both times, rival settings held to their reuse key, and render refuses every record the collector refuses; the runner counts a failed case as ran"

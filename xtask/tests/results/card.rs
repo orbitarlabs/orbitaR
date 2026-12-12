@@ -1,6 +1,6 @@
 use super::claim::{
-    Cell, Claims, RECORD, cells, claim_cases, claim_record, collected, lost, measured_record,
-    skipping, solo_memory_case, summed,
+    Cell, Claims, RECORD, accuracy, cells, claim_cases, claim_record, collected, lost,
+    measured_record, skipping, solo_memory_case, summed,
 };
 use super::{WHAT, cases, commit, read, s11};
 use crate::{has, lever, write};
@@ -163,10 +163,20 @@ fn a_passing_claim_record_gives_speed_memory_and_scaling_cards_that_show_its_num
 #[test]
 fn claim_card_captions_report_the_pinned_energy_and_pressure_targets_with_delta() {
     let root = claim_cases("cards-accuracy-target", &cells(), Claims::Memory);
-    let head = commit(&root, "head");
-    let mut record = claim_record(&root, &head, &cells());
     let energy = 1.25 / (xtask::harness::acwf::HARTREE_EV * 1e3);
-    record["speed"][0]["accuracy"] = json!({"target_energy_difference_ha_per_atom": energy});
+    let rivals = read(&root, "benchmarks/RIVALS.toml")
+        .replace(
+            "energy_difference_ha_per_atom = 3.674932217565499e-5",
+            &format!("energy_difference_ha_per_atom = {energy:?}"),
+        )
+        .replace("pressure_gpa = 0.1", "pressure_gpa = 0.24");
+    write(&root, "benchmarks/RIVALS.toml", &rivals);
+    let head = commit(&root, "targets");
+    let mut record = claim_record(&root, &head, &cells());
+    let mut accuracy = accuracy();
+    accuracy["target_energy_difference_ha_per_atom"] = json!(energy);
+    accuracy["target_pressure_gpa"] = json!(0.24);
+    record["speed"][0]["accuracy"] = accuracy;
     record["speed"][1]["accuracy"] = json!({
         "target_energy_difference_ha_per_atom": energy,
         "target_pressure_gpa": 0.24,
@@ -203,11 +213,11 @@ fn speed_heroes_label_the_time_to_the_pinned_delta_in_both_themes() {
 
     record["speed"][3]["delta_ha"] = json!(1.0);
     write(&root, "benchmarks/RECORDS.jsonl", &record.to_string());
-    assert!(lever(&["results", "render"], &root).is_empty());
-    for card in &cards_of(&root)[..2] {
-        holds(card, &[">time to δ</text>"]);
-        assert!(!card.contains("meV/atom"), "{card}");
-    }
+    let refused = lever(&["results", "render"], &root);
+    assert!(
+        has(&refused, "pins a record that no row may keep"),
+        "{refused:?}"
+    );
 }
 
 #[test]

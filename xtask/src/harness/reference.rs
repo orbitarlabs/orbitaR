@@ -135,6 +135,10 @@ impl Stop {
     }
 }
 
+pub(crate) fn energy_score(live_gap: f64, cutoff_residual: f64) -> f64 {
+    2.0 * live_gap + cutoff_residual
+}
+
 pub(crate) fn pressure_score(live_gap: f64, cutoff_residual: f64) -> f64 {
     2.0 * live_gap + cutoff_residual
 }

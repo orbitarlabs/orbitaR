@@ -255,7 +255,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
     for row in kept.iter().filter(|r| r.record_sha256.is_some()) {
         match evidence.get(&row.id) {
             Some(line) => {
-                findings.extend(refused_evidence(&row.id, line));
+                findings.extend(refused_evidence(root, &row.id, line));
                 lines.push_str(line);
                 lines.push('\n');
             }
@@ -361,7 +361,7 @@ fn row(
     if !integrity::digest(engine, 64) {
         return Err(format!("{id} names no engine sha256"));
     }
-    if let Some(why) = integrity::refusal(&record) {
+    if let Some(why) = integrity::refusal(root, &record) {
         return Err(why);
     }
     let outcome = match record["outcome"].as_str() {
@@ -517,10 +517,10 @@ fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findi
     findings
 }
 
-fn refused_evidence(id: &str, line: &str) -> Option<String> {
+fn refused_evidence(root: &Path, id: &str, line: &str) -> Option<String> {
     let record: Value = serde_json::from_str(line).unwrap_or_default();
     (crate::harness::reuse::refused_in(id, &record))
-        .or_else(|| integrity::refusal(&record))
+        .or_else(|| integrity::refusal(root, &record))
         .map(|why| format!("results: {RECORDS} pins a record that no row may keep: {why}"))
 }
 
@@ -824,8 +824,9 @@ pub(crate) fn render(root: &Path) -> Findings {
         Err(e) => return vec![e],
     };
     let mut findings: Findings = (lines.iter())
-        .filter_map(|(id, line)| refused_evidence(id, line))
+        .filter_map(|(id, line)| refused_evidence(root, id, line))
         .collect();
+    findings.extend(refused_rows(root, &rows, &lines));
     if !findings.is_empty() {
         return findings;
     }
@@ -842,6 +843,22 @@ pub(crate) fn render(root: &Path) -> Findings {
         }
     }
     findings
+}
+
+fn refused_rows(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findings {
+    let cases = match active(root) {
+        Ok(cases) => cases,
+        Err(e) => return vec![e],
+    };
+    let whats = match whats(root, &cases) {
+        Ok(whats) => whats,
+        Err(e) => return e,
+    };
+    (rows.iter())
+        .filter_map(|kept| Some((kept.run?, lines.get(&kept.id)?)))
+        .filter_map(|(run, line)| row(root, run, line, &cases, &whats).err())
+        .map(|e| format!("results: {RECORDS} pins a record that no row may keep: {e}"))
+        .collect()
 }
 
 pub(crate) fn check(root: &Path) -> Findings {

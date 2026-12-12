@@ -1053,7 +1053,7 @@ fn accuracies(
             continue;
         }
         match (d, e) {
-            (Some(d), Some(e)) if 2.0 * d + e <= target => {}
+            (Some(d), Some(e)) if reference::energy_score(d, e) <= target => {}
             (Some(d), Some(e)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2d + e = 2 · {d:e} + {e:e} Ha per atom is past the target {target:e}",
                 b.input
@@ -2787,11 +2787,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
                 b.atoms
             ));
         }
-        if b.timing != speed::timing(&b.t_delta_s, &b.peak_rss_bytes, &b.peak_pss_bytes) {
-            return Err(format!(
-                "the speed block of {at} sums up other numbers than its samples give"
-            ));
-        }
+        speed::samples_hold(b)?;
     }
     if let Some((code, input, p)) = wanted.iter().find(|k| !seen.contains(*k)) {
         return Err(format!(
