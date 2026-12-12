@@ -20,7 +20,6 @@ A row shows its case's headline metric: of those that results-what.toml names, t
 | 5 `lobpcg_dense` | LOBPCG SCF vs dense eigensolver | `eigenvalue_difference_ha` | 1.5e-12 | ≤ 2e-11 | Ha | pass | 631c179 |
 | 19 `family_v0` | rebuilt O dataset vs JTH v2.0 on MgO | `term_difference_ha` | 4.5e-9 | ≤ 2e-8 | Ha | pass | 631c179 |
 | 23 `scf_checkpoint` | SCF energies with and without saves | `term_difference_ha` | 0 | ≤ 0 | Ha | pass | 3736d0c |
-| 24 `scf_memory_budget` | Peak RSS under an SCF budget | `rss_fraction_of_budget` | 0.55 | ≤ 1 |  | pass | 0c55c7b |
 
 ## pr tier
 
@@ -34,6 +33,7 @@ A row shows its case's headline metric: of those that results-what.toml names, t
 | 15 `stress_derivative` | stress vs strain differences of F | `gaas_volume_stress_difference_ha_bohr3` | 3.0e-8 | ≤ 1e-7 | Ha/Bohr³ | pass | 631c179 |
 | 16 `relax_endpoint` | relaxation endpoints vs cold runs | `si_cell_fmax_share` | 0.78 | ≤ 1 | (share of bound) | pass | 631c179 |
 | 20 `abinit_r2scan` | r2SCAN PAW SCF vs ABINIT, same datasets | `free_energy_error_ha` | 2.0e-10 | ≤ 5e-10 | Ha | pass | 631c179 |
+| 24 `scf_memory_budget` | Peak RSS under an SCF budget | `rss_fraction_of_budget` | 0.61 | ≤ 1 |  | pass | 4524994 |
 
 ## nightly tier
 

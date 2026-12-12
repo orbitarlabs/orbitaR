@@ -1442,12 +1442,12 @@ number = 24
 id = "24_scf_memory_budget"
 what = "Peak RSS under an SCF budget"
 unit = ""
-tier = "push"
-run = "push"
+tier = "pr"
+run = "pr"
 outcome = "pass"
-commit = "0c55c7b476e2aab4ddec9a13f373af8bf41b35a7"
-engine_sha256 = "b9322a81e58dbeeb4aee37978a1be6d0869cc74406d237d93e207e62f4b6e1fd"
-record_sha256 = "d04d5b9be17b8480489007e74bf4501d0edd108b01e1de5f55698ba979af15a1"
+commit = "4524994e14aeaa8a51a2928a9eebfe411136acf5"
+engine_sha256 = "19ac1f2ae3639e5c97d3daa15f2e86a9fa87ff2e72eed2c56ac9a2e916c9783c"
+record_sha256 = "f498af15ab4fb798a8def2bb3d0a71ae72b8cb5d454bb5697f2130ea9c8dea92"
 
 [[case.metric]]
 name = "outcome_mismatch"
@@ -1460,6 +1460,20 @@ ratio = 0e0
 name = "rss_fraction_of_budget"
 bound = "max"
 limit = 1e0
-measured = 5.53734756097561e-1
-ratio = 5.53734756097561e-1
+measured = 6.0765625e-1
+ratio = 6.0765625e-1
 headline = true
+
+[[case.metric]]
+name = "spilled_bytes"
+bound = "min"
+limit = 1e0
+measured = 4.460978e7
+ratio = 2.2416609093342312e-8
+
+[[case.metric]]
+name = "unbudgeted_bytes_over_budget"
+bound = "min"
+limit = 1e0
+measured = 1.024e7
+ratio = 9.765625e-8
