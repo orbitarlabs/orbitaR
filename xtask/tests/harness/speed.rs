@@ -104,7 +104,7 @@ pub(crate) fn evaluated(root: &Tree, session: &Session) -> (Outcome, Value) {
 pub(crate) fn passed(outcome: &Outcome) -> bool {
     let tolerated = |f: &str| {
         f.contains(": T(δ) varies by CV ")
-            || f.contains(" is unmeasured: no pair whose runs all last 20 Pss polls")
+            || f.contains(" is unmeasured: no pair whose runs all last 20 RSS polls")
     };
     match outcome {
         Outcome::Pass => true,
@@ -1071,7 +1071,7 @@ fn r_below_one_against_a_rival_fails_the_claim_by_its_name() {
 fn r_reads_no_pair_whose_runs_last_less_than_twenty_pss_polls() {
     let (outcome, record) = versus_with("speed-versus-short", "sleep 0.3", 20, 80);
     assert!(
-        matches!(&outcome, Outcome::Fail(why) if why.contains("R against qe is unmeasured: no pair whose runs all last 20 Pss polls (1 s)")),
+        matches!(&outcome, Outcome::Fail(why) if why.contains("R against qe is unmeasured: no pair whose runs all last 20 RSS polls (1 s)")),
         "{outcome:?}"
     );
     let qe = &record["versus"][0];

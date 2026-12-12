@@ -1,5 +1,6 @@
 use super::{CASE, GOOD, INPUT, engine, honest, run_case};
 use crate::tree;
+use std::time::Duration;
 use xtask::harness::{Evidence, Metrics, Outcome, Session, Tier};
 
 #[test]
@@ -699,18 +700,78 @@ fn the_peak_pss_sums_the_processes_that_run_side_by_side_and_counts_shared_pages
     assert!(light > 0.0 && light < both / 10.0, "{light} against {both}");
 }
 
-#[test]
-fn the_pss_tree_is_walked_only_when_the_rss_sum_reaches_a_new_high() {
+fn observed(samples: &[(u64, u64, Option<u64>)]) -> (xtask::harness::PeakPss, usize) {
     let mut peak = xtask::harness::PeakPss::default();
     let mut walks = 0;
-    for (rss, pss) in [(10, 100), (10, 900), (9, 900), (20, 50), (30, 200)] {
-        peak.observe(rss, || {
+    for &(rss_sum, ms, pss) in samples {
+        peak.observe(rss_sum, Duration::from_millis(ms), || {
             walks += 1;
             pss
         });
     }
-    assert_eq!(walks, 3);
-    assert_eq!(peak.peak(), 200);
+    (peak, walks)
+}
+
+#[test]
+fn the_pss_tree_is_walked_at_a_new_rss_sum_high_and_once_per_walk_period() {
+    assert_eq!(xtask::harness::PSS_WALK_PERIOD, Duration::from_millis(500));
+    let (peak, walks) = observed(&[
+        (10, 0, Some(100)),
+        (10, 100, Some(900)),
+        (9, 200, Some(900)),
+        (20, 300, Some(50)),
+        (30, 400, Some(200)),
+        (40, 450, Some(10)),
+        (40, 949, Some(900)),
+        (40, 950, Some(300)),
+        (35, 1450, Some(5)),
+        (39, 1500, Some(999)),
+    ]);
+    assert_eq!(walks, 6);
+    assert_eq!(peak.peak(), 300);
+    assert_eq!(peak.rss_sum_peak(), 40);
+}
+
+#[test]
+fn a_failed_pss_walk_raises_no_high_and_is_retried_at_the_next_poll() {
+    let (peak, walks) = observed(&[(10, 0, None), (10, 50, Some(70)), (10, 100, Some(900))]);
+    assert_eq!(walks, 2);
+    assert_eq!(peak.peak(), 70);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_peak_pss_still_counts_an_engine_whose_tree_holds_a_zombie() {
+    let hold = "import mmap, os, time\n\
+        if os.fork() == 0:\n\
+        \x20   os._exit(0)\n\
+        m = mmap.mmap(-1, 80_000_000, flags=mmap.MAP_PRIVATE)\n\
+        for i in range(0, 80_000_000, 4096):\n\
+        \x20   m[i] = 97\n\
+        time.sleep(1.5)\n";
+    let body = format!("python3 -c \"{hold}\"");
+    let held = peak("engine-pss-zombie", &body, "peak_pss_bytes");
+    assert!(held > 75e6, "{held}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_peak_pss_counts_shared_pages_that_turn_private_at_a_constant_rss_sum() {
+    let fork = "import mmap, os, time\n\
+        n = 80_000_000\n\
+        m = mmap.mmap(-1, n, flags=mmap.MAP_PRIVATE)\n\
+        for i in range(0, n, 4096):\n\
+        \x20   m[i] = 97\n\
+        if os.fork() == 0:\n\
+        \x20   time.sleep(0.5)\n\
+        \x20   for i in range(0, n, 4096):\n\
+        \x20       m[i] = 98\n\
+        \x20   time.sleep(2)\n\
+        \x20   os._exit(0)\n\
+        os.wait()\n";
+    let body = format!("python3 -c \"{fork}\"");
+    let both = peak("engine-pss-cow", &body, "peak_pss_bytes");
+    assert!(both > 155e6, "{both}");
 }
 
 #[test]
