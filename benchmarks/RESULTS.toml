@@ -1443,4 +1443,23 @@ id = "24_scf_memory_budget"
 what = "Peak RSS under an SCF budget"
 unit = ""
 tier = "push"
-outcome = "no record"
+run = "push"
+outcome = "pass"
+commit = "0c55c7b476e2aab4ddec9a13f373af8bf41b35a7"
+engine_sha256 = "b9322a81e58dbeeb4aee37978a1be6d0869cc74406d237d93e207e62f4b6e1fd"
+record_sha256 = "d04d5b9be17b8480489007e74bf4501d0edd108b01e1de5f55698ba979af15a1"
+
+[[case.metric]]
+name = "outcome_mismatch"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "rss_fraction_of_budget"
+bound = "max"
+limit = 1e0
+measured = 5.53734756097561e-1
+ratio = 5.53734756097561e-1
+headline = true

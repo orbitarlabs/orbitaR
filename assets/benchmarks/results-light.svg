@@ -155,6 +155,9 @@
 <text x="340.0" y="601.0" font-size="12" fill="#191919">bit-identical: measured 0 against a bound of 0</text>
 <text x="40" y="627.0" font-size="12.5" font-weight="600" fill="#191919" text-anchor="end">24</text>
 <text x="48" y="627.0" font-size="12.5" fill="#191919">Peak RSS under an SCF budget</text>
-<text x="944.0" y="627.0" font-size="11.5" fill="#666666" text-anchor="end">no record</text>
-<text x="340.0" y="627.0" font-size="12" fill="#666666">no record yet: it runs in the push tier</text>
+<text x="944.0" y="627.0" font-size="11.5" fill="#0aac23" text-anchor="end">✓ pass</text>
+<text x="662.0" y="627.0" font-size="11.5" fill="#666666">0.55 ≤ 1</text>
+<line x1="633.8" y1="623.0" x2="638.0" y2="623.0" stroke="#257de0" stroke-opacity="0.35" stroke-width="2"/>
+<line x1="638.0" y1="616.0" x2="638.0" y2="630.0" stroke="#191919" stroke-width="2"/>
+<circle cx="633.8" cy="623.0" r="5" fill="#257de0"/>
 </svg>
