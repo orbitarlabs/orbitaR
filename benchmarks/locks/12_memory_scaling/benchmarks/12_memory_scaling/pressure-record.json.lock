@@ -1,0 +1,3 @@
+sha256 = "9010e4a91919206c99d616a5951477fe0602409bf56afc837bac860aa858230d"
+reviewer = "PENDING"
+reason = "Certify the pressure references and record the resulting pressure bounds at the frozen ABINIT cutoffs. The QE calibration selects 40 Ha for Sr and Ti under the existing energy and pressure targets."

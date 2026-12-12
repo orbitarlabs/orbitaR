@@ -1,0 +1,1130 @@
+{
+  "case": "14_set_w",
+  "threads": 8,
+  "source_record_commit": "ce480f1f8c3846a1e447229479016c14015c875c",
+  "source_record_sha256": "ed3b072e0e7a374d45308892857d531f5527fa4a19bbfcc7744d737655ccce92",
+  "source_record_tier": "claim",
+  "source_record_pilot": true,
+  "rows": [
+    {
+      "input": "al2o3_40",
+      "input_sha256": "eb57a24313bcc05557f7113e841acef4b7c4e98502954237705e41c5f4d9ffe5",
+      "cutoff_ha": 40.0,
+      "pressure_residual_from": [
+        "benchmarks/11_speed_scaling/inputs/al2o3.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "0a7d80d68c4e6734b0c331577bcad64bd53d40203ea3a0b095ac3de2080e8e60",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 40.0,
+        "files": {
+          "JTH-PBE-v2.0/Al/Al.GGA_PBE-JTH.xml": "aef5abc66415134e858fd73ce9dc64c2de7c87bb449a99e2679a25d21a8cae3f",
+          "JTH-PBE-v2.0/O/O.GGA_PBE-JTH.xml": "ce05d76f715d2fde8fe24585885d3d5a468697d92a00e671e757525ab14e11d0"
+        },
+        "input_sha256": "eb57a24313bcc05557f7113e841acef4b7c4e98502954237705e41c5f4d9ffe5",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "55da76123b53e577168576a866d1396bc56e09e3eec1d92223e22febb2c0b118",
+            "energy_ha": -423.69692115324,
+            "moments": [],
+            "output_sha256": "476830391c5fb4d59aa215b924f496ae81242cbbb883bc2e643fe2aed1f98199",
+            "residual": 6.14e-13,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.4710507848499999e-08,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 31,
+            "stress_gpa": [
+              [
+                -12.853084133379378,
+                0.4927004574627671,
+                -0.5046553429653594
+              ],
+              [
+                0.4927004574627671,
+                -6.1781155556911465,
+                0.42352536817226877
+              ],
+              [
+                -0.5046553429653594,
+                0.42352536817226877,
+                -8.333401487881252
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 2.942101566816291e-07,
+          "policy": 1,
+          "pressure_change_gpa": 2.451751299759053e-07,
+          "tight": {
+            "deck_sha256": "f82e0b1785ac8788de3f3cd382979e5bf874f784b3401a9776951d5b60d87039",
+            "energy_ha": -423.69692115324,
+            "moments": [],
+            "output_sha256": "79738d6a60ac84583fb6e909f4d2250adeac7ca0bd8e3d2eef8c66c72a6d7c3a",
+            "residual": 5.72e-14,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.4710507848499999e-08,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 34,
+            "stress_gpa": [
+              [
+                -12.853084339326488,
+                0.49270046040486865,
+                -0.5046552958917343
+              ],
+              [
+                0.49270046040486865,
+                -6.1781157910592714,
+                0.4235253917090813
+              ],
+              [
+                -0.5046552958917343,
+                0.4235253917090813,
+                -8.333401782091409
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/11_speed_scaling/inputs/al2o3.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 1.150851858255919e-10,
+        "d_ha_per_atom": 1.015744999222079e-09,
+        "d_p_gpa": 1.9927974825861838e-07,
+        "e2_abinit_ha": -423.61240296064,
+        "e2_orbitar_ha": -423.6124029246136,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 3.873486699887962e-05,
+        "e_ha_per_atom": 3.3668899988015257e-07,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.006653082156621082,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 9.121533970825723,
+        "p_orbitar_gpa": 9.121534170105472,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.006653480716117599
+      }
+    },
+    {
+      "input": "al2o3_slab",
+      "input_sha256": "f96a3585c4dea772e12b45aa62591c5b4b1fb28716e76408bfe228ed56a14e2c",
+      "cutoff_ha": 40.0,
+      "pressure_residual_from": [
+        "benchmarks/11_speed_scaling/inputs/al2o3.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "bf9755917ae3b277f99c916a443178641e281cdc8370b8d1c204dfbe422b7133",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 40.0,
+        "files": {
+          "JTH-PBE-v2.0/Al/Al.GGA_PBE-JTH.xml": "aef5abc66415134e858fd73ce9dc64c2de7c87bb449a99e2679a25d21a8cae3f",
+          "JTH-PBE-v2.0/O/O.GGA_PBE-JTH.xml": "ce05d76f715d2fde8fe24585885d3d5a468697d92a00e671e757525ab14e11d0"
+        },
+        "input_sha256": "f96a3585c4dea772e12b45aa62591c5b4b1fb28716e76408bfe228ed56a14e2c",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "5c843c8dc8c515ad3346497b71aa923f204de3dbafb074b31600983fad8686ea",
+            "energy_ha": -317.54738389833,
+            "moments": [],
+            "output_sha256": "bc4db214db2185f4d7c1122f2a79affcd432665b64ad10d7f605a1cf0da66948",
+            "residual": 3.03e-13,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-10,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-10,
+                1.4710507848499999e-08,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.47105078485e-11,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 52,
+            "stress_gpa": [
+              [
+                -3.582127610276213,
+                0.1266447106216061,
+                0.01312946930320021
+              ],
+              [
+                0.1266447106216061,
+                -3.398976697726672,
+                0.010901485276905477
+              ],
+              [
+                0.01312946930320021,
+                0.010901485276905477,
+                2.425386028706361
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 6.67268636012075e-05,
+          "policy": 1,
+          "pressure_change_gpa": 6.639440612343783e-05,
+          "tight": {
+            "deck_sha256": "a2fa9eb7c7f6fbe3918a84aaf484aece9e32024c60db251fc1be2e66628fb2b0",
+            "energy_ha": -317.54738389825,
+            "moments": [],
+            "output_sha256": "8ceb7e2b25735bf65852742045902eff8b4b3b0100c093f70877ff68c19d2128",
+            "residual": 8.39e-14,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-10,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-10,
+                1.4710507848499999e-08,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.47105078485e-11,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 53,
+            "stress_gpa": [
+              [
+                -3.5821943371398133,
+                0.12664471032739597,
+                0.013129480600870236
+              ],
+              [
+                0.12664471032739597,
+                -3.3990434245902734,
+                0.010901483246855392
+              ],
+              [
+                0.013129480600870236,
+                0.010901483246855392,
+                2.4253202992151923
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/11_speed_scaling/inputs/al2o3.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 1.1962811186094769e-09,
+        "d_ha_per_atom": null,
+        "d_p_gpa": 3.4623886412621374e-05,
+        "e2_abinit_ha": -317.50913770526,
+        "e2_orbitar_ha": null,
+        "e2_unmeasured": [
+          "engine exited with exit status: 4: scf.max_iterations: 200 steps, at 87 bands, leave ‖Δñ‖ = 5.9e-4 (limit 1e-9) and max |Δρ_ij| = 1.6e-4 (limit 1e-8); not met: ‖Δñ‖, max |Δρ_ij|",
+          null
+        ],
+        "e_abs_ha_per_atom": 3.873486699887962e-05,
+        "e_ha_per_atom": 3.3668899988015257e-07,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.006653082156621082,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 1.5186391541716315,
+        "p_orbitar_gpa": 1.5186737780580442,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.006722329929446325
+      }
+    },
+    {
+      "input": "fe2o3_30",
+      "input_sha256": "cc7a346c4d1a60a8d6d579cd2f670ba2f4408f1b806600bb40bf383db4ae4b41",
+      "cutoff_ha": 40.0,
+      "pressure_residual_from": [
+        "benchmarks/14_set_w/tuning/fe2o3_10.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "d83ebe8700178f3fb16b8f79d852878d072877705960e06e7bb9214222ab71c0",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 40.0,
+        "files": {
+          "JTH-PBE-v2.0/Fe/Fe.GGA_PBE-JTH.xml": "4f9708666cade62f8ee7c6a10d08a85da9dbd641b8e95d6494c89d488bf7ee85",
+          "JTH-PBE-v2.0/O/O.GGA_PBE-JTH.xml": "ce05d76f715d2fde8fe24585885d3d5a468697d92a00e671e757525ab14e11d0"
+        },
+        "input_sha256": "cc7a346c4d1a60a8d6d579cd2f670ba2f4408f1b806600bb40bf383db4ae4b41",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "9a18b42323c199889a8581c006e7f0415d72d30d0157391785f775614c56a960",
+            "energy_ha": -1784.0637043962,
+            "moments": [
+              3.62586,
+              -3.607932,
+              3.627683,
+              -3.61344,
+              3.60951,
+              -3.63159,
+              3.629712,
+              -3.642019,
+              3.611496,
+              -3.630809,
+              3.612018,
+              -3.619199,
+              0.02686,
+              -0.02047,
+              0.000347,
+              0.014072,
+              -0.022975,
+              0.000442,
+              0.018346,
+              0.012976,
+              -0.007752,
+              0.003565,
+              -0.011782,
+              0.009706,
+              -0.017903,
+              0.006642,
+              0.012226,
+              -0.005535,
+              0.002095,
+              0.002867
+            ],
+            "output_sha256": "fd12b65ad50df8cf9b384d22ab70ae2920745a9655e11225d3965575ee16e6bc",
+            "residual": 6.75e-13,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 85,
+            "stress_gpa": [
+              [
+                1.874998579504842,
+                0.1391456010424385,
+                -0.49964039844523506
+              ],
+              [
+                0.1391456010424385,
+                2.2854268324295046,
+                -0.16053428315307605
+              ],
+              [
+                -0.49964039844523506,
+                -0.16053428315307605,
+                -0.7382386926398276
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 2.647891417240089e-08,
+          "policy": 1,
+          "pressure_change_gpa": 3.922802083167198e-09,
+          "tight": {
+            "deck_sha256": "46a37deb285083111617a599fdee2ab240b9028069c3c196f47a0f83fa6bdc76",
+            "energy_ha": -1784.0637043963,
+            "moments": [
+              3.62586,
+              -3.607932,
+              3.627683,
+              -3.61344,
+              3.60951,
+              -3.63159,
+              3.629712,
+              -3.642019,
+              3.611496,
+              -3.630809,
+              3.612018,
+              -3.619199,
+              0.02686,
+              -0.020469,
+              0.000347,
+              0.014072,
+              -0.022975,
+              0.000442,
+              0.018346,
+              0.012976,
+              -0.007753,
+              0.003565,
+              -0.011782,
+              0.009706,
+              -0.017903,
+              0.006642,
+              0.012226,
+              -0.005535,
+              0.002095,
+              0.002867
+            ],
+            "output_sha256": "9b83d05bf68f1912084c16ceea2c2e56742500e6badcf309b4ff0a208756b111",
+            "residual": 5.08e-14,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 93,
+            "stress_gpa": [
+              [
+                1.8749985912732485,
+                0.13914559368718457,
+                -0.49964039550313355
+              ],
+              [
+                0.13914559368718457,
+                2.285426858908419,
+                -0.16053429845200423
+              ],
+              [
+                -0.49964039550313355,
+                -0.16053429845200423,
+                -0.7382387191187417
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/14_set_w/tuning/fe2o3_10.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 1.842618075897917e-08,
+        "d_ha_per_atom": 8.77421371114906e-09,
+        "d_p_gpa": 4.829526421001873e-07,
+        "e2_abinit_ha": -1784.042699889,
+        "e2_orbitar_ha": -1784.042700178559,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 6.950713699325207e-05,
+        "e_ha_per_atom": 8.803010587143945e-09,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.020039387355218263,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": -1.1407289103543083,
+        "p_orbitar_gpa": -1.1407284274016662,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": true,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.020040353260502464
+      }
+    },
+    {
+      "input": "gaas32_as",
+      "input_sha256": "c79fe251754991991d8e6d4cc99ea4dbeb956c96f7f017a41c43669708a7aae9",
+      "cutoff_ha": 18.0,
+      "pressure_residual_from": [
+        "benchmarks/11_speed_scaling/inputs/gaas.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "8344e61bc45c7c7d95519693403e46201773d445cbbeb7b10d26146d5a8daa0d",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 18.0,
+        "files": {
+          "JTH-PBE-v2.0/As/As.GGA_PBE-JTH.xml": "4f950726afe6f5b426a92b3a75e92815cb10260029b26be18c0e47c047e8d80a",
+          "JTH-PBE-v2.0/Ga/Ga.GGA_PBE-JTH.xml": "de337688fea5c1d4578c53e3ad3cdbd7694b29f4aa79cb850e85cb0196001937"
+        },
+        "input_sha256": "c79fe251754991991d8e6d4cc99ea4dbeb956c96f7f017a41c43669708a7aae9",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "5965c935fd22a50667774fc6bd26eb984ef1d7f8a14826e73056cfca54a5e3f5",
+            "energy_ha": -3122.2018417342,
+            "moments": [],
+            "output_sha256": "e7ed2de9ca3fd12f57e90a04b589b3bc066bac4451733326703c5ecf43d9ef38",
+            "residual": 5.36e-13,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-10,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.4710507848499999e-08,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-10,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 32,
+            "stress_gpa": [
+              [
+                -4.321513952012146,
+                -0.2762239985547415,
+                0.08322118057625202
+              ],
+              [
+                -0.2762239985547415,
+                -4.30894705936733,
+                -0.1022482130432382
+              ],
+              [
+                0.08322118057625202,
+                -0.1022482130432382,
+                -9.877546609075287
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 1.4710507922899296e-07,
+          "policy": 1,
+          "pressure_change_gpa": 1.3729807335494115e-07,
+          "tight": {
+            "deck_sha256": "7cffb3fe98dc48494ca6de6c4f19d5d64313202528e86fb8a4573b416a4e4a06",
+            "energy_ha": -3122.2018417343,
+            "moments": [],
+            "output_sha256": "67d55ce59e1d20466538936b421db0af4106e0faa3c761c6f7a2cf4e33fc5fb6",
+            "residual": 6.32e-14,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-10,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.4710507848499999e-08,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-10,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 35,
+            "stress_gpa": [
+              [
+                -4.3215138343280834,
+                -0.27622400002579234,
+                0.08322117645730982
+              ],
+              [
+                -0.27622400002579234,
+                -4.30894691226225,
+                -0.10224821569112962
+              ],
+              [
+                0.08322117645730982,
+                -0.10224821569112962,
+                -9.877546461970208
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/11_speed_scaling/inputs/gaas.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 5.032632088841638e-10,
+        "d_ha_per_atom": 2.915214736276539e-10,
+        "d_p_gpa": 9.32681778031963e-07,
+        "e2_abinit_ha": -3122.1143702808,
+        "e2_orbitar_ha": -3122.1143702875756,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 0.0005036874874946307,
+        "e_ha_per_atom": 7.866737661288425e-07,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.0681146489884199,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 6.169335736186848,
+        "p_orbitar_gpa": 6.16933480350507,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.06811651435197597
+      }
+    },
+    {
+      "input": "si128",
+      "input_sha256": "564859cb7bd5153d4a010bf89f3ff879a339529d49aa492806faa76b12b4e17b",
+      "cutoff_ha": 12.0,
+      "pressure_residual_from": [
+        "benchmarks/11_speed_scaling/input.toml",
+        "benchmarks/12_memory_scaling/input.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "51c5f8c9140704df87920fea015820e1903975029978f4679c9b9a457a2304fc",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 12.0,
+        "files": {
+          "JTH-PBE-v2.0/Si/Si.GGA_PBE-JTH.xml": "79075fcce1418817b2dce0ebe90d6a970776fc0832375a2ef99af0ac9dbe863a"
+        },
+        "input_sha256": "564859cb7bd5153d4a010bf89f3ff879a339529d49aa492806faa76b12b4e17b",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "108be0b9ccdca1ba31da5d09d41f861845cee7bea2407a4268cbc0b8d7a63f4d",
+            "energy_ha": -510.01194784229,
+            "moments": [],
+            "output_sha256": "5becd5514c29e0a0313a16aaa9f106e5f129ae1ba1a987f0952d4baf439b2f02",
+            "residual": 7.89e-13,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 24,
+            "stress_gpa": [
+              [
+                -1.6696595402361663,
+                0.13171796288747933,
+                0.16165860609109628
+              ],
+              [
+                0.13171796288747933,
+                -2.794995282011255,
+                -0.3046554148519604
+              ],
+              [
+                0.16165860609109628,
+                -0.3046554148519604,
+                -2.7839645488590254
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 3.6482059462272787e-07,
+          "policy": 1,
+          "pressure_change_gpa": 3.520714879634568e-07,
+          "tight": {
+            "deck_sha256": "f3d58a928c4eefa62984ca85c3d32379754cda1f443633aca7fa13a5c0919524",
+            "energy_ha": -510.01194784227,
+            "moments": [],
+            "output_sha256": "76966d0f093e8a3e1cce33453f5de01c0e1162c45b61ddbf958b8aefea6e6dca",
+            "residual": 8.7e-14,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-10,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 27,
+            "stress_gpa": [
+              [
+                -1.6696591754155716,
+                0.13171795670906603,
+                0.161658605502676
+              ],
+              [
+                0.13171795670906603,
+                -2.794994937785371,
+                -0.3046554089677573
+              ],
+              [
+                0.161658605502676,
+                -0.3046554089677573,
+                -2.7839642016910404
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/11_speed_scaling/input.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 1.401176952242622e-10,
+        "d_ha_per_atom": 2.7550406400678185e-11,
+        "d_p_gpa": 2.6096377503392887e-08,
+        "e2_abinit_ha": -509.80795831965,
+        "e2_orbitar_ha": -509.80795833405864,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 1.6009206250000574e-05,
+        "e_ha_per_atom": 1.2925642399963522e-05,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.05191781496372272,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 2.4162061049639942,
+        "p_orbitar_gpa": 2.4162061310603717,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.051917867156477726
+      }
+    },
+    {
+      "input": "si63_vac",
+      "input_sha256": "d1a684bd6d00a2627d677f578490fab64aa2192aed84cc1d6f6226f379277c8d",
+      "cutoff_ha": 12.0,
+      "pressure_residual_from": [
+        "benchmarks/11_speed_scaling/input.toml",
+        "benchmarks/12_memory_scaling/input.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "2fc747fc6dd0341fcd2677599b067aa6dff679d33c9b4d935ad31e4c717a4cb5",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 12.0,
+        "files": {
+          "JTH-PBE-v2.0/Si/Si.GGA_PBE-JTH.xml": "79075fcce1418817b2dce0ebe90d6a970776fc0832375a2ef99af0ac9dbe863a"
+        },
+        "input_sha256": "d1a684bd6d00a2627d677f578490fab64aa2192aed84cc1d6f6226f379277c8d",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "2a8c8a05f40594edac9e2926d0ff5e5e4b58c2ad36727fe7a6f6332ad65a53e9",
+            "energy_ha": -251.00346510668,
+            "moments": [],
+            "output_sha256": "6aa404471046d52cc35576a3302939c41be667c006a3a700667e6645f368cd2a",
+            "residual": 6.37e-13,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 23,
+            "stress_gpa": [
+              [
+                -1.4588855773324945,
+                -0.3807846584176099,
+                -0.30291807445403685
+              ],
+              [
+                -0.3807846584176099,
+                -1.4325153885687028,
+                0.09005562426905403
+              ],
+              [
+                -0.30291807445403685,
+                0.09005562426905403,
+                -1.5250305667953432
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 2.0594711003241173e-07,
+          "policy": 1,
+          "pressure_change_gpa": 1.9712080523426323e-07,
+          "tight": {
+            "deck_sha256": "e4207d2a338adcfe30a41cf6a04439d14f92ed3dc514853946c087f0ecde74ba",
+            "energy_ha": -251.00346510668,
+            "moments": [],
+            "output_sha256": "cb227d140aa971629de8c613c9f2207debb814ca1c5dacd01a5643979be017a0",
+            "residual": 6.55e-14,
+            "resolution_gpa": [
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.47105078485e-09
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-09,
+                1.47105078485e-10
+              ],
+              [
+                1.47105078485e-09,
+                1.47105078485e-10,
+                1.47105078485e-09
+              ]
+            ],
+            "steps": 26,
+            "stress_gpa": [
+              [
+                -1.4588853860958924,
+                -0.38078464664920364,
+                -0.30291807445403685
+              ],
+              [
+                -0.38078464664920364,
+                -1.4325151826215927,
+                0.09005561279485792
+              ],
+              [
+                -0.30291807445403685,
+                0.09005561279485792,
+                -1.5250303726166394
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/11_speed_scaling/input.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 1.5178591364395014e-10,
+        "d_ha_per_atom": 2.9827456201596685e-11,
+        "d_p_gpa": 1.5645576589840005e-07,
+        "e2_abinit_ha": -250.92198720505,
+        "e2_orbitar_ha": -250.92198721273337,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 1.6009206250000574e-05,
+        "e_ha_per_atom": 1.2925642399963522e-05,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.05191781496372272,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 1.472143647111375,
+        "p_orbitar_gpa": 1.472143490655609,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.051918127875254516
+      }
+    },
+    {
+      "input": "sto39_vo",
+      "input_sha256": "280b737964bfb6c351466b08992400f4fcca3aea9cc9acb5c73363b6ffc5916e",
+      "cutoff_ha": 40.0,
+      "pressure_residual_from": [
+        "benchmarks/14_set_w/tuning/sto5.toml"
+      ],
+      "reference_commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+      "reference_sha256": "aed98f560fe843be6003b2cb7727939d63535507772379a3744a60d3f00ba869",
+      "rival_reference": {
+        "code": "abinit",
+        "cutoff_ha": 40.0,
+        "files": {
+          "JTH-PBE-v2.0/O/O.GGA_PBE-JTH.xml": "ce05d76f715d2fde8fe24585885d3d5a468697d92a00e671e757525ab14e11d0",
+          "JTH-PBE-v2.0/Sr/Sr.GGA_PBE-JTH.xml": "1787db22af830a058df2d085c90c8b704cfac9ef3805d9c197ae060acaefe4b7",
+          "JTH-PBE-v2.0/Ti/Ti.GGA_PBE-JTH.xml": "f40e640d7e9afaad3dfb71381bdf15d67ad33d9b7d1978448aaac9475fd9a67e"
+        },
+        "input_sha256": "280b737964bfb6c351466b08992400f4fcca3aea9cc9acb5c73363b6ffc5916e",
+        "layout": {
+          "args": [],
+          "input": [],
+          "ranks": 4,
+          "threads": 2
+        },
+        "mixing": [
+          "diemac 10.0",
+          "diemix 0.3"
+        ],
+        "pressure_reference": {
+          "budget_gpa": 0.0025000000000000005,
+          "coarse": {
+            "deck_sha256": "0ab50efc9861bec915e4b5eb8e1a8fb846d1adf79a421226d6a8d1b95b8f6c68",
+            "energy_ha": -1091.447566147,
+            "moments": [],
+            "output_sha256": "3dfadf7c559d75d2b16d4b24f082ce2e5d981c525434753d64e23d0e6e721c5f",
+            "residual": 3.17e-13,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-11,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.4710507848499999e-08,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.47105078485e-11,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 39,
+            "stress_gpa": [
+              [
+                -7.165687700385696,
+                -0.008940732453870656,
+                0.005619205579651803
+              ],
+              [
+                -0.008940732453870656,
+                -5.491773657680025,
+                -0.008983039933284974
+              ],
+              [
+                0.005619205579651803,
+                -0.008983039933284974,
+                -7.200094636770837
+              ]
+            ],
+            "tolvrs": 1e-12
+          },
+          "max_component_change_gpa": 5.884203142514366e-07,
+          "policy": 1,
+          "pressure_change_gpa": 4.3150823003657024e-07,
+          "tight": {
+            "deck_sha256": "359cc8bcca915d0dd724215f66c002d8db7bd34a8866752638c1fa0fd2b65900",
+            "energy_ha": -1091.447566147,
+            "moments": [],
+            "output_sha256": "cf78e67ff18ae3b9067a4d4567cd067b62bb690f1941b272cc8facf46914828f",
+            "residual": 3.85e-14,
+            "resolution_gpa": [
+              [
+                1.4710507848499999e-08,
+                1.47105078485e-11,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.4710507848499999e-08,
+                1.47105078485e-11
+              ],
+              [
+                1.47105078485e-11,
+                1.47105078485e-11,
+                1.4710507848499999e-08
+              ]
+            ],
+            "steps": 42,
+            "stress_gpa": [
+              [
+                -7.165687347333509,
+                -0.00894073598439254,
+                0.005619195076349199
+              ],
+              [
+                -0.00894073598439254,
+                -5.491773069259711,
+                -0.008983019220889923
+              ],
+              [
+                0.005619195076349199,
+                -0.008983019220889923,
+                -7.200094283718649
+              ]
+            ],
+            "tolvrs": 1e-13
+          }
+        },
+        "pressure_unmeasured": null,
+        "threads": 8
+      },
+      "accuracy": {
+        "basis": "borrowed from benchmarks/14_set_w/tuning/sto5.toml",
+        "bound": "2d + e",
+        "bound_p": "2 d_P + e_P",
+        "d_e1_ha_per_atom": 9.813389531187475e-10,
+        "d_ha_per_atom": 8.038184135400045e-10,
+        "d_p_gpa": 3.1416813150997314e-07,
+        "e2_abinit_ha": -1091.3625465782,
+        "e2_orbitar_ha": -1091.3625465851233,
+        "e2_unmeasured": [
+          null,
+          null
+        ],
+        "e_abs_ha_per_atom": 5.188068200254747e-05,
+        "e_ha_per_atom": 1.697298000635783e-06,
+        "e_p_from": "the largest pressure error among the rows of cells with its elements",
+        "e_p_gpa": 0.02990601133376103,
+        "note": null,
+        "p_abinit_from": "its reference run at c",
+        "p_abinit_gpa": 6.619184900103956,
+        "p_orbitar_gpa": 6.619184585935825,
+        "pressure_holds": true,
+        "pressure_unmeasured": null,
+        "spin": false,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1,
+        "pressure_score_gpa": 0.02990663967002405
+      }
+    }
+  ]
+}
