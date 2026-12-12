@@ -6,7 +6,8 @@ use faer::traits::ComplexField;
 use faer::traits::math_utils::{abs2, conj, real, zero};
 use faer::{Mat, MatMut, MatRef, Par, Side, c64};
 use rustfft::num_complex::ComplexFloat;
-use std::ops::{DivAssign, Mul, MulAssign};
+use std::ops::{AddAssign, DivAssign, Mul, MulAssign};
+use std::time::{Duration, Instant};
 
 pub trait Scalar:
     ComplexField<Real = f64>
@@ -41,6 +42,51 @@ pub struct Eigenpairs<T> {
     values: Vec<f64>,
     vectors: Mat<T>,
     residuals: Vec<f64>,
+    work: Box<Work>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ritz {
+    pub solves: u64,
+    pub dimension_max: u64,
+    pub dimension_cubed_sum: u64,
+}
+
+impl Ritz {
+    pub fn of(dimension: usize) -> Self {
+        let d = dimension as u64;
+        Self {
+            solves: 1,
+            dimension_max: d,
+            dimension_cubed_sum: d * d * d,
+        }
+    }
+}
+
+impl AddAssign for Ritz {
+    fn add_assign(&mut self, other: Self) {
+        self.solves += other.solves;
+        self.dimension_max = self.dimension_max.max(other.dimension_max);
+        self.dimension_cubed_sum += other.dimension_cubed_sum;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Work {
+    pub iterations: usize,
+    pub rayleigh_ritz: Ritz,
+    pub gram: Duration,
+    pub orthonormalization: Duration,
+    pub eigensolve: Duration,
+    pub rotation: Duration,
+    pub residual_preconditioner: Duration,
+}
+
+fn timed<R>(clock: &mut Duration, f: impl FnOnce() -> R) -> R {
+    let start = Instant::now();
+    let result = f();
+    *clock += start.elapsed();
+    result
 }
 
 impl<T> Eigenpairs<T> {
@@ -54,6 +100,10 @@ impl<T> Eigenpairs<T> {
 
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
+    }
+
+    pub fn work(&self) -> &Work {
+        &self.work
     }
 
     pub fn into_parts(self) -> (Vec<f64>, Mat<T>) {
@@ -164,7 +214,9 @@ pub fn lowest<T: Scalar>(
     }
     let Workspace { y, ritz, p } = work;
     let [y0, y1, y2] = y;
-    let vectors = match guess {
+    let mut done_work = Work::default();
+    let w = &mut done_work;
+    let vectors = timed(&mut w.orthonormalization, || match guess {
         Guess::Vectors(x) => Some(x),
         Guess::Images(Applied { x, hx, sx }) => match cholesky(times(x.adjoint(), sx.as_ref())) {
             Some(l) => {
@@ -176,16 +228,18 @@ pub fn lowest<T: Scalar>(
             }
             None => Some(x),
         },
-    };
+    });
     if let Some(mut x) = vectors {
-        ortho(&mut x);
+        timed(&mut w.orthonormalization, || ortho(&mut x));
         let sx = (pencil.s)(x.as_ref());
-        s_normalize(
-            x.as_ref(),
-            sx.as_ref(),
-            y0.subcols_mut(0, m),
-            y2.subcols_mut(0, m),
-        );
+        timed(&mut w.orthonormalization, || {
+            s_normalize(
+                x.as_ref(),
+                sx.as_ref(),
+                y0.subcols_mut(0, m),
+                y2.subcols_mut(0, m),
+            )
+        });
         drop((x, sx));
         copy(y1.subcols_mut(0, m), (pencil.h)(y0.subcols(0, m)).as_ref());
     }
@@ -198,14 +252,17 @@ pub fn lowest<T: Scalar>(
         let searched = parts > 1;
         let ritz_pairs = searched.then(|| {
             let basis = |k: usize| y[k].subcols(locked, parts * active);
-            let (theta, c) = rayleigh_ritz(basis(0), basis(1), active);
-            for (k, target) in [1, 2].into_iter().zip(ritz.iter_mut()) {
-                product(
-                    target.subcols_mut(0, active),
-                    basis(k),
-                    c.subcols(0, active),
-                );
-            }
+            w.rayleigh_ritz += Ritz::of(parts * active);
+            let (theta, c) = rayleigh_ritz(basis(0), basis(1), active, w);
+            timed(&mut w.rotation, || {
+                for (k, target) in [1, 2].into_iter().zip(ritz.iter_mut()) {
+                    product(
+                        target.subcols_mut(0, active),
+                        basis(k),
+                        c.subcols(0, active),
+                    );
+                }
+            });
             (theta, c)
         });
         let theta = match &ritz_pairs {
@@ -216,17 +273,20 @@ pub fn lowest<T: Scalar>(
             Some(_) => [ritz[0].subcols(0, active), ritz[1].subcols(0, active)],
             None => [y[1].subcols(locked, active), y[2].subcols(locked, active)],
         };
-        let mut residual = Mat::zeros(n, active);
-        per_column(
-            residual.as_mut(),
-            || (),
-            |(), j, mut r| {
-                for i in 0..n {
-                    r[i] = hx[(i, j)] - sx[(i, j)] * theta[j];
-                }
-            },
-        );
-        let norms = per_point(active, |j| residual.col(j).norm_l2());
+        let (mut residual, norms) = timed(&mut w.residual_preconditioner, || {
+            let mut residual = Mat::zeros(n, active);
+            per_column(
+                residual.as_mut(),
+                || (),
+                |(), j, mut r| {
+                    for i in 0..n {
+                        r[i] = hx[(i, j)] - sx[(i, j)] * theta[j];
+                    }
+                },
+            );
+            let norms = per_point(active, |j| residual.col(j).norm_l2());
+            (residual, norms)
+        });
         residuals[locked..].copy_from_slice(&norms);
         let before = locked;
         if iteration > 0 {
@@ -238,6 +298,7 @@ pub fn lowest<T: Scalar>(
         let done = locked >= converged || iteration >= max_iterations;
         let newly = locked - before;
         let next = active - newly;
+        let rotation = Instant::now();
         if let Some((_, c)) = &ritz_pairs {
             let coefficients =
                 (!done).then(|| duersch(c.subcols(active, c.ncols() - active), newly, active));
@@ -258,30 +319,38 @@ pub fn lowest<T: Scalar>(
                 }
             }
         }
+        w.rotation += rotation.elapsed();
         values[before..].copy_from_slice(&theta);
         if searched {
-            s_reorthonormalize(y, before, m);
+            timed(&mut w.orthonormalization, || {
+                s_reorthonormalize(y, before, m)
+            });
         }
         if done {
-            let pairs = sorted(values, y[0].subcols(0, m), residuals);
+            w.iterations = iteration;
+            let pairs = sorted(values, y[0].subcols(0, m), residuals, done_work);
             return if locked >= converged {
                 Ok(pairs)
             } else {
                 Err(pairs)
             };
         }
-        precondition(
-            pencil.kinetic_ha,
-            y[0].subcols(before, active),
-            &mut residual,
-        );
+        timed(&mut w.residual_preconditioner, || {
+            precondition(
+                pencil.kinetic_ha,
+                y[0].subcols(before, active),
+                &mut residual,
+            )
+        });
         let r = if newly == 0 {
             residual
         } else {
             residual.subcols(newly, next).to_owned()
         };
         let z = m + if searched { next } else { 0 };
-        let r = ortho_against(r, y[0].subcols(0, z), y[2].subcols(0, z));
+        let r = timed(&mut w.orthonormalization, || {
+            ortho_against(r, y[0].subcols(0, z), y[2].subcols(0, z))
+        });
         let sr = (pencil.s)(r.as_ref());
         if searched {
             for block in y.iter_mut() {
@@ -290,12 +359,14 @@ pub fn lowest<T: Scalar>(
             }
         }
         let [y0, y1, y2] = y;
-        s_normalize(
-            r.as_ref(),
-            sr.as_ref(),
-            y0.subcols_mut(m, next),
-            y2.subcols_mut(m, next),
-        );
+        timed(&mut w.orthonormalization, || {
+            s_normalize(
+                r.as_ref(),
+                sr.as_ref(),
+                y0.subcols_mut(m, next),
+                y2.subcols_mut(m, next),
+            )
+        });
         drop((r, sr));
         copy(
             y1.subcols_mut(m, next),
@@ -341,10 +412,13 @@ fn rayleigh_ritz<T: Scalar>(
     basis: MatRef<'_, T>,
     h: MatRef<'_, T>,
     active: usize,
+    work: &mut Work,
 ) -> (Vec<f64>, Mat<T>) {
-    let evd = hermitian_part(times(basis.adjoint(), h))
-        .self_adjoint_eigen(Side::Lower)
-        .expect("a Hermitian eigensolver converges");
+    let gram = timed(&mut work.gram, || hermitian_part(times(basis.adjoint(), h)));
+    let evd = timed(&mut work.eigensolve, || {
+        gram.self_adjoint_eigen(Side::Lower)
+    })
+    .expect("a Hermitian eigensolver converges");
     let theta = (0..active).map(|i| real(&evd.S()[i])).collect();
     (theta, evd.U().to_owned())
 }
@@ -372,13 +446,19 @@ fn quotient<T: Scalar>(y: &[Mat<T>; 3], j: usize) -> f64 {
     dot(&y[1]) / dot(&y[2])
 }
 
-fn sorted<T: Scalar>(values: Vec<f64>, x: MatRef<'_, T>, residuals: Vec<f64>) -> Eigenpairs<T> {
+fn sorted<T: Scalar>(
+    values: Vec<f64>,
+    x: MatRef<'_, T>,
+    residuals: Vec<f64>,
+    work: Work,
+) -> Eigenpairs<T> {
     let mut order: Vec<usize> = (0..values.len()).collect();
     order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
     Eigenpairs {
         values: order.iter().map(|&j| values[j]).collect(),
         vectors: Mat::from_fn(x.nrows(), order.len(), |i, j| x[(i, order[j])]),
         residuals: order.iter().map(|&j| residuals[j]).collect(),
+        work: Box::new(work),
     }
 }
 

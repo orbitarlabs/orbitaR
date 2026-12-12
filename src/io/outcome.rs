@@ -1,4 +1,4 @@
-use crate::ks::{Outcome, Probed};
+use crate::ks::{Counts, Outcome, Preconditioner, Probed, Profile, Transforms};
 use serde_json::{Value, json};
 
 pub fn to_json(outcome: &Outcome) -> String {
@@ -67,7 +67,86 @@ pub(super) fn fields(outcome: &Outcome) -> Value {
             }),
         );
     }
+    if let (Some(p), Some(map)) = (outcome.profile(), fields.as_object_mut()) {
+        map.insert("profile".to_owned(), profile(p));
+    }
     fields
+}
+
+fn profile(p: &Profile) -> Value {
+    let steps: Vec<Value> = (p.steps.iter())
+        .map(|s| {
+            let mut step = counts(&s.counts, None);
+            for (key, value) in [
+                ("step", json!(s.step)),
+                ("elapsed_seconds", json!(s.since_solver_entry.as_secs_f64())),
+                ("free_energy_ha", json!(s.free_energy_ha)),
+                ("density_residual", json!(s.density_residual)),
+                ("eigensolver_tolerance", json!(s.eigensolver_tolerance)),
+                (
+                    "preconditioner",
+                    json!(s.preconditioner.map(|p| match p {
+                        Preconditioner::Kerker => "kerker",
+                        Preconditioner::Ldos => "ldos",
+                    })),
+                ),
+            ] {
+                step[key] = value;
+            }
+            step
+        })
+        .collect();
+    let s = &p.seconds;
+    let t = &s.band_tasks;
+    json!({
+        "steps": steps,
+        "total": counts(&p.total(), Some((p.coarse_grid, p.fine_grid))),
+        "seconds": {
+            "setup": s.setup.as_secs_f64(),
+            "potential": s.potential.as_secs_f64(),
+            "bands": s.bands.as_secs_f64(),
+            "output_density": s.output_density.as_secs_f64(),
+            "mixing": s.mixing.as_secs_f64(),
+            "forces": s.forces.as_secs_f64(),
+            "stress": s.stress.as_secs_f64(),
+            "band_tasks": {
+                "local_h": t.local_h.as_secs_f64(),
+                "nonlocal_h_s": t.nonlocal_h_s.as_secs_f64(),
+                "gram": t.gram.as_secs_f64(),
+                "orthonormalization": t.orthonormalization.as_secs_f64(),
+                "eigensolve": t.eigensolve.as_secs_f64(),
+                "rotation": t.rotation.as_secs_f64(),
+                "residual_preconditioner": t.residual_preconditioner.as_secs_f64(),
+            },
+        },
+    })
+}
+
+fn counts(c: &Counts, grids: Option<([usize; 3], [usize; 3])>) -> Value {
+    let ffts = |t: &Transforms, grid: Option<[usize; 3]>| {
+        let mut v = json!({ "forward": t.forward, "inverse": t.inverse });
+        if let Some(grid) = grid {
+            v["grid"] = json!(grid);
+        }
+        v
+    };
+    let r = &c.rayleigh_ritz;
+    json!({
+        "eigensolver_iterations": c.eigensolver_iterations,
+        "h_columns": c.h_columns,
+        "s_columns": c.s_columns,
+        "ffts": {
+            "coarse": ffts(&c.coarse_ffts, grids.map(|g| g.0)),
+            "fine": ffts(&c.fine_ffts, grids.map(|g| g.1)),
+        },
+        "rayleigh_ritz": {
+            "solves": r.solves,
+            "dimension_max": r.dimension_max,
+            "dimension_cubed_sum": r.dimension_cubed_sum,
+        },
+        "density_evaluations": c.density_evaluations,
+        "potential_builds": c.potential_builds,
+    })
 }
 
 pub fn probe_json(probed: &Probed) -> String {

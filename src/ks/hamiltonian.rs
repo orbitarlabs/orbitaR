@@ -4,6 +4,9 @@ use crate::pw::{
     per_column_pair, per_point, times,
 };
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
 const REAL_FUNCTION: f64 = 1e-12;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +22,7 @@ pub struct Hamiltonian<'a> {
     fft: SphereFft,
     local: &'a Local,
     atoms: Vec<Projected<'a>>,
+    nonlocal_h_nanos: AtomicU64,
 }
 
 struct Scratch {
@@ -79,11 +83,28 @@ impl<'a> Hamiltonian<'a> {
             fft,
             local,
             atoms,
+            nonlocal_h_nanos: AtomicU64::new(0),
         })
     }
 
+    pub fn transforms(&self) -> [u64; 2] {
+        self.fft.transforms()
+    }
+
+    pub fn nonlocal_h_time(&self) -> Duration {
+        Duration::from_nanos(self.nonlocal_h_nanos.load(Ordering::Relaxed))
+    }
+
+    fn nonlocal_h_timed<R>(&self, f: impl FnOnce() -> R) -> R {
+        let start = Instant::now();
+        let result = f();
+        let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.nonlocal_h_nanos.fetch_add(nanos, Ordering::Relaxed);
+        result
+    }
+
     pub fn h(&self, x: MatRef<'_, c64>) -> Mat<c64> {
-        let mut out = self.nonlocal(x, |a| &a.d);
+        let mut out = self.nonlocal_h_timed(|| self.nonlocal(x, |a| &a.d));
         per_column(
             out.as_mut(),
             || self.scratch(),
@@ -212,7 +233,7 @@ pub struct Paired<'a> {
 impl Paired<'_> {
     pub fn h(&self, x: MatRef<'_, f64>) -> Mat<f64> {
         let (whole, pairs) = (self.whole, self.pairs);
-        let mut out = self.nonlocal(x, |(_, d, _)| d);
+        let mut out = whole.nonlocal_h_timed(|| self.nonlocal(x, |(_, d, _)| d));
         let column = |j: usize| move |row: usize| x[(row, j)];
         let scaled =
             |j: usize, exponent: i32| move |row: usize| libm::scalbn(x[(row, j)], -exponent);

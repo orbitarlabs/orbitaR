@@ -3,6 +3,7 @@ use super::density::{Columns, Occupied, Sums};
 use super::diagnosis::{Diagnosis, SphereState};
 pub(super) use super::field::Field;
 use super::mixer::MIXING_DAMPING;
+use super::profile::{BandTasks, Counts, Meter};
 use super::run::Discretization;
 use super::{
     Failure, Hamiltonian, Local, Nonlocal, Weight, ewald_energy_ha, ewald_forces_ha_bohr,
@@ -11,9 +12,10 @@ use super::{
 use crate::model::{KPoints, Solver, Spec, operations};
 use crate::paw::{Dataset, FormFactors, Projectors, Sampled, Species, Sphere, total_occupancies};
 use crate::pw::{
-    Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool, Scalar,
-    SphereFft, Spins, Workspace, Xc, c64, dense, exchange_correlation, grid_points, hartree,
-    kinetic_strain, lowest, per_point, pool_threads, random, ritz_start, ritz_start_paired,
+    Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool, Ritz,
+    Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense, exchange_correlation, grid_points,
+    hartree, kinetic_strain, lowest, per_point, pool_threads, random, ritz_start,
+    ritz_start_paired,
 };
 use crate::xc::Variable;
 use std::collections::HashMap;
@@ -172,6 +174,8 @@ pub(super) struct Bands {
     pub(super) values: Vec<f64>,
     pub(super) vectors: Vectors,
     pub(super) converged: bool,
+    pub(super) counts: Counts,
+    pub(super) tasks: BandTasks,
 }
 
 pub(super) struct Crystal<'a> {
@@ -980,6 +984,19 @@ impl<'a> Crystal<'a> {
         })
     }
 
+    pub(super) fn transforms(&self) -> [[u64; 2]; 2] {
+        let mut coarse = self.coarse.transforms();
+        for point in &self.points {
+            let [forward, inverse] = point.fft.transforms();
+            coarse = [coarse[0] + forward, coarse[1] + inverse];
+        }
+        [coarse, self.fine.transforms()]
+    }
+
+    pub(super) fn grids(&self) -> [[usize; 3]; 2] {
+        [self.coarse.dims(), self.fine.dims()]
+    }
+
     pub(super) fn discretization(&self) -> Discretization {
         let coarse = self.coarse.millers();
         let plane_waves = fnv(self
@@ -1082,7 +1099,7 @@ impl<'a> Crystal<'a> {
         guess: Guess<T>,
         converged: usize,
         tolerance: f64,
-    ) -> (Vec<f64>, Mat<T>, bool) {
+    ) -> (Vec<f64>, Mat<T>, bool, Work) {
         let lock_workspace_list = || {
             free_workspaces
                 .lock()
@@ -1092,8 +1109,10 @@ impl<'a> Crystal<'a> {
         let solved = lowest(pencil, guess, converged, tolerance, ITERATIONS, &mut work);
         lock_workspace_list().push(work);
         let converged = solved.is_ok();
-        let (values, vectors) = solved.unwrap_or_else(|pairs| pairs).into_parts();
-        (values, vectors, converged)
+        let pairs = solved.unwrap_or_else(|pairs| pairs);
+        let work = *pairs.work();
+        let (values, vectors) = pairs.into_parts();
+        (values, vectors, converged, work)
     }
 
     fn solve(
@@ -1122,71 +1141,92 @@ impl<'a> Crystal<'a> {
         let rows = point.basis.millers().len();
         if self.spec.draft().solver == Solver::Dense || rows <= 3 * m {
             let identity = Mat::<c64>::identity(rows, rows);
+            let meter = Meter::default();
             let (values, vectors) = dense(
-                h.h(identity.as_ref()).as_ref(),
-                h.s(identity.as_ref()).as_ref(),
+                meter.h(rows, || h.h(identity.as_ref())).as_ref(),
+                meter.s(rows, || h.s(identity.as_ref())).as_ref(),
             )
             .expect("S = 1 + Σ P q Pᴴ is positive definite");
+            let (counts, tasks) = meter.tally(&h, &Work::default(), Some(Ritz::of(rows)));
             return Bands {
                 values: values[..m].to_vec(),
                 vectors: Vectors::Complex(vectors.subcols(0, m).to_owned()),
                 converged: true,
+                counts,
+                tasks,
             };
         }
         let kinetic_ha = point.basis.kinetic_ha();
+        let meter = Meter::default();
         if let Some(RealForm { pairs, .. }) = &point.real {
             let paired = (h.paired(pairs)).expect("a dataset's projectors are real functions");
             let (apply_h, apply_s) = (
-                |x: MatRef<'_, f64>| paired.h(x),
-                |x: MatRef<'_, f64>| paired.s(x),
+                |x: MatRef<'_, f64>| meter.h(x.ncols(), || paired.h(x)),
+                |x: MatRef<'_, f64>| meter.s(x.ncols(), || paired.s(x)),
             );
             let pencil = Pencil {
                 h: &apply_h,
                 s: &apply_s,
                 kinetic_ha,
             };
-            let guess = match start {
-                Start::Warm(Vectors::Real(guess)) => Guess::Vectors(guess),
-                Start::Warm(Vectors::Complex(guess)) => Guess::Vectors(pairs.real(guess.as_ref())),
+            let (guess, start) = match start {
+                Start::Warm(Vectors::Real(guess)) => (Guess::Vectors(guess), None),
+                Start::Warm(Vectors::Complex(guess)) => {
+                    (Guess::Vectors(pairs.real(guess.as_ref())), None)
+                }
                 Start::Atoms { columns, seed } => {
                     let block = self.orbitals(point);
-                    ritz_start_paired(&pencil, block.as_ref(), pairs, columns, seed)
+                    let guess = ritz_start_paired(&pencil, block.as_ref(), pairs, columns, seed);
+                    let start = start_ritz(&guess, block.ncols());
+                    (guess, start)
                 }
             };
-            let (values, vectors, converged) = Self::lowest(
+            let (values, vectors, converged, work) = Self::lowest(
                 &self.paired_workspaces,
                 &pencil,
                 guess,
                 converged,
                 tolerance,
             );
+            let (counts, tasks) = meter.tally(&h, &work, start);
             return Bands {
                 values,
                 vectors: Vectors::Real(vectors),
                 converged,
+                counts,
+                tasks,
             };
         }
-        let (apply_h, apply_s) = (|x: MatRef<'_, c64>| h.h(x), |x: MatRef<'_, c64>| h.s(x));
+        let (apply_h, apply_s) = (
+            |x: MatRef<'_, c64>| meter.h(x.ncols(), || h.h(x)),
+            |x: MatRef<'_, c64>| meter.s(x.ncols(), || h.s(x)),
+        );
         let pencil = Pencil {
             h: &apply_h,
             s: &apply_s,
             kinetic_ha,
         };
-        let guess = match start {
-            Start::Warm(Vectors::Complex(guess)) => Guess::Vectors(guess),
+        let (guess, start) = match start {
+            Start::Warm(Vectors::Complex(guess)) => (Guess::Vectors(guess), None),
             Start::Warm(Vectors::Real(_)) => {
                 unreachable!("real vectors come from a point with pairs")
             }
             Start::Atoms { columns, seed } => {
-                ritz_start(&pencil, self.orbitals(point).as_ref(), columns, seed)
+                let block = self.orbitals(point);
+                let guess = ritz_start(&pencil, block.as_ref(), columns, seed);
+                let start = start_ritz(&guess, block.ncols());
+                (guess, start)
             }
         };
-        let (values, vectors, converged) =
+        let (values, vectors, converged, work) =
             Self::lowest(&self.workspaces, &pencil, guess, converged, tolerance);
+        let (counts, tasks) = meter.tally(&h, &work, start);
         Bands {
             values,
             vectors: Vectors::Complex(vectors),
             converged,
+            counts,
+            tasks,
         }
     }
 
@@ -1610,4 +1650,8 @@ impl Point {
                 .map(Vectors::Complex)
         }
     }
+}
+
+fn start_ritz<T>(guess: &Guess<T>, orbitals: usize) -> Option<Ritz> {
+    matches!(guess, Guess::Images(_)).then(|| Ritz::of(orbitals))
 }

@@ -1281,3 +1281,96 @@ fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     let json: serde_json::Value = serde_json::from_str(&to_json(&cold)).unwrap();
     assert!(json.get("ldos_fallback_steps").is_none());
 }
+
+fn profiled(threads: usize) -> (Outcome, Vec<usize>) {
+    let two = [[0.1, 0.2, 0.3], [0.6, 0.7, 0.8]];
+    let extra = format!(
+        "\n[outputs]\nprofile = true\nstep_energies = true\n\n[parallel]\nthreads = {threads}\n"
+    );
+    let mut reported = Vec::new();
+    let spec = read_spec(&input(&two, &extra)).unwrap();
+    let outcome = run(&spec, synthetic, |step, _| reported.push(step)).unwrap();
+    (outcome, reported)
+}
+
+#[test]
+fn profile_counts_do_not_depend_on_the_thread_count() {
+    let deterministic = |threads| {
+        let (outcome, _) = profiled(threads);
+        let profile = outcome.profile().unwrap().clone();
+        let steps: Vec<_> = (profile.steps.iter())
+            .map(|s| {
+                (
+                    s.step,
+                    s.free_energy_ha,
+                    s.density_residual,
+                    s.eigensolver_tolerance,
+                    s.preconditioner,
+                    s.counts,
+                )
+            })
+            .collect();
+        (
+            steps,
+            profile.total(),
+            profile.coarse_grid,
+            profile.fine_grid,
+        )
+    };
+    let one = deterministic(1);
+    assert!(one.1.h_columns > 0 && one.1.coarse_ffts.inverse > 0 && one.1.fine_ffts.forward > 0);
+    assert_eq!(one, deterministic(3));
+}
+
+#[test]
+fn profile_steps_follow_on_step_and_the_clock_from_solver_entry() {
+    let (outcome, reported) = profiled(1);
+    let profile = outcome.profile().unwrap();
+    let steps: Vec<usize> = profile.steps.iter().map(|s| s.step).collect();
+    assert_eq!(steps, reported);
+    assert_eq!(steps.len(), outcome.scf().unwrap().steps);
+    let since: Vec<_> = profile.steps.iter().map(|s| s.since_solver_entry).collect();
+    assert!(since.is_sorted() && profile.seconds.setup <= since[0]);
+    let last = profile.steps.last().unwrap();
+    assert_eq!(last.preconditioner, None);
+    assert_eq!(
+        last.free_energy_ha,
+        outcome.scf().unwrap().energies.free_ha()
+    );
+    assert_eq!(last.counts.potential_builds, 2);
+    assert!(
+        profile.steps[..steps.len() - 1]
+            .iter()
+            .all(|s| s.counts.potential_builds == 1)
+    );
+}
+
+#[test]
+fn the_profile_total_is_the_sum_of_its_steps() {
+    let (outcome, _) = profiled(1);
+    let profile = outcome.profile().unwrap();
+    let total = profile.total();
+    let sum = |f: fn(&orbitar::ks::Counts) -> u64| {
+        profile.steps.iter().map(|s| f(&s.counts)).sum::<u64>()
+    };
+    assert_eq!(total.h_columns, sum(|c| c.h_columns));
+    assert_eq!(total.s_columns, sum(|c| c.s_columns));
+    assert_eq!(
+        total.eigensolver_iterations,
+        sum(|c| c.eigensolver_iterations)
+    );
+    assert_eq!(total.coarse_ffts.forward, sum(|c| c.coarse_ffts.forward));
+    assert_eq!(total.fine_ffts.inverse, sum(|c| c.fine_ffts.inverse));
+    assert_eq!(total.rayleigh_ritz.solves, sum(|c| c.rayleigh_ritz.solves));
+    assert_eq!(total.density_evaluations, sum(|c| c.density_evaluations));
+    assert_eq!(total.potential_builds, profile.steps.len() as u64 + 1);
+}
+
+#[test]
+fn without_the_profile_key_the_outcome_has_no_profile() {
+    let outcome = solve(&input(&ONE, "")).unwrap();
+    assert!(outcome.profile().is_none());
+    assert!(!to_json(&outcome).contains("profile"));
+    let profiled = solve(&input(&ONE, "\n[outputs]\nprofile = true\n")).unwrap();
+    assert!(to_json(&profiled).contains("\"profile\":{"));
+}

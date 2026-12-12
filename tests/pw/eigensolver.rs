@@ -656,3 +656,17 @@ fn random_takes_one_draw_per_real_entry_and_two_per_complex_one() {
         );
     }
 }
+
+#[test]
+fn rayleigh_ritz_tallies_count_solves_keep_the_largest_and_sum_cubes() {
+    let mut ritz = orbitar::pw::Ritz::of(3);
+    ritz += orbitar::pw::Ritz::of(2);
+    assert_eq!(
+        ritz,
+        orbitar::pw::Ritz {
+            solves: 2,
+            dimension_max: 3,
+            dimension_cubed_sum: 35
+        }
+    );
+}

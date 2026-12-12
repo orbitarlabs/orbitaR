@@ -494,3 +494,10 @@ fn a_tuning_input_with_a_two_number_lattice_row_or_no_basis_is_one_that_the_engi
         "{refused:?}"
     );
 }
+
+#[test]
+fn the_profile_output_is_off_unless_asked_for() {
+    let profiled = format!("{EMPTY_CUBE}\n[outputs]\nprofile = true\n");
+    assert!(!draft(EMPTY_CUBE).unwrap().profile);
+    assert!(draft(&profiled).unwrap().profile);
+}

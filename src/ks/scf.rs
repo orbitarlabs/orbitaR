@@ -1,6 +1,7 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
+use super::profile::{Counts, Preconditioner, Profile, Seconds, StepProfile, Transforms, timed};
 use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
@@ -8,6 +9,7 @@ use crate::paw::Dataset;
 use crate::pw::Pool;
 use std::num::NonZeroUsize;
 use std::ops::RangeFrom;
+use std::time::Instant;
 
 const FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE: f64 = 2.5e-2;
 const EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE: f64 = 0.02;
@@ -59,6 +61,7 @@ pub(super) struct Ground {
     pub(super) ldos_fallback_steps: Vec<usize>,
     pub(super) diagnosis: Option<Diagnosis>,
     pub(super) discretization: Option<Discretization>,
+    pub(super) profile: Option<Profile>,
 }
 
 pub(super) struct Warm {
@@ -110,6 +113,7 @@ struct ScfProblem<'a> {
     weights: &'a [f64],
     can_use_ldos: bool,
     stops: (f64, f64, f64),
+    entry: Instant,
 }
 
 pub(super) fn ground_state(
@@ -119,6 +123,7 @@ pub(super) fn ground_state(
     diagnose: bool,
     mut on_step: impl FnMut(usize, f64),
 ) -> Result<(Ground, Warm), Failure> {
+    let entry = Instant::now();
     let draft = spec.draft();
     let pool = pool(spec.threads()).map_err(Failure::Unsupported)?;
     let crystal = on(pool.as_ref(), || Crystal::assembled(spec, datasets))?;
@@ -182,6 +187,7 @@ pub(super) fn ground_state(
         mixing,
         can_use_ldos,
         stops,
+        entry,
     };
     let restored = store.as_ref().and_then(|store| {
         Snapshot::restored(
@@ -194,12 +200,22 @@ pub(super) fn ground_state(
     });
     let resumed_at_step = restored.as_ref().map(|it| it.state.step);
     let mut it = restored.map(Iteration::into_starts).unwrap_or(fresh);
+    let [coarse_grid, fine_grid] = crystal.grids();
+    let mut profile = Profile {
+        coarse_grid,
+        fine_grid,
+        steps: Vec::new(),
+        seconds: Seconds {
+            setup: entry.elapsed(),
+            ..Seconds::default()
+        },
+    };
     let io_error = |e: std::io::Error| Failure::Invalid(format!("checkpoint: {e}"));
     let (mut ground, solution) = loop {
         if it.state.step >= draft.max_iterations {
             return Err(it.state.unconverged(problem.stops));
         }
-        match problem.advance(it, diagnose, &mut on_step)? {
+        match problem.advance(it, diagnose, &mut on_step, &mut profile)? {
             Advance::Continue(next) => {
                 if let Some(store) = store.as_mut().filter(|s| s.due()) {
                     store.save(|out| next.write(out)).map_err(io_error)?;
@@ -213,6 +229,7 @@ pub(super) fn ground_state(
         store.clear();
     }
     ground.resumed_at_step = resumed_at_step;
+    ground.profile = draft.profile.then_some(profile);
     let next = Warm {
         settings,
         kpoints: crystal.kpoints.clone(),
@@ -303,6 +320,7 @@ impl ScfProblem<'_> {
         it: Iteration<Start>,
         diagnose: bool,
         on_step: &mut impl FnMut(usize, f64),
+        profile: &mut Profile,
     ) -> Result<Advance, Failure> {
         let Iteration { guesses, state } = it;
         let State {
@@ -321,10 +339,26 @@ impl ScfProblem<'_> {
         let crystal = self.crystal;
         let pool = &self.pool;
         let draft = self.draft;
-        let field = on(pool.as_ref(), || {
-            crystal.field(&input, &crystal.fine(&input))
+        let transforms_before = crystal.transforms();
+        let used_tolerance = tolerance;
+        let seconds = &mut profile.seconds;
+        let mut counts = Counts {
+            potential_builds: 1,
+            density_evaluations: 1,
+            ..Counts::default()
+        };
+        let field = timed(&mut seconds.potential, || {
+            on(pool.as_ref(), || {
+                crystal.field(&input, &crystal.fine(&input))
+            })
         });
-        let bands = crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance);
+        let bands = timed(&mut seconds.bands, || {
+            crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance)
+        });
+        for b in bands.iter().flatten() {
+            counts += b.counts;
+            seconds.band_tasks += b.tasks;
+        }
         let eigenvalues: Vec<Vec<Vec<f64>>> = (bands.iter())
             .map(|spin| {
                 (spin.iter())
@@ -349,7 +383,9 @@ impl ScfProblem<'_> {
             .min(self.most),
             false => reported,
         };
-        let (output, kinetic_ha) = on(pool.as_ref(), || crystal.output(&bands, &counted));
+        let (output, kinetic_ha) = timed(&mut seconds.output_density, || {
+            on(pool.as_ref(), || crystal.output(&bands, &counted))
+        });
         let change = crystal.change(&input, &output);
         let converged = bands.iter().flatten().all(|b| b.converged);
         let growing = self.adaptive && short && reported < self.most;
@@ -365,18 +401,40 @@ impl ScfProblem<'_> {
             smearing_ha: occupied.smearing_ha,
         };
         let energies = done.then(|| {
-            let produced = on(pool.as_ref(), || {
-                crystal.field(&output, &crystal.fine(&output))
+            counts.potential_builds += 1;
+            let produced = timed(&mut seconds.potential, || {
+                on(pool.as_ref(), || {
+                    crystal.field(&output, &crystal.fine(&output))
+                })
             });
             terms(&produced)
         });
-        if draft.step_energies {
-            let free_ha = match &energies {
-                Some(energies) => energies.free_ha(),
-                None => terms(&field).free_ha() + crystal.first_order_ha(&field, &input, &output),
-            };
+        let free_ha = (draft.step_energies || draft.profile).then(|| match &energies {
+            Some(energies) => energies.free_ha(),
+            None => terms(&field).free_ha() + crystal.first_order_ha(&field, &input, &output),
+        });
+        let since_solver_entry = self.entry.elapsed();
+        if let Some(free_ha) = free_ha.filter(|_| draft.step_energies) {
             on_step(step, free_ha);
         }
+        let mut record = |counts: Counts, preconditioner| {
+            if let Some(free_energy_ha) = free_ha.filter(|_| draft.profile) {
+                let [coarse, fine] = crystal.transforms();
+                let [coarse_before, fine_before] = transforms_before;
+                let mut counts = counts;
+                counts.coarse_ffts += Transforms::since(coarse, coarse_before);
+                counts.fine_ffts += Transforms::since(fine, fine_before);
+                profile.steps.push(StepProfile {
+                    step,
+                    since_solver_entry,
+                    free_energy_ha,
+                    density_residual: change.0,
+                    eigensolver_tolerance: used_tolerance,
+                    preconditioner,
+                    counts,
+                });
+            }
+        };
         if let Some(energies) = energies {
             let free_dc_ha =
                 terms(&field).free_ha() + crystal.first_order_ha(&field, &input, &output);
@@ -393,6 +451,8 @@ impl ScfProblem<'_> {
                      more bands"
                 )));
             }
+            record(counts, None);
+            let seconds = &mut profile.seconds;
             let held = |spin: &[Vec<f64>]| -> f64 {
                 (spin.iter().zip(self.weights))
                     .map(|(k, w)| w * k.iter().sum::<f64>())
@@ -402,12 +462,16 @@ impl ScfProblem<'_> {
                 [up, down] => Some(held(up) - held(down)),
                 _ => None,
             };
-            let forces_ha_bohr = (draft.forces)
-                .then(|| on(pool.as_ref(), || crystal.forces(&output, &bands, &counted)))
-                .transpose()?;
-            let stress_ha_bohr3 = (draft.stress)
-                .then(|| on(pool.as_ref(), || crystal.stress(&output, &bands, &counted)))
-                .transpose()?;
+            let forces_ha_bohr = timed(&mut seconds.forces, || {
+                (draft.forces)
+                    .then(|| on(pool.as_ref(), || crystal.forces(&output, &bands, &counted)))
+                    .transpose()
+            })?;
+            let stress_ha_bohr3 = timed(&mut seconds.stress, || {
+                (draft.stress)
+                    .then(|| on(pool.as_ref(), || crystal.stress(&output, &bands, &counted)))
+                    .transpose()
+            })?;
             let ground = Ground {
                 kpoints: crystal.kpoints.clone(),
                 basis_sizes: crystal.points.iter().map(|p| p.fft.len()).collect(),
@@ -427,6 +491,7 @@ impl ScfProblem<'_> {
                 resumed_at_step: None,
                 diagnosis: diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output))),
                 discretization: draft.discretization.then(|| crystal.discretization()),
+                profile: None,
             };
             let solution = Solution {
                 reported,
@@ -459,8 +524,11 @@ impl ScfProblem<'_> {
             ldos_mode == LdosMode::On || switch_ldos
         };
         let mut ldos = if added == 0 && eligible {
-            on(pool.as_ref(), || {
-                crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)
+            counts.density_evaluations += 1;
+            timed(&mut seconds.output_density, || {
+                on(pool.as_ref(), || {
+                    crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)
+                })
             })
         } else {
             None
@@ -491,30 +559,37 @@ impl ScfProblem<'_> {
                     .collect()
             })
             .collect();
+        let mut preconditioner = None;
         if added == 0 {
-            input = on(pool.as_ref(), || {
-                let (x, y) = (self.density_values(&input), self.density_values(&output));
-                let damped = ldos
-                    .as_deref()
-                    .and_then(|l| crystal.ldos_residual(l, &x, &y));
-                let mixed = match damped {
-                    Some(damped) => {
-                        if switch_ldos {
-                            ldos_mode = LdosMode::On;
-                            mixer = Mixer::damped(&self.mixing);
+            let mixing = &mut seconds.mixing;
+            input = timed(mixing, || {
+                on(pool.as_ref(), || {
+                    let (x, y) = (self.density_values(&input), self.density_values(&output));
+                    let damped = ldos
+                        .as_deref()
+                        .and_then(|l| crystal.ldos_residual(l, &x, &y));
+                    let mixed = match damped {
+                        Some(damped) => {
+                            if switch_ldos {
+                                ldos_mode = LdosMode::On;
+                                mixer = Mixer::damped(&self.mixing);
+                            }
+                            preconditioner = Some(Preconditioner::Ldos);
+                            mixer.next_damped(&x, damped)
                         }
-                        mixer.next_damped(&x, damped)
-                    }
-                    None => {
-                        if ldos_mode == LdosMode::On || switch_ldos {
-                            ldos_fallback_steps.push(step);
+                        None => {
+                            preconditioner = Some(Preconditioner::Kerker);
+                            if ldos_mode == LdosMode::On || switch_ldos {
+                                ldos_fallback_steps.push(step);
+                            }
+                            mixer.next(&x, &y)
                         }
-                        mixer.next(&x, &y)
-                    }
-                };
-                crystal.density(&mixed)
+                    };
+                    crystal.density(&mixed)
+                })
             });
         }
+        record(counts, preconditioner);
         Ok(Advance::Continue(Iteration {
             guesses,
             state: State {
