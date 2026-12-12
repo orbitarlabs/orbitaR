@@ -265,6 +265,18 @@ impl CheckpointFiles for Store {
     }
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "the file owner measures the final extent of its scratch file"
+)]
+impl crate::ks::ScratchIo for std::fs::File {
+    fn report_size(&self) {
+        if let Ok(metadata) = self.metadata() {
+            let _ = writeln!(io::stderr().lock(), "scf_scratch_bytes {}", metadata.len());
+        }
+    }
+}
+
 impl crate::ks::OpenScratch for Path {
     #[expect(
         clippy::disallowed_types,
@@ -288,7 +300,33 @@ impl crate::ks::OpenScratch for Path {
         }
         let file = options.open(&path)?;
         #[cfg(not(windows))]
-        std::fs::remove_file(path)?;
+        {
+            let unlink = || loop {
+                match std::fs::remove_file(&path) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    result => break result,
+                }
+            };
+            if let Err(first) = unlink() {
+                drop(file);
+                if let Err(again) = unlink()
+                    && again.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(io::Error::new(
+                        again.kind(),
+                        format!(
+                            "could not unlink empty scratch file {} after close: {again}",
+                            path.display()
+                        ),
+                    ));
+                }
+                return Err(first);
+            }
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) != 0 {
+            return Err(io::Error::other("scratch file still has a directory entry"));
+        }
         Ok(file)
     }
 }

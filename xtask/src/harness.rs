@@ -51,7 +51,7 @@ pub struct Evidence {
     dir: PathBuf,
     inputs: Vec<(String, toml::Table)>,
     outputs: Vec<(String, Value)>,
-    peak_rss: BTreeMap<String, u64>,
+    storage: BTreeMap<String, (u64, u64)>,
     reads: Reads,
     missing: RefCell<BTreeSet<String>>,
 }
@@ -99,11 +99,18 @@ impl Evidence {
     }
 
     pub fn peak_rss_bytes(&self, name: &str) -> Result<u64, String> {
-        self.peak_rss
+        self.storage
             .get(name)
-            .copied()
+            .map(|(rss, _)| *rss)
             .filter(|peak| *peak > 0)
             .ok_or_else(|| format!("no peak RSS measurement for {name}"))
+    }
+
+    pub fn scratch_bytes(&self, name: &str) -> Result<u64, String> {
+        self.storage
+            .get(name)
+            .map(|(_, bytes)| *bytes)
+            .ok_or_else(|| format!("no storage measurement for {name}"))
     }
 
     pub fn warm(&self, name: &str) -> Result<Output<'_>, String> {
@@ -161,7 +168,7 @@ impl Evidence {
             })
             .collect();
         Evidence {
-            peak_rss: self.peak_rss.clone(),
+            storage: self.storage.clone(),
             ..Evidence::new(&self.dir, self.inputs.clone(), outputs)
         }
     }
@@ -175,7 +182,7 @@ impl Evidence {
             dir: dir.to_owned(),
             inputs,
             outputs,
-            peak_rss: BTreeMap::new(),
+            storage: BTreeMap::new(),
             reads: Reads::default(),
             missing: RefCell::default(),
         }
@@ -1963,22 +1970,28 @@ impl Session {
                 }
             }
         }
-        let judged: Vec<(&Block, &String, u64)> = if own.is_empty() {
+        let usage = |runs: &[engine::Run]| {
+            let rss = runs.iter().map(|r| r.peak_rss_bytes).max().unwrap_or(0);
+            let scratch = runs
+                .iter()
+                .flat_map(|r| &r.lines)
+                .filter_map(|(_, line)| {
+                    line.strip_prefix("scf_scratch_bytes ")?.parse::<u64>().ok()
+                })
+                .max()
+                .unwrap_or(0);
+            (rss, scratch)
+        };
+        let judged: Vec<_> = if own.is_empty() {
             blocks
                 .iter()
                 .zip(&ran)
                 .filter(|(b, _)| !held.contains_key(b.input) && !refused.contains(b.input))
-                .map(|(b, (stdout, runs))| {
-                    (
-                        b,
-                        stdout,
-                        runs.iter().map(|r| r.peak_rss_bytes).max().unwrap_or(0),
-                    )
-                })
+                .map(|(b, (stdout, runs))| (b, stdout, usage(runs)))
                 .collect()
         } else {
             own.iter()
-                .map(|(b, run)| (b, &run.stdout, run.peak_rss_bytes))
+                .map(|(b, run)| (b, &run.stdout, usage(std::slice::from_ref(run))))
                 .collect()
         };
         let measured_inputs: Vec<String> = (trace.inputs.iter())
@@ -1987,7 +2000,7 @@ impl Session {
             .collect();
         let mut worst = engine::Change::default();
         let mut evidences: Vec<(Option<NonZeroUsize>, Evidence)> = Vec::new();
-        for (b, stdout, peak_rss) in judged {
+        for (b, stdout, storage) in judged {
             let (turned, rotation) = match engine::rotated(&b.text, self.seed) {
                 Ok(turned) => turned,
                 Err(e) => return vec![trace.failed(b.input, engine::Failure::Harness(e))],
@@ -2026,10 +2039,7 @@ impl Session {
                 .1
                 .inputs
                 .push((b.input.to_owned(), b.table.clone()));
-            evidences[at]
-                .1
-                .peak_rss
-                .insert(b.input.to_owned(), peak_rss);
+            evidences[at].1.storage.insert(b.input.to_owned(), storage);
             evidences[at].1.outputs.push((b.input.to_owned(), output));
         }
         for (_, evidence) in &mut evidences {

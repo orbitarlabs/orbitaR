@@ -1,4 +1,5 @@
 use crate::io::checkpoint::{deck, fixture};
+use crate::ks::storage::{budget_above_rss, isolated};
 use crate::synthetic_draft;
 use orbitar::io::read_spec;
 use orbitar::ks::Failure;
@@ -10,7 +11,7 @@ fn an_unusable_memory_budget_or_scratch_directory_fails_before_step_one() {
     for mib in ["0", "-1", "1.5"] {
         assert!(read_spec(&settings(mib)).is_err());
     }
-    for (mib, reason) in [("1", "geometry"), ("128", "directory")] {
+    for (mib, reason) in [("1", "geometry"), ("65536", "directory")] {
         let mut spec = read_spec(&settings(mib)).unwrap();
         spec.resolve_directory(&root.join("datasets/C.xml"));
         let mut steps = Vec::new();
@@ -43,9 +44,16 @@ fn the_budget_requires_a_self_consistent_atomic_calculation() {
 
 #[test]
 fn accumulating_point_geometry_can_exhaust_a_budget_that_holds_the_grids() {
-    let text = deck("[scf]\nmemory_budget_mib = 34\n[parallel]\nthreads = 1\n").replace(
+    if !isolated() {
+        return;
+    }
+    let text = deck(&format!(
+        "[scf]\nmemory_budget_mib = {}\n[parallel]\nthreads = 1\n",
+        budget_above_rss(40)
+    ))
+    .replace(
         "list = [[0.0, 0.0, 0.0]]",
-        "mesh = [10, 10, 10]\nsymmetry = false",
+        "mesh = [20, 12, 10]\nsymmetry = false",
     );
     let spec = read_spec(&text).unwrap();
     let result = orbitar::ks::run(
@@ -61,9 +69,13 @@ fn accumulating_point_geometry_can_exhaust_a_budget_that_holds_the_grids() {
 
 #[test]
 fn the_meta_gga_budget_reserves_radial_and_angular_workspace_per_worker() {
+    if !isolated() {
+        return;
+    }
     for threads in [1, 4] {
         let text = deck(&format!(
-            "[scf]\nmemory_budget_mib = 55\nmax_iterations = 1\n[parallel]\nthreads = {threads}\n[xc]\nfunctional = \"r2scan\"\n[outputs]\nstep_energies = true\n"
+            "[scf]\nmemory_budget_mib = {}\nmax_iterations = 1\n[parallel]\nthreads = {threads}\n[xc]\nfunctional = \"r2scan\"\n[outputs]\nstep_energies = true\n",
+            budget_above_rss(55)
         ));
         let mut spec = read_spec(&text).unwrap();
         spec.resolve_directory(&fixture("meta-sphere-budget"));

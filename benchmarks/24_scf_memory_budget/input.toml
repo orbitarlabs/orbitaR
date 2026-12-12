@@ -8,20 +8,25 @@ species = ["Si", "Si"]
 positions_fractional = [[0.0, 0.0, 0.0], [0.26, 0.24, 0.25]]
 
 [basis]
-cutoff_ha = 6.0
+cutoff_ha = 2.0
 
 [kpoints]
-mesh = [4,4,4]
-symmetry=false
+mesh = [16, 16, 16]
+symmetry = false
 
 [occupations]
 smearing = "fermi-dirac"
 width_ha = 0.005
 
+[bands]
+count = 20
+
 [scf]
-energy_tolerance_ha=1e-5
-max_iterations=100
+energy_tolerance_ha = 1e-5
+max_iterations = 100
+
 [parallel]
-threads=1
+threads = 1
+
 [outputs]
-step_energies=true
+step_energies = true

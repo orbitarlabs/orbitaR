@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
-pub(crate) trait ScratchIo: Read + Write + Seek + Send {}
-impl<T: Read + Write + Seek + Send> ScratchIo for T {}
+pub(crate) trait ScratchIo: Read + Write + Seek + Send {
+    fn report_size(&self);
+}
 
 pub(crate) trait OpenScratch {
     fn scratch(&self) -> io::Result<impl ScratchIo + 'static>;
@@ -76,10 +77,17 @@ struct Scratch {
     vacant: HashMap<Shape, Vec<u64>>,
 }
 
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.io.report_size();
+    }
+}
+
 type File = Arc<Mutex<Scratch>>;
 
 pub(super) struct Budgeted {
     columns: usize,
+    baseline: u128,
     resident: usize,
     file: File,
 }
@@ -143,7 +151,8 @@ impl Shelf for Budgeted {
     type Block = Stored;
     const BUDGETED: bool = true;
     fn for_geometry(crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure> {
-        let (resident, directory) = crystal.resident_blocks(columns)?;
+        let baseline = super::crystal::memory::resident_bytes()?;
+        let (resident, directory) = crystal.resident_blocks(columns, baseline)?;
         let io = directory.scratch().map_err(|e| {
             Failure::Invalid(format!(
                 "scf.memory_budget_mib: scratch directory {}: {e}",
@@ -152,6 +161,7 @@ impl Shelf for Budgeted {
         })?;
         Ok(Self {
             columns,
+            baseline,
             resident,
             file: Arc::new(Mutex::new(Scratch {
                 io: Box::new(io),
@@ -164,10 +174,11 @@ impl Shelf for Budgeted {
         let resident = if columns == self.columns {
             self.resident
         } else {
-            crystal.resident_blocks(columns)?.0
+            crystal.resident_blocks(columns, self.baseline)?.0
         };
         Ok(Self {
             columns,
+            baseline: self.baseline,
             resident,
             file: self.file.clone(),
         })

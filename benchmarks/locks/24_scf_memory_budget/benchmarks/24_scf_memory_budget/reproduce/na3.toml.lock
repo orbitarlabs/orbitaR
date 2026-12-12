@@ -1,3 +1,3 @@
 sha256 = "dc143fbbe00c6b86bdbc88199d2798a8512835c53b8c88b6fbebe39b13b5b0de"
 reviewer = "PENDING"
-reason = "Record the complete result and peak RSS for the budgeted Si pair"
+reason = "Pin the public Na3 two-step 1024-k timing and RSS reproduction."

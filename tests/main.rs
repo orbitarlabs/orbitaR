@@ -918,11 +918,46 @@ fn orbitar_datasets_takes_its_two_flags_by_their_exact_names() {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn help_describes_the_optional_memory_estimate_and_scratch_location() {
-    let (code, text, stderr) = orbitar(&["--help"], "");
-    assert_eq!(code, 0);
-    assert!(stderr.is_empty());
-    assert!(text.contains("[scf] memory_budget_mib estimates process memory"));
-    assert!(text.contains("beside the run input"));
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "run the CLI with its scratch writes limited to one filesystem block"
+)]
+fn a_scratch_write_failure_has_its_own_cli_status() {
+    use crate::io::checkpoint::{deck, fixture};
+    use std::process::Command;
+
+    let dir = fixture("cli-scratch-write");
+    let path = dir.join("input.toml");
+    let template =
+        deck("[bands]\ncount = 9\n[parallel]\nthreads = 1\n[scf]\nmemory_budget_mib = BUDGET\n")
+            .replace(
+                "list = [[0.0, 0.0, 0.0]]",
+                "mesh = [14, 12, 10]\nsymmetry = false",
+            );
+    for mib in (40..=140).step_by(4) {
+        std::fs::write(&path, template.replace("BUDGET", &mib.to_string())).unwrap();
+        let output = Command::new("sh")
+            .args([
+                "-c",
+                "trap '' XFSZ; ulimit -f 1; exec \"$1\" run \"$2\"",
+                "sh",
+                env!("CARGO_BIN_EXE_orbitar"),
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        if output.status.code() == Some(2) && error.contains("geometry and workspace") {
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(5), "{error}");
+        assert!(error.contains("wavefunction scratch"), "{error}");
+        assert!(output.stdout.is_empty());
+        return;
+    }
+    panic!("no feasible budget exercised the write");
 }

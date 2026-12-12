@@ -1,4 +1,4 @@
-mod memory;
+pub(super) mod memory;
 pub(super) use super::density::Density;
 use super::density::{Columns, Occupied, Sums};
 use super::diagnosis::{Diagnosis, SphereState};
@@ -219,9 +219,13 @@ impl<'a> Crystal<'a> {
             (&draft.cell, draft.cutoff_ha, spec.density_cutoff_ha());
         let coarse = Grid::coarse(cell, cutoff);
         let fine = Grid::fine(density_cutoff, &coarse);
-        if let Some(mib) = draft.memory_budget_mib {
-            let grids = grid_reserve(spec, &coarse, &fine);
-            if grids > (mib as u128) << 20 {
+        let budget = draft
+            .memory_budget_mib
+            .map(|mib| memory::resident_bytes().map(|baseline| (baseline, (mib as u128) << 20)))
+            .transpose()?;
+        if let Some((baseline, limit)) = budget {
+            let grids = baseline + grid_reserve(spec, &coarse, &fine);
+            if grids > limit {
                 return Err(budget_error(grids, "grids"));
             }
         }
@@ -368,9 +372,9 @@ impl<'a> Crystal<'a> {
                 projectors,
             }
         };
-        let points = if let Some(mib) = draft.memory_budget_mib {
-            let limit = mib as u128 * (1 << 20);
-            let mut bytes = grid_reserve(spec, &coarse, &fine)
+        let points = if let Some((_, limit)) = budget {
+            let mut bytes = memory::resident_bytes()?
+                + grid_reserve(spec, &coarse, &fine)
                 + (kpoints.points().len() + draft.kpoints.points().len()) as u128
                     * memory::KPOINT_METADATA_BYTES;
             (0..kpoints.points().len())

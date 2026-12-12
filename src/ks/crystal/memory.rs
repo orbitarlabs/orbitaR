@@ -1,7 +1,7 @@
 use super::{Crystal, Failure, Grid, Point, SOLVES_IN_FLIGHT, Spec, Variable};
 
 pub(super) const KPOINT_METADATA_BYTES: u128 = 4 * size_of::<([f64; 3], f64)>() as u128;
-const RUNTIME_RESERVE_BYTES: u128 = 32 << 20;
+const ALLOCATOR_SEGMENT_BYTES: u128 = if usize::BITS == 64 { 32 << 20 } else { 4 << 20 };
 const DENSE_WORK_MATRICES: u128 = 12;
 const ITERATIVE_WORK_BLOCKS: u128 = 48;
 const COARSE_SPIN_FIELDS: u128 = 16;
@@ -29,12 +29,21 @@ pub(super) fn budget_error(bytes: u128, phase: &str) -> Failure {
     ))
 }
 
+pub(in crate::ks) fn resident_bytes() -> Result<u128, Failure> {
+    memory_stats::memory_stats()
+        .map(|stats| stats.physical_mem as u128)
+        .filter(|bytes| *bytes > 0)
+        .ok_or_else(|| {
+            Failure::Unsupported("scf.memory_budget_mib: cannot measure process RSS".into())
+        })
+}
+
 pub(super) fn grid_reserve(spec: &Spec, coarse: &Grid, fine: &Grid) -> u128 {
     let grid = |g: &Grid| g.dims().into_iter().map(|n| n as u128).product::<u128>();
     let spins = if spec.draft().moments.is_some() { 2 } else { 1 };
     let tau = u128::from(spec.functional().rung().reads(Variable::TauUp));
     let threads = spec.threads().get() as u128;
-    RUNTIME_RESERVE_BYTES
+    ALLOCATOR_SEGMENT_BYTES
         + grid(coarse)
             * (WORD_BYTES
                 * (COARSE_SPIN_FIELDS * spins
@@ -82,6 +91,7 @@ impl Crystal<'_> {
     pub(in crate::ks) fn resident_blocks(
         &self,
         columns: usize,
+        baseline: u128,
     ) -> Result<(usize, &std::path::Path), Failure> {
         let spec = self.spec;
         let limit = spec.draft().memory_budget_mib.unwrap() as u128 * (1 << 20);
@@ -107,17 +117,13 @@ impl Crystal<'_> {
             .iter()
             .map(|a| self.kinds[a.kind].overlap.nrows() as u128)
             .sum::<u128>();
-        let geometry: u128 = self.points.iter().map(Point::geometry_bytes).sum();
         let bands = self.points.len() as u128 * self.spins as u128;
-        let reserve = grid_reserve(spec, &self.coarse, &self.fine)
+        let reserve = baseline
+            + grid_reserve(spec, &self.coarse, &self.fine)
             + self.paw_mesh_workspace()
-            + geometry
             + parallel * COMPLEX_BYTES * (work + PROJECTOR_WORK_BLOCKS * rows * projectors)
-            + (spec.draft().kpoints.points().len() as u128) * KPOINT_METADATA_BYTES
             + bands * (BLOCK_METADATA_BYTES + width * BAND_SCALARS * WORD_BYTES)
-            + self.sphere.len() as u128
-                * (MIXER_WORDS_PER_MODE * WORD_BYTES
-                    + self.symmetries.len() as u128 * size_of::<(usize, crate::pw::c64)>() as u128);
+            + self.sphere.len() as u128 * MIXER_WORDS_PER_MODE * WORD_BYTES;
         let mut remaining = limit
             .checked_sub(reserve)
             .ok_or_else(|| budget_error(reserve, "solver workspace"))?;

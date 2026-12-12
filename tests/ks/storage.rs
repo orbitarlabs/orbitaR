@@ -10,6 +10,39 @@ const SAVE: &str = "max_iterations = 1\n[checkpoint]\ndirectory = \"save\"\never
 const RESUME: &str = "[checkpoint]\ndirectory = \"save\"\n";
 type Trace = Vec<(usize, u64)>;
 
+pub(super) fn budget_above_rss(mib: usize) -> usize {
+    memory_stats::memory_stats()
+        .unwrap()
+        .physical_mem
+        .div_ceil(1 << 20)
+        + mib
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "test a process-wide resident budget without concurrent calculations in the same address space"
+)]
+pub(super) fn isolated() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().expect("the test runner names its thread");
+    if std::env::var("ORBITAR_RSS_TEST").as_deref() == Ok(name) {
+        return true;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env("ORBITAR_RSS_TEST", name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    false
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "run a public schema-1 input next to its test dataset"
@@ -21,13 +54,13 @@ fn replay(
     scf: &str,
     mut observe: impl FnMut(usize),
 ) -> (Result<String, Failure>, Trace) {
-    let mesh = KPoints::mesh([6, 4, 4], [0.0; 3]).unwrap();
+    let mesh = KPoints::mesh([10, 8, 4], [0.0; 3]).unwrap();
     let mut points = mesh.points().to_vec();
     let gamma = points.iter().position(|k| *k == [0.0; 3]).unwrap();
     points.remove(gamma);
     points.insert(points.len() - 1, [0.0; 3]);
     let budget = mib
-        .map(|n| format!("memory_budget_mib = {n}\n"))
+        .map(|n| format!("memory_budget_mib = {}\n", budget_above_rss(n)))
         .unwrap_or_default();
     let settings = format!(
         "[bands]\ncount = 9\n[parallel]\nthreads = {threads}\n\
@@ -47,6 +80,9 @@ fn replay(
 
 #[test]
 fn iterative_replay_preserves_the_complete_outcome_and_every_step_energy() {
+    if !isolated() {
+        return;
+    }
     let root = fixture("wavefunction-replay");
     for (threads, tight) in THREAD_BUDGETS {
         let (answer, trace) = replay(&root, threads, None, "", |_| {});
@@ -61,6 +97,9 @@ fn iterative_replay_preserves_the_complete_outcome_and_every_step_energy() {
 
 #[test]
 fn an_iterative_checkpoint_resumes_across_storage_policies_in_both_directions() {
+    if !isolated() {
+        return;
+    }
     let root = fixture("wavefunction-resume");
     let (threads, tight) = THREAD_BUDGETS[0];
     let (answer, trace) = replay(&root, threads, None, "", |_| {});
@@ -157,6 +196,9 @@ fn inspect_blocks(root: &Path, perturb: bool) -> (usize, usize) {
 #[cfg(target_os = "linux")]
 #[test]
 fn mixed_real_and_complex_spills_are_read_as_iterative_starts() {
+    if !isolated() {
+        return;
+    }
     let root = fixture("wavefunction-perturb");
     let (threads, mib) = THREAD_BUDGETS[0];
     let steps = |budget, perturb| {
@@ -166,7 +208,7 @@ fn mixed_real_and_complex_spills_are_read_as_iterative_starts() {
                     assert!(descriptors(&root).is_empty());
                 } else {
                     let (complex, real) = inspect_blocks(&root, perturb);
-                    assert!(complex > 0 && real > 0 && complex + real < 96);
+                    assert!(complex > 0 && real > 0 && complex + real < 320);
                 }
             }
         });
@@ -183,6 +225,9 @@ fn mixed_real_and_complex_spills_are_read_as_iterative_starts() {
 
 #[test]
 fn changing_the_budget_preserves_warm_geometry_starts() {
+    if !isolated() {
+        return;
+    }
     use super::scf::{ONE, input, synthetic};
     use orbitar::io::{read_spec, to_json};
     use orbitar::ks::Session;
@@ -200,7 +245,7 @@ fn changing_the_budget_preserves_warm_geometry_starts() {
         positions[0][0] += shift;
         let spec = read_spec(&input(&positions, options)).unwrap();
         let mut draft = spec.draft().clone();
-        draft.memory_budget_mib = mib;
+        draft.memory_budget_mib = mib.map(budget_above_rss);
         let mut limited = orbitar::model::Spec::try_from(draft).unwrap();
         limited.resolve_directory(&root);
         let solve = |session: &mut Session, spec: &orbitar::model::Spec| {
@@ -219,13 +264,17 @@ fn changing_the_budget_preserves_warm_geometry_starts() {
 #[cfg(target_os = "linux")]
 #[test]
 #[expect(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "truncate the test calculation's unlinked scratch descriptor after its first step"
 )]
 fn a_short_scratch_read_is_a_runtime_io_failure() {
+    if !isolated() {
+        return;
+    }
     let root = fixture("wavefunction-short-read");
     let (threads, mib) = THREAD_BUDGETS[0];
+    let (_, control) = replay(&root, threads, None, "max_iterations = 2\n", |_| {});
+    assert_eq!(control.len(), 2);
     let (result, steps) = replay(&root, threads, Some(mib), "", |step| {
         assert_eq!(step, 1);
         let descriptors = descriptors(&root);
@@ -237,7 +286,7 @@ fn a_short_scratch_read_is_a_runtime_io_failure() {
             .set_len(0)
             .unwrap();
     });
-    assert_eq!(steps.len(), 1);
+    assert_eq!(steps, control[..1], "{result:?}");
     assert!(
         matches!(result, Err(Failure::Io(message)) if message.contains("wavefunction scratch"))
     );
