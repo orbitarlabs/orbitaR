@@ -40,7 +40,7 @@ fn scratch_bytes(directory: &std::path::Path) -> Vec<u64> {
 fn budgeting_replays_step_energies_and_the_complete_result_across_a_checkpoint() {
     let root = fixture("wavefunction-replay");
     let path = root.join("input.toml");
-    let run = |threads, budget, checkpoint: &str| {
+    let run = |threads: usize, budget: &str, checkpoint: &str| {
         let text = deck(&format!(
             "[parallel]\nthreads = {threads}\n[outputs]\nforces = true\nstress = true\nstep_energies = true\n[scf]\n{budget}{checkpoint}"
         )).replace("list = [[0.0, 0.0, 0.0]]", "mesh = [4, 4, 4]\nsymmetry = false\n[bands]\ncount = 14\nsolver = \"dense\"");
