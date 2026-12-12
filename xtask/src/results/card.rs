@@ -386,9 +386,7 @@ fn caption(
     if let Some(delta) = delta {
         let timing = format!("δ = {delta} meV/atom from converged energy");
         let targets = speed.iter().find_map(|block| {
-            let accuracy = block.accuracy.as_ref()?;
-            let energy = accuracy["target_energy_difference_ha_per_atom"].as_f64()?;
-            let pressure = accuracy["target_pressure_gpa"].as_f64()?;
+            let (energy, pressure) = block.accuracy.as_ref()?.targets();
             Some((mev(energy), pressure))
         });
         lines.push(match targets {

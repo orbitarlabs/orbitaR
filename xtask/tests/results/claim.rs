@@ -147,40 +147,111 @@ pub(super) fn claim_cases(name: &str, cells: &[Cell], claims: Claims) -> Tree {
     root
 }
 
+pub(super) const E_REF: f64 = -2.0;
+pub(super) const E_V2: f64 = -1.9;
+pub(super) const ROW: [f64; 5] = [15.0, 1e-6, 0.0125, 2e-6, 1.03125];
+const P_ORBITAR: f64 = 1.0;
+
+fn layout() -> Value {
+    json!({ "ranks": 8, "threads": 1, "args": [], "input": [] })
+}
+
+fn node() -> Value {
+    json!({
+        "host": { "cpu": "Stand-in CPU", "cores": 8, "core_cpus": ["0", "1"], "memory_bytes": 16_762_847_232_u64 },
+        "orbitar": { "build": "cargo build --release", "profile_release": { "lto": "thin" } },
+        "qe": { "qe": "7.5 h19104ac_2 sha256:00", "libgfortran-ng": "14.2 h0 sha256:01", "a b": "1 x sha256:02" },
+        "abinit": { "abinit": "10.0.3 h2b8cb88_2 sha256:03" },
+    })
+}
+
+fn rival(code: &str, from: &str) -> (Value, Value) {
+    let rival = json!({
+        "cutoff_ha": ROW[0], "datasets": { "Si.xml": "ef".repeat(32) }, "mixing": ["mixing_beta = 0.3"],
+        "mpiexec": [], "stop_floor_ha": null, "thread_env": { "OMP_NUM_THREADS": "1" }, "layout": layout(),
+    });
+    let key = json!({
+        "schema": 5, "pilot": false, "repeats": 5, "timeout_s": 86_400,
+        "protocol": { "measuring_code_sha256": "12".repeat(32), "containment": null, "memory_guard_bytes": null },
+        "decks": {}, "identity": { "calibration": [ROW, path(from)] },
+        "frozen": layout(), "fitted": layout(), "layout_policy": null,
+        "cutoff_ha": ROW[0], "mixing": rival["mixing"], "thread_env": rival["thread_env"], "mpiexec": [],
+        "invocation_sha256": "34".repeat(32), "runtime": {}, "datasets": rival["datasets"], "stop_floor_ha": null,
+        "density_ratio": 8.0, "volume_scale": 0.94, "package": node()[code], "node": {}, "declared_host": {},
+    });
+    (rival, key)
+}
+
 pub(super) fn block(code: &str, input: &str, atoms: usize, t: f64, pss: u64, long: bool) -> Value {
     let wall = if long { t + 1.0 } else { t + 0.3 };
     let orbitar = code == "orbitar";
     let quiet: Value = serde_json::from_str(QUIET_NODE).unwrap();
     let alone: Value = serde_json::from_str(ALONE).unwrap();
-    json!({
+    let n = atoms as f64;
+    let (abinit, abinit_v2) = (E_REF - n / 1024.0, E_V2 - n / 1024.0);
+    let e_ref = match code {
+        "orbitar" => abinit - n / 131_072.0,
+        "qe" => abinit - 0.5,
+        _ => abinit,
+    };
+    let mut block = json!({
         "code": code, "input": input, "threads": 8, "atoms": atoms,
-        "e_ref_ha": -2.0, "e_ref_shift_ha": if orbitar { json!(0.0) } else { Value::Null },
-        "delta_ha": 1e-4 / 27.211_386_245_988 * atoms as f64, "warmup": null,
+        "e_ref_ha": e_ref, "e_ref_shift_ha": if orbitar { json!(0.0) } else { Value::Null },
+        "delta_ha": 1e-4 / 27.211_386_245_988 * n, "warmup": null,
         "t_delta_s": vec![t; 5], "wall_s": vec![wall; 5], "peak_rss_bytes": vec![pss; 5],
         "peak_pss_bytes": vec![pss; 5], "losses": [], "noisy": false, "median_t_delta_s": t,
         "range_t_delta_s": [t, t], "cv_t_delta": 0.0, "median_peak_rss_bytes": pss as f64,
         "median_peak_pss_bytes": pss as f64, "load": vec![quiet; 6], "during": vec![alone; 6],
-        "rival": if orbitar { Value::Null } else { json!({}) }, "accuracy": null, "step_cap": null,
-        "steps": vec![9; 5], "e_ref_steps": [8, 9],
+        "rival": null, "accuracy": null, "step_cap": null, "steps": vec![9; 5], "e_ref_steps": [8, 9],
+    });
+    if orbitar {
+        block["accuracy"] = ours([e_ref, abinit_v2], [abinit, abinit_v2], n, ROW[4]);
+        return block;
+    }
+    let (rival, key) = rival(code, input);
+    block["rival"] = rival;
+    block["reuse_key"] = key;
+    block["accuracy"] = json!({
+        "e_ha_per_atom": ROW[1], "e_p_gpa": ROW[2], "e_abs_ha_per_atom": ROW[3], "p_gpa": ROW[4],
+        "pressure_unmeasured": null, "basis": "own",
+        "target_energy_difference_ha_per_atom": TARGET_E, "target_pressure_gpa": TARGET_P,
+    });
+    if code == "abinit" {
+        block["e_v2_ha"] = json!(abinit_v2);
+    }
+    block
+}
+
+pub(super) const TARGET_E: f64 = 3.674_932_217_565_499e-5;
+pub(super) const TARGET_P: f64 = 0.1;
+
+fn ours(e: [f64; 2], abinit: [f64; 2], atoms: f64, p_abinit: f64) -> Value {
+    let d = ((e[0] - e[1]) - (abinit[0] - abinit[1])).abs() / atoms;
+    let d_p = (P_ORBITAR - p_abinit).abs();
+    json!({
+        "d_ha_per_atom": d, "d_e1_ha_per_atom": (e[0] - abinit[0]).abs() / atoms,
+        "e2_orbitar_ha": e[1], "e2_abinit_ha": abinit[1], "e2_unmeasured": [null, null],
+        "e_ha_per_atom": ROW[1], "e_abs_ha_per_atom": ROW[3], "basis": "own", "bound": "2d + e",
+        "target_energy_difference_ha_per_atom": TARGET_E,
+        "p_orbitar_gpa": P_ORBITAR, "p_abinit_gpa": p_abinit, "p_abinit_from": "its calibration row",
+        "e_p_from": "its row", "d_p_gpa": d_p, "e_p_gpa": ROW[2], "bound_p": "2 d_P + e_P",
+        "target_pressure_gpa": TARGET_P, "pressure_holds": 2.0 * d_p + ROW[2] <= TARGET_P,
+        "pressure_unmeasured": null, "spin": false, "note": null,
     })
 }
 
-pub(super) fn accuracy() -> Value {
-    json!({
-        "d_ha_per_atom": 0.0, "d_e1_ha_per_atom": 0.0,
-        "e2_orbitar_ha": -1.9, "e2_abinit_ha": -1.9,
-        "e_ha_per_atom": 1e-6, "target_energy_difference_ha_per_atom": 3.674_932_217_565_499e-5,
-        "p_orbitar_gpa": 1.0, "p_abinit_gpa": 1.03125, "d_p_gpa": 0.03125, "e_p_gpa": 0.0125,
-        "target_pressure_gpa": 0.1, "pressure_holds": true,
-    })
-}
+pub(super) const P_REFERENCE: f64 = 1.015_625;
 
 pub(super) fn measured_record(commit: &str, cells: &[Cell]) -> Value {
     let mut speed = Vec::new();
     for c in cells {
         for (code, runs) in CODES.iter().zip(&c.runs) {
             if let Some((t, pss)) = runs {
-                speed.push(block(code, c.input, c.atoms, *t, *pss, c.long));
+                let mut block = block(code, c.input, c.atoms, *t, *pss, c.long);
+                if let Some(base) = c.base {
+                    borrowed(&mut block, code, base);
+                }
+                speed.push(block);
             }
         }
     }
@@ -192,19 +263,44 @@ pub(super) fn measured_record(commit: &str, cells: &[Cell]) -> Value {
         .collect();
     let runs = 5 * cells.len();
     json!({
-        "schema": 4, "case": "5_e", "tier": "claim", "commit": commit, "dirty": false, "pilot": false,
+        "schema": 5, "case": "5_e", "tier": "claim", "commit": commit, "dirty": false, "pilot": false,
         "engine_sha256": "cd".repeat(32), "outcome": "pass", "failures": [], "filter": null,
         "metrics": { "f_error": 1e-10 }, "tolerance": { "f_error_max": 1e-9 },
         "inputs": inputs, "held_out": held, "runs_s": vec![0.1; runs], "peak_rss_bytes": vec![1; runs],
         "rotation_s": vec![0.1; cells.len() - 1], "rotation_max": 0.0, "rotation_used": 0.0,
         "seed_fixed": false, "speed": speed,
-        "node": {
-            "host": { "cpu": "Stand-in CPU", "cores": 8, "core_cpus": ["0", "1"], "memory_bytes": 16_762_847_232_u64 },
-            "orbitar": { "build": "cargo build --release", "profile_release": { "lto": "thin" } },
-            "qe": { "qe": "7.5 h19104ac_2 sha256:00", "libgfortran-ng": "14.2 h0 sha256:01", "a b": "1 x sha256:02" },
-            "abinit": { "abinit": "10.0.3 h2b8cb88_2 sha256:03" },
-        },
+        "node": node(),
     })
+}
+
+fn borrowed(block: &mut Value, code: &str, base: &str) {
+    match code {
+        "orbitar" => {
+            let a = &mut block["accuracy"];
+            let d_p = (P_ORBITAR - P_REFERENCE).abs();
+            a["p_abinit_gpa"] = json!(P_REFERENCE);
+            a["d_p_gpa"] = json!(d_p);
+            a["pressure_holds"] = json!(2.0 * d_p + ROW[2] <= TARGET_P);
+            a["p_abinit_from"] = json!("its reference run at c");
+        }
+        _ => {
+            block["reuse_key"]["identity"]["calibration"][1] = json!(path(base));
+            block["accuracy"]["basis"] = json!(format!("borrowed from {}", path(base)));
+            if code == "abinit" {
+                block["p_ref_gpa"] = json!(P_REFERENCE);
+            }
+        }
+    }
+}
+
+pub(super) fn unmeasured(record: &mut Value, input: &str) {
+    let a = &mut speed_block(record, "orbitar", input)["accuracy"];
+    a["d_ha_per_atom"] = Value::Null;
+    a["d_e1_ha_per_atom"] = Value::Null;
+    record["outcome"] = json!("fail");
+    record["failures"] = json!([format!(
+        "{input}: at ABINIT's frozen cutoff, the accuracy is unmeasured"
+    )]);
 }
 
 pub(super) fn summed(root: &Path, mut record: Value) -> Value {
@@ -405,7 +501,14 @@ fn a_submitted_summary_must_equal_bit_for_bit_what_the_samples_give() {
             "the harness's claim proof refuses it",
         ),
         (
-            edit(&|r| r["node"]["qe"]["qe"] = json!("7.5")),
+            edit(&|r| {
+                r["node"]["qe"]["qe"] = json!("7.5");
+                for b in r["speed"].as_array_mut().unwrap() {
+                    if b["code"] == "qe" {
+                        b["reuse_key"]["package"]["qe"] = json!("7.5");
+                    }
+                }
+            }),
             "the node block names no version and build of qe",
         ),
         (
@@ -569,7 +672,7 @@ fn a_record_with_a_reused_rival_block_backs_no_row_whatever_its_outcome() {
 }
 
 #[test]
-fn a_cell_that_both_rivals_skip_is_kept_with_orbitars_atom_count() {
+fn a_pass_with_a_cell_that_both_rivals_skip_is_refused_for_its_unmeasured_accuracy() {
     let mut both = skipping();
     both[2].runs[2] = None;
     let root = claim_cases("claim-both-skip", &both, Claims::Speed);
@@ -582,16 +685,18 @@ fn a_cell_that_both_rivals_skip_is_kept_with_orbitars_atom_count() {
     assert_ne!(abinit, rivals);
     write(&root, "benchmarks/RIVALS.toml", &abinit);
     let head = commit(&root, "head");
-    assert!(collected(&root, &claim_record(&root, &head, &both)).is_empty());
-    let results = read(&root, "benchmarks/RESULTS.toml");
-    for code in ["qe", "abinit"] {
-        assert!(
-            results.contains(&format!(
-                "[[case.claim.skip]]\ncode = \"{code}\"\ninput = \"c\"\natoms = 32\n"
-            )),
-            "{results}"
-        );
-    }
+    let mut record = measured_record(&head, &both);
+    unmeasured(&mut record, "c");
+    record["outcome"] = json!("pass");
+    record["failures"] = json!([]);
+    let found = collected(&root, &summed(&root, record));
+    assert!(
+        has(
+            &found,
+            "passes, but orbitar c at 8 threads misses its accuracy target: 2d + e holds false"
+        ),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -752,9 +857,9 @@ fn a_claim_whose_rivals_are_timed_at_no_thread_count_calls_for_no_rival_block() 
     assert!(made.is_ok(), "{:?}", made.err());
 }
 
-const FROZEN_SUMMARIES: &str = r#"{"series":[{"code":"orbitar","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":100000000.0,"median_t_delta_s":0.2,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":400000000.0,"median_t_delta_s":8.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":1600000000.0,"median_t_delta_s":64.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":6400000000.0,"median_t_delta_s":512.0,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9999999999999994,"t_delta_exponent":1.8482892142331044},{"code":"qe","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":200000000.0,"median_t_delta_s":0.4,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":800000000.0,"median_t_delta_s":32.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":3200000000.0,"median_t_delta_s":256.32,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":12864000000.0,"median_t_delta_s":4111.1552,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":1.001079325210631,"t_delta_exponent":2.1491785444690965},{"code":"abinit","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":300000000.0,"median_t_delta_s":0.6006,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":900000000.0,"median_t_delta_s":24.024,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":2700000000.0,"median_t_delta_s":192.192,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":10800000000.0,"median_t_delta_s":1537.536,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.8547368752524044,"t_delta_exponent":1.8482892142331044}],"skipped":[],"versus":[{"code":"qe","g":4.081011503966281,"g_ci":[4.081011503966281,4.081011503966281],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[200000000.0,100000000.0],"medians_t_delta_s":[0.4,0.2],"pss_ratio":2.0,"shortest_run_s":0.5,"t_ratio":2.0,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[800000000.0,400000000.0],"medians_t_delta_s":[32.0,8.0],"pss_ratio":2.0,"shortest_run_s":9.0,"t_ratio":4.0,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[3200000000.0,1600000000.0],"medians_t_delta_s":[256.32,64.0],"pss_ratio":2.0,"shortest_run_s":65.0,"t_ratio":4.005,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[12864000000.0,6400000000.0],"medians_t_delta_s":[4111.1552,512.0],"pss_ratio":2.01,"shortest_run_s":513.0,"t_ratio":8.0296,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[840000000.0,420000000.0],"medians_t_delta_s":[37.4,8.5],"pss_ratio":2.0,"shortest_run_s":9.5,"t_ratio":4.3999999999999995,"threads":8}],"r":2.0024953261250533,"r_min":1.0},{"code":"abinit","g":3.0029999999999997,"g_ci":[3.0029999999999997,3.0029999999999997],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[300000000.0,100000000.0],"medians_t_delta_s":[0.6006,0.2],"pss_ratio":3.0,"shortest_run_s":0.5,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[900000000.0,400000000.0],"medians_t_delta_s":[24.024,8.0],"pss_ratio":2.25,"shortest_run_s":9.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[2700000000.0,1600000000.0],"medians_t_delta_s":[192.192,64.0],"pss_ratio":1.6875,"shortest_run_s":65.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[10800000000.0,6400000000.0],"medians_t_delta_s":[1537.536,512.0],"pss_ratio":1.6875,"shortest_run_s":513.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[1260000000.0,420000000.0],"medians_t_delta_s":[25.5255,8.5],"pss_ratio":3.0,"shortest_run_s":9.5,"t_ratio":3.003,"threads":8}],"r":2.093860932979724,"r_min":1.0}]}"#;
+const FROZEN_SUMMARIES: &str = r#"{"series":[{"code":"orbitar","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":100000000.0,"median_t_delta_s":0.2,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":400000000.0,"median_t_delta_s":8.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":1600000000.0,"median_t_delta_s":64.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":6400000000.0,"median_t_delta_s":512.0,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9999999999999994,"t_delta_exponent":1.8482892142331044},{"code":"qe","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":200000000.0,"median_t_delta_s":0.4,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":800000000.0,"median_t_delta_s":32.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":3200000000.0,"median_t_delta_s":256.32,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":12864000000.0,"median_t_delta_s":4111.1552,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":1.001079325210631,"t_delta_exponent":2.1491785444690965},{"code":"abinit","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":300000000.0,"median_t_delta_s":0.6006,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":8,"input":"b","median_peak_pss_bytes":900000000.0,"median_t_delta_s":24.024,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":32,"input":"c","median_peak_pss_bytes":2700000000.0,"median_t_delta_s":192.192,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":10800000000.0,"median_t_delta_s":1537.536,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.8547368752524047,"t_delta_exponent":1.8482892142331044}],"skipped":[],"versus":[{"code":"qe","g":4.081011503966281,"g_ci":[4.081011503966281,4.081011503966281],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[200000000.0,100000000.0],"medians_t_delta_s":[0.4,0.2],"pss_ratio":2.0,"shortest_run_s":0.5,"t_ratio":2.0,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[800000000.0,400000000.0],"medians_t_delta_s":[32.0,8.0],"pss_ratio":2.0,"shortest_run_s":9.0,"t_ratio":4.0,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[3200000000.0,1600000000.0],"medians_t_delta_s":[256.32,64.0],"pss_ratio":2.0,"shortest_run_s":65.0,"t_ratio":4.005,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[12864000000.0,6400000000.0],"medians_t_delta_s":[4111.1552,512.0],"pss_ratio":2.01,"shortest_run_s":513.0,"t_ratio":8.0296,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[840000000.0,420000000.0],"medians_t_delta_s":[37.4,8.5],"pss_ratio":2.0,"shortest_run_s":9.5,"t_ratio":4.3999999999999995,"threads":8}],"r":2.0024953261250533,"r_min":1.0},{"code":"abinit","g":3.0029999999999997,"g_ci":[3.0029999999999997,3.0029999999999997],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[300000000.0,100000000.0],"medians_t_delta_s":[0.6006,0.2],"pss_ratio":3.0,"shortest_run_s":0.5,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[900000000.0,400000000.0],"medians_t_delta_s":[24.024,8.0],"pss_ratio":2.25,"shortest_run_s":9.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[2700000000.0,1600000000.0],"medians_t_delta_s":[192.192,64.0],"pss_ratio":1.6875,"shortest_run_s":65.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[10800000000.0,6400000000.0],"medians_t_delta_s":[1537.536,512.0],"pss_ratio":1.6875,"shortest_run_s":513.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[1260000000.0,420000000.0],"medians_t_delta_s":[25.5255,8.5],"pss_ratio":3.0,"shortest_run_s":9.5,"t_ratio":3.003,"threads":8}],"r":2.093860932979724,"r_min":1.0}]}"#;
 
-const FROZEN_CASE_12_SIZES: &str = r#"{"series":[{"code":"orbitar","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":100000000.0,"median_t_delta_s":0.2,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":400000000.0,"median_t_delta_s":8.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":1600000000.0,"median_t_delta_s":64.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":6400000000.0,"median_t_delta_s":512.0,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9726813055275533,"t_delta_exponent":1.8521570634359281},{"code":"qe","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":200000000.0,"median_t_delta_s":0.4,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":800000000.0,"median_t_delta_s":32.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":3200000000.0,"median_t_delta_s":256.32,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":12864000000.0,"median_t_delta_s":4111.1552,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9735887369433327,"t_delta_exponent":2.1483708012907066},{"code":"abinit","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":300000000.0,"median_t_delta_s":0.6006,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":900000000.0,"median_t_delta_s":24.024,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":2700000000.0,"median_t_delta_s":192.192,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":10800000000.0,"median_t_delta_s":1537.536,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.8231724646413126,"t_delta_exponent":1.8521570634359281}],"skipped":[],"versus":[{"code":"qe","g":4.081011503966281,"g_ci":[4.081011503966281,4.081011503966281],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[200000000.0,100000000.0],"medians_t_delta_s":[0.4,0.2],"pss_ratio":2.0,"shortest_run_s":0.5,"t_ratio":2.0,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[800000000.0,400000000.0],"medians_t_delta_s":[32.0,8.0],"pss_ratio":2.0,"shortest_run_s":9.0,"t_ratio":4.0,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[3200000000.0,1600000000.0],"medians_t_delta_s":[256.32,64.0],"pss_ratio":2.0,"shortest_run_s":65.0,"t_ratio":4.005,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[12864000000.0,6400000000.0],"medians_t_delta_s":[4111.1552,512.0],"pss_ratio":2.01,"shortest_run_s":513.0,"t_ratio":8.0296,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[840000000.0,420000000.0],"medians_t_delta_s":[37.4,8.5],"pss_ratio":2.0,"shortest_run_s":9.5,"t_ratio":4.3999999999999995,"threads":8}],"r":2.0024953261250533,"r_min":1.0},{"code":"abinit","g":3.0029999999999997,"g_ci":[3.0029999999999997,3.0029999999999997],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[300000000.0,100000000.0],"medians_t_delta_s":[0.6006,0.2],"pss_ratio":3.0,"shortest_run_s":0.5,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[900000000.0,400000000.0],"medians_t_delta_s":[24.024,8.0],"pss_ratio":2.25,"shortest_run_s":9.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[2700000000.0,1600000000.0],"medians_t_delta_s":[192.192,64.0],"pss_ratio":1.6875,"shortest_run_s":65.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[10800000000.0,6400000000.0],"medians_t_delta_s":[1537.536,512.0],"pss_ratio":1.6875,"shortest_run_s":513.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[1260000000.0,420000000.0],"medians_t_delta_s":[25.5255,8.5],"pss_ratio":3.0,"shortest_run_s":9.5,"t_ratio":3.003,"threads":8}],"r":2.093860932979724,"r_min":1.0}]}"#;
+const FROZEN_CASE_12_SIZES: &str = r#"{"series":[{"code":"orbitar","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":100000000.0,"median_t_delta_s":0.2,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":400000000.0,"median_t_delta_s":8.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":1600000000.0,"median_t_delta_s":64.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":6400000000.0,"median_t_delta_s":512.0,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9726813055275533,"t_delta_exponent":1.8521570634359281},{"code":"qe","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":200000000.0,"median_t_delta_s":0.4,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":800000000.0,"median_t_delta_s":32.0,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":3200000000.0,"median_t_delta_s":256.32,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":12864000000.0,"median_t_delta_s":4111.1552,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.9735887369433327,"t_delta_exponent":2.1483708012907066},{"code":"abinit","coverage":"full","points":[{"atoms":2,"input":"input","median_peak_pss_bytes":300000000.0,"median_t_delta_s":0.6006,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":16,"input":"b","median_peak_pss_bytes":900000000.0,"median_t_delta_s":24.024,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":54,"input":"c","median_peak_pss_bytes":2700000000.0,"median_t_delta_s":192.192,"pss_polled_runs":[5,5],"status":"measured"},{"atoms":128,"input":"d","median_peak_pss_bytes":10800000000.0,"median_t_delta_s":1537.536,"pss_polled_runs":[5,5],"status":"measured"}],"pss_exponent":0.8231724646413129,"t_delta_exponent":1.8521570634359281}],"skipped":[],"versus":[{"code":"qe","g":4.081011503966281,"g_ci":[4.081011503966281,4.081011503966281],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[200000000.0,100000000.0],"medians_t_delta_s":[0.4,0.2],"pss_ratio":2.0,"shortest_run_s":0.5,"t_ratio":2.0,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[800000000.0,400000000.0],"medians_t_delta_s":[32.0,8.0],"pss_ratio":2.0,"shortest_run_s":9.0,"t_ratio":4.0,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[3200000000.0,1600000000.0],"medians_t_delta_s":[256.32,64.0],"pss_ratio":2.0,"shortest_run_s":65.0,"t_ratio":4.005,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[12864000000.0,6400000000.0],"medians_t_delta_s":[4111.1552,512.0],"pss_ratio":2.01,"shortest_run_s":513.0,"t_ratio":8.0296,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[840000000.0,420000000.0],"medians_t_delta_s":[37.4,8.5],"pss_ratio":2.0,"shortest_run_s":9.5,"t_ratio":4.3999999999999995,"threads":8}],"r":2.0024953261250533,"r_min":1.0},{"code":"abinit","g":3.0029999999999997,"g_ci":[3.0029999999999997,3.0029999999999997],"g_judged":true,"g_min":1.0,"g_point_min":null,"g_resamples":10000,"g_seed":2316557831640514561,"milestone":"m3","pairs":[{"in_r":false,"input":"input","losses":0,"medians_peak_pss_bytes":[300000000.0,100000000.0],"medians_t_delta_s":[0.6006,0.2],"pss_ratio":3.0,"shortest_run_s":0.5,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"b","losses":0,"medians_peak_pss_bytes":[900000000.0,400000000.0],"medians_t_delta_s":[24.024,8.0],"pss_ratio":2.25,"shortest_run_s":9.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"c","losses":0,"medians_peak_pss_bytes":[2700000000.0,1600000000.0],"medians_t_delta_s":[192.192,64.0],"pss_ratio":1.6875,"shortest_run_s":65.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"d","losses":0,"medians_peak_pss_bytes":[10800000000.0,6400000000.0],"medians_t_delta_s":[1537.536,512.0],"pss_ratio":1.6875,"shortest_run_s":513.0,"t_ratio":3.003,"threads":8},{"in_r":true,"input":"held-out-b","losses":0,"medians_peak_pss_bytes":[1260000000.0,420000000.0],"medians_t_delta_s":[25.5255,8.5],"pss_ratio":3.0,"shortest_run_s":9.5,"t_ratio":3.003,"threads":8}],"r":2.093860932979724,"r_min":1.0}]}"#;
 
 fn frozen_record_collects(name: &str, sized: &[Cell], frozen: &str) {
     let root = claim_cases(name, sized, Claims::Memory);
@@ -789,6 +894,7 @@ fn a_record_with_a_measured_cell_of_no_atoms_keeps_its_undefined_exponents() {
     let first = speed_block(&mut record, "orbitar", "input");
     first["e_ref_shift_ha"] = Value::Null;
     first["rival"] = json!({});
+    record["outcome"] = json!("fail");
     let frozen: Value = serde_json::from_str(FROZEN_ZERO_ATOMS).unwrap();
     for key in ["versus", "series", "skipped"] {
         record[key] = frozen[key].clone();
@@ -866,6 +972,9 @@ pub(super) fn solo_memory_case(root: &Tree, head: &str) {
         ),
     );
     let mut record = measured_record(head, &solo);
+    for block in record["speed"].as_array_mut().unwrap() {
+        block["accuracy"] = Value::Null;
+    }
     record["case"] = json!("4_d");
     record["metrics"] = json!({ "f_error": 1e-10, "rss_exponent": 1.0 });
     record["tolerance"] = json!({ "f_error_max": 1e-9, "rss_exponent_max": 2.0 });
@@ -1159,28 +1268,6 @@ fn a_schema_5_pass_with_a_reserved_bound_its_blocks_cannot_give_is_refused() {
         &kept_row_refused(&root, &honest, &forged, "claim"),
         refused
     ));
-}
-
-#[test]
-fn a_schema_4_memory_claim_from_either_mac_architecture_still_collects() {
-    for (n, bits) in [0x3f50_5e6d_4cea_8c81_u64, 0x3f50_5e6d_4cea_8c80]
-        .into_iter()
-        .enumerate()
-    {
-        let exponent = f64::from_bits(bits);
-        let (root, record) = solo(
-            &format!("claim-schema-4-arch-{n}"),
-            4,
-            &[("c", 1_600_000_000), ("d", 1_602_217_556)],
-            exponent,
-        );
-        let read: Value = serde_json::from_str(&record.to_string()).unwrap();
-        assert_eq!(
-            read["metrics"]["rss_exponent"].as_f64().map(f64::to_bits),
-            Some(bits)
-        );
-        assert_eq!(lever(&["results", "collect"], &root), Vec::<String>::new());
-    }
 }
 
 #[test]

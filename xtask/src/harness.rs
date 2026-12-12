@@ -973,15 +973,16 @@ fn accuracies(
             .is_some_and(|(_, from)| *from == path(b));
         let (e, e_abs, e_p) = (row.map(|r| r[1]), row.map(|r| r[3]), row.map(|r| r[2]));
         if b.rival.is_some() {
-            timed[i].record.accuracy = Some(json!({
-                "e_ha_per_atom": e,
-                "e_abs_ha_per_atom": e_abs,
-                "e_p_gpa": e_p,
-                "p_gpa": row.map(|r| r[4]),
-                "pressure_unmeasured":e_p.is_none_or(|p| !p.is_finite()).then_some("no certified cutoff pressure residual"),
-                "basis": from,
-                "target_energy_difference_ha_per_atom": target,
-                "target_pressure_gpa": target_p,
+            timed[i].record.accuracy = Some(reference::Accuracy::Theirs(reference::Theirs {
+                e_ha_per_atom: e,
+                e_abs_ha_per_atom: e_abs,
+                e_p_gpa: e_p,
+                p_gpa: row.map(|r| r[4]),
+                pressure_unmeasured: (e_p.is_none_or(|p| !p.is_finite()))
+                    .then(|| "no certified cutoff pressure residual".to_owned()),
+                basis: from,
+                target_energy_difference_ha_per_atom: target,
+                target_pressure_gpa: target_p,
             }));
             continue;
         }
@@ -990,14 +991,16 @@ fn accuracies(
             .and_then(|(_, t)| t.record.e_ref_ha);
         let atoms = b.atoms as f64;
         let ours_e1 = timed[i].record.e_ref_ha;
-        let d_e1 = (theirs.zip(ours_e1)).map(|(a, o)| (o - a).abs() / atoms);
+        let d_e1 = (theirs.zip(ours_e1)).map(|(a, o)| reference::gap(o, a) / atoms);
         let e2 = |code: speed::Code| {
             (compressed.get(&(code, b.index)).cloned())
                 .unwrap_or_else(|| Err("no run at V₂".to_owned()))
         };
         let (ours_e2, theirs_e2) = (e2(speed::Code::Orbitar), e2(speed::Code::Rival(abinit)));
         let d = match (ours_e1, &ours_e2, theirs, &theirs_e2) {
-            (Some(o1), Ok(o2), Some(a1), Ok(a2)) => Some(((o1 - o2) - (a1 - a2)).abs() / atoms),
+            (Some(o1), Ok(o2), Some(a1), Ok(a2)) => {
+                Some(reference::difference_gap([o1, *o2], [a1, *a2], atoms))
+            }
             _ => None,
         };
         let ours = pressure_of(b);
@@ -1022,33 +1025,43 @@ fn accuracies(
                     .ok_or("uncertified cutoff pressure residual")?,
             ))
         });
-        let d_p = measured.as_ref().ok().map(|(o, a, _)| (o - a).abs());
+        let d_p = measured
+            .as_ref()
+            .ok()
+            .map(|&(o, a, _)| reference::gap(o, a));
         let holds_p =
             (d_p.zip(e_p)).map(|(d_p, e_p)| reference::pressure_score(d_p, e_p) <= target_p);
-        timed[i].record.accuracy = Some(json!({
-            "d_ha_per_atom": d,
-            "d_e1_ha_per_atom": d_e1,
-            "e2_orbitar_ha": ours_e2.as_ref().ok(),
-            "e2_abinit_ha": theirs_e2.as_ref().ok(),
-            "e2_unmeasured": [ours_e2.as_ref().err(), theirs_e2.as_ref().err()],
-            "e_ha_per_atom": e,
-            "e_abs_ha_per_atom": e_abs,
-            "basis": from,
-            "bound": "2d + e",
-            "target_energy_difference_ha_per_atom": target,
-            "p_orbitar_gpa": ours.as_ref().ok(),
-            "p_abinit_gpa": theirs_p.as_ref().ok(),
-            "p_abinit_from": row.map(|_| if own { "its calibration row" } else { "its reference run at c" }),
-            "e_p_from": calibration.as_ref().map(|(_, from)| e_p_from(b, from)),
-            "d_p_gpa": d_p,
-            "e_p_gpa": e_p,
-            "bound_p": "2 d_P + e_P",
-            "target_pressure_gpa": target_p,
-            "pressure_holds": holds_p,
-            "pressure_unmeasured": measured.as_ref().err(),
-            "spin": b.table.contains_key("spin"),
-            "note": (b.table.contains_key("spin") && !spin_stress_case).then_some(SPIN_STRESS_NOTE),
-        }));
+        timed[i].record.accuracy = Some(reference::Accuracy::Ours(Box::new(reference::Ours {
+            d_ha_per_atom: d,
+            d_e1_ha_per_atom: d_e1,
+            e2_orbitar_ha: ours_e2.as_ref().ok().copied(),
+            e2_abinit_ha: theirs_e2.as_ref().ok().copied(),
+            e2_unmeasured: [
+                ours_e2.as_ref().err().cloned(),
+                theirs_e2.as_ref().err().cloned(),
+            ],
+            e_ha_per_atom: e,
+            e_abs_ha_per_atom: e_abs,
+            basis: from,
+            bound: "2d + e".to_owned(),
+            target_energy_difference_ha_per_atom: target,
+            p_orbitar_gpa: ours.as_ref().ok().copied(),
+            p_abinit_gpa: theirs_p.as_ref().ok().copied(),
+            p_abinit_from: row.map(|_| match own {
+                true => "its calibration row".to_owned(),
+                false => "its reference run at c".to_owned(),
+            }),
+            e_p_from: calibration.as_ref().map(|(_, from)| e_p_from(b, from)),
+            d_p_gpa: d_p,
+            e_p_gpa: e_p,
+            bound_p: "2 d_P + e_P".to_owned(),
+            target_pressure_gpa: target_p,
+            pressure_holds: holds_p,
+            pressure_unmeasured: measured.as_ref().err().cloned(),
+            spin: b.table.contains_key("spin"),
+            note: (b.table.contains_key("spin") && !spin_stress_case)
+                .then(|| SPIN_STRESS_NOTE.to_owned()),
+        })));
         if first_of(blocks, b) != i {
             continue;
         }
@@ -1063,7 +1076,7 @@ fn accuracies(
                 b.input
             )),
         }
-        match measured.as_ref().map(|&(o, a, e_p)| ((o - a).abs(), e_p)) {
+        match measured.as_ref().map(|&(o, a, e_p)| (reference::gap(o, a), e_p)) {
             Ok((d_p, e_p)) if reference::pressure_score(d_p, e_p) <= target_p => {}
             Ok((d_p, e_p)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · {d_p:e} + {e_p:e} GPa is past the target {target_p:e}",
@@ -2628,20 +2641,20 @@ pub struct Summaries {
 
 pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     let made = claim_summaries(root, record)?;
-    let pinned =
-        (record["schema"].as_u64()).and_then(speed::Logs::of_schema) == Some(speed::Logs::Pinned);
-    let same = if pinned { same_text } else { same_value };
+    if (record["schema"].as_u64()).and_then(speed::Logs::of_schema) != Some(speed::Logs::Pinned) {
+        return Err(format!(
+            "its schema {} sums up its speed blocks with the platform's logarithms, so no replay can check its readouts to the last bit; run the claim again",
+            record["schema"]
+        ));
+    }
     for (key, want) in [
         ("versus", &made.versus),
         ("skipped", &made.skipped),
         ("series", &made.series),
     ] {
-        if !same(&record[key], want) {
-            return Err(differs(key, &record[key], want, same));
+        if !same_text(&record[key], want) {
+            return Err(differs(key, &record[key], want));
         }
-    }
-    if !pinned {
-        return Ok(made);
     }
     for (name, value) in &made.derived {
         let (got, want) = (&record["metrics"][name], json!(value));
@@ -2660,15 +2673,11 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     Ok(made)
 }
 
-fn same_value(got: &Value, want: &Value) -> bool {
-    got == want
-}
-
 fn same_text(got: &Value, want: &Value) -> bool {
     serde_json::to_string(got).ok() == serde_json::to_string(want).ok()
 }
 
-fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> bool) -> String {
+fn differs(key: &str, got: &Value, want: &Value) -> String {
     let (Some(given), Some(made)) = (got.as_array(), want.as_array()) else {
         return format!("the record's {key} is {got}, but its speed blocks give {want}");
     };
@@ -2679,7 +2688,7 @@ fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> boo
             made.len()
         );
     }
-    let Some(i) = (0..made.len()).find(|&i| !same(&given[i], &made[i])) else {
+    let Some(i) = (0..made.len()).find(|&i| !same_text(&given[i], &made[i])) else {
         return format!("the record's {key} is not what its speed blocks give");
     };
     let name = made[i]["code"]
@@ -2687,7 +2696,7 @@ fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> boo
         .or(made[i]["input"].as_str())
         .unwrap_or("");
     let field = (made[i].as_object().into_iter().flatten())
-        .find(|(k, v)| !same(&given[i][k.as_str()], v))
+        .find(|(k, v)| !same_text(&given[i][k.as_str()], v))
         .map_or_else(String::new, |(k, v)| {
             format!(": {k} is {}, but they give {v}", given[i][k.as_str()])
         });

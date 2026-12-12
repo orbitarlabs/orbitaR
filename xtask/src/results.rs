@@ -195,7 +195,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
                 }
             };
             let line = text.strip_suffix('\n').unwrap_or(&text);
-            match row(root, tier, line, &cases, &whats) {
+            match row(root, tier, line, &cases, &whats, History::Full) {
                 Ok(Some(row)) => {
                     evidence.insert(row.id.clone(), line.to_owned());
                     fresh.insert(row.id.clone());
@@ -211,7 +211,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
         else {
             continue;
         };
-        match row(root, run, line, &cases, &whats) {
+        match row(root, run, line, &cases, &whats, History::Full) {
             Ok(Some(made)) => *kept = made,
             Ok(None) => {}
             Err(e) => findings.push(format!(
@@ -300,12 +300,19 @@ fn jsons(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum History {
+    Full,
+    Shallow,
+}
+
 fn row(
     root: &Path,
     tier: Tier,
     line: &str,
     cases: &BTreeMap<u32, (String, Case)>,
     whats: &BTreeMap<u32, What>,
+    history: History,
 ) -> Result<Option<Row>, String> {
     if line.contains('\n') {
         return Err("a record is one line of JSON, as the harness writes it".into());
@@ -352,7 +359,9 @@ fn row(
     if !integrity::digest(commit, 40) {
         return Err(format!("{id} names no full commit hash"));
     }
-    if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err() {
+    if history == History::Full
+        && git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err()
+    {
         return Err(format!(
             "{id} ran at {commit}, which is no ancestor of HEAD; collect this branch's records"
         ));
@@ -486,7 +495,7 @@ fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findi
             )));
             continue;
         }
-        let made = row(root, run, line, &cases, &whats);
+        let made = row(root, run, line, &cases, &whats, History::Full);
         match (made, cases.get(&kept.number), whats.get(&kept.number)) {
             (Ok(Some(mut made)), Some((_, case)), Some(what)) => {
                 complete(&mut made, what, case);
@@ -823,10 +832,7 @@ pub(crate) fn render(root: &Path) -> Findings {
         Ok(lines) => lines,
         Err(e) => return vec![e],
     };
-    let mut findings: Findings = (lines.iter())
-        .filter_map(|(id, line)| refused_evidence(root, id, line))
-        .collect();
-    findings.extend(refused_rows(root, &rows, &lines));
+    let mut findings = refused_rows(root, &rows, &lines);
     if !findings.is_empty() {
         return findings;
     }
@@ -854,10 +860,14 @@ fn refused_rows(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> 
         Ok(whats) => whats,
         Err(e) => return e,
     };
-    (rows.iter())
-        .filter_map(|kept| Some((kept.run?, lines.get(&kept.id)?)))
-        .filter_map(|(run, line)| row(root, run, line, &cases, &whats).err())
-        .map(|e| format!("results: {RECORDS} pins a record that no row may keep: {e}"))
+    (lines.iter())
+        .filter_map(
+            |(id, line)| match rows.iter().find(|r| &r.id == id).and_then(|r| r.run) {
+                Some(run) => (row(root, run, line, &cases, &whats, History::Shallow).err())
+                    .map(|e| format!("results: {RECORDS} pins a record that no row may keep: {e}")),
+                None => refused_evidence(root, id, line),
+            },
+        )
         .collect()
 }
 

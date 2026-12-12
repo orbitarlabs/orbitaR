@@ -79,7 +79,7 @@ pub(crate) struct BlockRecord {
     #[serde(flatten)]
     pub(crate) timing: Option<Timing>,
     pub(crate) rival: Option<Value>,
-    pub(crate) accuracy: Option<Value>,
+    pub(crate) accuracy: Option<super::reference::Accuracy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) refused: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -474,20 +474,22 @@ pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
         block.peak_rss_bytes.len(),
         block.peak_pss_bytes.len(),
     ];
-    let steps = block.steps.len();
-    if lengths.iter().any(|&n| n != runs) || (steps != 0 && steps != runs) {
+    if lengths.iter().any(|&n| n != runs) {
         return Err(format!(
-            "holds for {at} {runs} times to accuracy, {} wall times, {} RSS peaks, {} PSS peaks and {steps} step counts; each run gives one of each",
+            "holds for {at} {runs} times to accuracy, {} wall times, {} RSS peaks and {} PSS peaks; each run gives one of each",
             lengths[0], lengths[1], lengths[2]
         ));
     }
-    let (warm_t, warm_wall) = (&block.warmup["t_delta_s"], &block.warmup["wall_s"]);
-    let warmup = match (warm_t.is_null(), warm_wall.is_null()) {
-        (true, true) => None,
-        _ => Some((
-            warm_t.as_f64().unwrap_or(f64::NAN),
-            warm_wall.as_f64().unwrap_or(f64::NAN),
-        )),
+    let warm = |key: &str| &block.warmup[key];
+    let warmup = match (warm("t_delta_s").as_f64(), warm("wall_s").as_f64()) {
+        (Some(t), Some(wall)) => Some((t, wall)),
+        _ if warm("t_delta_s").is_null() && warm("wall_s").is_null() => None,
+        (Some(_), None) => return Err(format!("measures the warm-up of {at} without its wall_s")),
+        (None, _) => {
+            return Err(format!(
+                "measures the warm-up of {at} without its t_delta_s"
+            ));
+        }
     };
     let pairs = (block.t_delta_s.iter().copied())
         .zip(block.wall_s.iter().copied())

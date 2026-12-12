@@ -1,3 +1,3 @@
-sha256 = "de5709b636d60d443d9d26cf94f8d3ee1705578361224e999d73bd3263290602"
+sha256 = "1cf38c2ee65106e55a909c30706f53f09e2dfa15ae15610045d6a5ef1d15cd01"
 reviewer = "PENDING"
-reason = "record checks: one sample check in the harness for replay and records, typed accuracy blocks with targets from the rival settings and residuals of at least zero, warm-ups with both times, rival settings held to their reuse key, and render refuses every record the collector refuses; the runner counts a failed case as ran"
+reason = "record checks: accuracy blocks parse as the type reference::Accuracy, so a missing field fails by name; rival residuals equal their reuse key's calibration row, orbitaR's equal the ABINIT block, and the gaps, the pressure flag and the pass are derived again; a rival block needs its accuracy block and its reuse key, whose package table equals the node's; replay refuses a speed record without pinned logs; render skips only the ancestry check; one sample check serves replay, reuse and records"

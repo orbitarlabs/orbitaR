@@ -906,9 +906,10 @@ pub fn readout(dir: &Path, id: &str) -> Findings {
             b.noisy,
             b.e_ref_ha
                 .map_or_else(|| "none".to_owned(), |e| e.to_string()),
-            b.accuracy
-                .as_ref()
-                .map_or_else(|| "none".to_owned(), Value::to_string),
+            (b.accuracy.as_ref().map(serde_json::to_value)).map_or_else(
+                || "none".to_owned(),
+                |a| a.map_or_else(|e| e.to_string(), |a| a.to_string())
+            ),
             b.steps,
             b.e_ref_steps,
             b.step_cap,
