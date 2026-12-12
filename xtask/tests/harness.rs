@@ -22,7 +22,7 @@ use std::{
     sync::Mutex,
     time::SystemTime,
 };
-use xtask::harness::{Evidence, Measure, Metrics, Outcome, Session, Tier};
+use xtask::harness::{Evidence, Measure, Metrics, Outcome, Session, Tier, tally, trial};
 
 pub const CASE: &str = "[case]\ntier = \"push\"\nstatus = \"active\"\nclaims = [\"correctness\"]\nreference = \"analytic\"\n\n[tolerance]\nerror_max = 1e-12\n";
 pub const INPUT: &str = "schema = 1\n\n[structure]\ncell_bohr = [[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 6.0]]\n\n[basis]\ncutoff_ha = 1.0\n\n[kpoints]\nlist = [[0.0, 0.0, 0.0]]\n\n[bands]\ncount = 1\n";
@@ -742,6 +742,29 @@ fn a_record_that_the_harness_writes_passes_verify() {
     );
     let spent = record["spent_s"].as_f64().unwrap();
     assert!((0.1..60.0).contains(&spent), "{record}");
+}
+
+#[test]
+fn the_runner_counts_a_case_its_tier_skips_as_skipped_never_as_passed() {
+    let retired = CASE.replace("\"active\"", "\"retired\"");
+    let root = tree(
+        "harness-tally",
+        &[
+            ("benchmarks/1_a/case.toml", CASE),
+            ("benchmarks/1_a/input.toml", INPUT),
+            ("benchmarks/2_b/case.toml", &retired),
+            ("benchmarks/2_b/input.toml", INPUT),
+        ],
+    );
+    let bin = engine(&root, GOOD);
+    let session = Session::new(&root, &bin, Tier::Push, &root.join("records"));
+    let trials = vec![
+        trial(session.clone(), "1_a", honest),
+        trial(session, "2_b", honest),
+    ];
+    let ran = libtest_mimic::run(&libtest_mimic::Arguments::default(), trials);
+    assert_eq!((ran.num_passed, ran.num_failed, ran.num_ignored), (1, 0, 1));
+    assert_eq!(tally(&ran), "benchmarks: 1 case(s) ran, 1 skipped");
 }
 
 #[test]

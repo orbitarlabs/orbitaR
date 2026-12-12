@@ -1,5 +1,6 @@
 mod card;
 mod claim;
+mod integrity;
 
 use crate::{
     Findings,
@@ -254,7 +255,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
     for row in kept.iter().filter(|r| r.record_sha256.is_some()) {
         match evidence.get(&row.id) {
             Some(line) => {
-                findings.extend(reused_evidence(&row.id, line));
+                findings.extend(refused_evidence(&row.id, line));
                 lines.push_str(line);
                 lines.push('\n');
             }
@@ -347,9 +348,8 @@ fn row(
             tier.name()
         ));
     }
-    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     let commit = record["commit"].as_str().unwrap_or("");
-    if !hex(commit, 40) {
+    if !integrity::digest(commit, 40) {
         return Err(format!("{id} names no full commit hash"));
     }
     if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err() {
@@ -358,8 +358,11 @@ fn row(
         ));
     }
     let engine = record["engine_sha256"].as_str().unwrap_or("");
-    if !hex(engine, 64) {
+    if !integrity::digest(engine, 64) {
         return Err(format!("{id} names no engine sha256"));
+    }
+    if let Some(why) = integrity::refusal(&record) {
+        return Err(why);
     }
     let outcome = match record["outcome"].as_str() {
         Some("pass") => Outcome::Pass,
@@ -514,9 +517,10 @@ fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findi
     findings
 }
 
-fn reused_evidence(id: &str, line: &str) -> Option<String> {
+fn refused_evidence(id: &str, line: &str) -> Option<String> {
     let record: Value = serde_json::from_str(line).unwrap_or_default();
-    crate::harness::reuse::refused_in(id, &record)
+    (crate::harness::reuse::refused_in(id, &record))
+        .or_else(|| integrity::refusal(&record))
         .map(|why| format!("results: {RECORDS} pins a record that no row may keep: {why}"))
 }
 
@@ -820,7 +824,7 @@ pub(crate) fn render(root: &Path) -> Findings {
         Err(e) => return vec![e],
     };
     let mut findings: Findings = (lines.iter())
-        .filter_map(|(id, line)| reused_evidence(id, line))
+        .filter_map(|(id, line)| refused_evidence(id, line))
         .collect();
     if !findings.is_empty() {
         return findings;

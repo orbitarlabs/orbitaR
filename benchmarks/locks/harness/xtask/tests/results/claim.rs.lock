@@ -1,3 +1,3 @@
-sha256 = "8efb142db08021fa1116f5e5b69430e61925612de38e3357412c10bb28c4ed8f"
-reviewer = "codex-review4-42-and-captain-merge-check-2a7cb60"
-reason = "Check the pinned rival reuse refusal through collect and render for both claim outcomes"
+sha256 = "7d145c59aaa62bf72f6305f4a8ae3695fb5d0027d40fc64220820c78f8ad3a28"
+reviewer = "PENDING"
+reason = "record checks: reject a time to accuracy past its wall time, unequal sample lists, summaries their samples do not give, zero or malformed hashes, accuracy flags their scores contradict, and readouts the replay cannot derive; the runner reports a skipped case as skipped"

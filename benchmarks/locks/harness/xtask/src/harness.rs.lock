@@ -1,3 +1,3 @@
-sha256 = "b3bf610d425fe0737c38c30408ea6dd5176ddad89eda40f9e55c4e28d334110b"
-reviewer = "fable-review-87-6e66786"
-reason = "rebase onto d08f0fc (#83): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"
+sha256 = "2ac26cf57d6e983d1caefe2b88e7d776e2313a600903769784692f3ff2a40b66"
+reviewer = "PENDING"
+reason = "record checks: reject a time to accuracy past its wall time, unequal sample lists, summaries their samples do not give, zero or malformed hashes, accuracy flags their scores contradict, and readouts the replay cannot derive; the runner reports a skipped case as skipped"

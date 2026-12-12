@@ -18,7 +18,7 @@ pub use engine::{
 pub use rival::{Rival, clocks_agree};
 
 use crate::case::{Case, Claim, Status};
-use libtest_mimic::{Arguments, Failed, Trial};
+use libtest_mimic::{Arguments, Completion, Conclusion, Failed, Trial};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -2622,7 +2622,7 @@ pub struct Summaries {
     pub versus: Value,
     pub series: Value,
     pub skipped: Value,
-    pub bounded: Metrics,
+    pub derived: Metrics,
     pub judged: Vec<String>,
 }
 
@@ -2643,7 +2643,7 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     if !pinned {
         return Ok(made);
     }
-    for (name, value) in &made.bounded {
+    for (name, value) in &made.derived {
         let (got, want) = (&record["metrics"][name], json!(value));
         if !same_text(got, &want) {
             return Err(format!(
@@ -2832,17 +2832,50 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
         .filter(|(key, _)| crate::case::is_reserved(key))
         .map(|(key, limit)| (key.clone(), *limit))
         .collect();
-    let bounded = (bounds.keys())
-        .filter_map(|key| crate::case::bounded(key))
-        .filter_map(|(name, _)| Some((name.to_owned(), *reserved.get(name)?)))
-        .collect();
+    let judged = record::judge(&bounds, &reserved);
+    let read_out = |name: &str| {
+        (record["readouts"].as_array().into_iter().flatten()).any(|r| r == name)
+            || !record["metrics"][name].is_null()
+            || (bounds.keys()).any(|key| crate::case::bounded(key).is_some_and(|(m, _)| m == name))
+    };
+    reserved.retain(|name, _| read_out(name));
     Ok(Summaries {
         versus: Value::Array(compared.entries),
         series,
         skipped: Value::Array(skipped),
-        bounded,
-        judged: record::judge(&bounds, &reserved),
+        judged,
+        derived: reserved,
     })
+}
+
+pub fn trial(session: Session, id: &'static str, measure: Measure) -> Trial {
+    Trial::ignorable_test(id, move || match session.evaluate(id, measure) {
+        Outcome::Pass => Ok(Completion::Completed),
+        Outcome::Skipped => {
+            println!("{id}: skipped: this tier does not run it, or it is retired");
+            Ok(Completion::ignored_with("skipped"))
+        }
+        Outcome::Planned(why) => {
+            println!("{id}: planned, still fails: {why}");
+            Ok(Completion::Completed)
+        }
+        Outcome::Shard => {
+            println!("{id}: shard passes; `cargo xtask shards` judges the case on every shard");
+            Ok(Completion::Completed)
+        }
+        Outcome::Promote => Err(Failed::from(
+            "planned case passes: set status = \"active\" and lock it",
+        )),
+        Outcome::Fail(why) => Err(Failed::from(why)),
+    })
+}
+
+pub fn tally(ran: &Conclusion) -> String {
+    format!(
+        "benchmarks: {} case(s) ran, {} skipped",
+        ran.num_passed + ran.num_failed,
+        ran.num_ignored
+    )
 }
 
 pub fn main(cases: &[(&'static str, Measure)]) -> ! {
@@ -2859,26 +2892,8 @@ pub fn main(cases: &[(&'static str, Measure)]) -> ! {
                 })
                 .collect()
         }
-        Ok(Some(session)) => cases
-            .iter()
-            .map(|&(id, measure)| {
-                let session = session.clone();
-                Trial::test(id, move || match session.evaluate(id, measure) {
-                    Outcome::Pass | Outcome::Skipped => Ok(()),
-                    Outcome::Planned(why) => {
-                        println!("{id}: planned, still fails: {why}");
-                        Ok(())
-                    }
-                    Outcome::Shard => {
-                        println!("{id}: shard passes; `cargo xtask shards` judges the case on every shard");
-                        Ok(())
-                    }
-                    Outcome::Promote => Err(Failed::from(
-                        "planned case passes: set status = \"active\" and lock it",
-                    )),
-                    Outcome::Fail(why) => Err(Failed::from(why)),
-                })
-            })
+        Ok(Some(session)) => (cases.iter())
+            .map(|&(id, measure)| trial(session.clone(), id, measure))
             .collect(),
         Ok(None) => {
             eprintln!("benchmarks: ORBITAR_BIN is unset; run `cargo xtask smoke`");
@@ -2889,7 +2904,9 @@ pub fn main(cases: &[(&'static str, Measure)]) -> ! {
         }
         Err(e) => vec![Trial::test("session", move || Err(Failed::from(e.clone())))],
     };
-    libtest_mimic::run(&args, trials).exit()
+    let ran = libtest_mimic::run(&args, trials);
+    println!("{}", tally(&ran));
+    ran.exit()
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

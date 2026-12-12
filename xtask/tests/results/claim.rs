@@ -216,7 +216,7 @@ pub(super) fn collected(root: &Tree, record: &Value) -> Vec<String> {
     lever(&["results", "collect"], root)
 }
 
-fn speed_block<'a>(record: &'a mut Value, code: &str, input: &str) -> &'a mut Value {
+pub(super) fn speed_block<'a>(record: &'a mut Value, code: &str, input: &str) -> &'a mut Value {
     (record["speed"].as_array_mut().unwrap().iter_mut())
         .find(|b| b["code"] == code && b["input"] == input)
         .unwrap()
