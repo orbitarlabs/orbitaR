@@ -131,7 +131,8 @@ impl Rivals {
     pub(crate) fn include_coarse(&self, job: &Job, coarse: &Measured, start: usize, reason: &str) {
         let mut events = self.refusals.borrow_mut();
         if let Some(samples) = events
-            .get_mut(start)
+            .get_mut(start..)
+            .and_then(|attempts| attempts.last_mut())
             .and_then(|e| e["samples"].as_array_mut())
         {
             samples.insert(

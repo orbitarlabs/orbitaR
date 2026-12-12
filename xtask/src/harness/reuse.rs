@@ -146,10 +146,13 @@ pub(crate) fn key(
         let floor = claim.floor_ha.unwrap_or(0.0);
         let kind = job.code.stop_kind(rival::Mode::Stress);
         for stop in super::reference::stops(kind.start_or(reference), kind.floor(floor)) {
-            decks.insert(
-                super::reference::stress_deck(stop),
-                deck(job, stop, rival::Mode::Stress)?,
-            );
+            let mode = rival::Mode::Stress;
+            let text = rivals.input_text(job, b.datasets, stop, mode)?;
+            let [key, retry_key] = super::reference::stress_decks(stop);
+            if let Some(retry) = job.code.adapter().capped_retry(mode, &text) {
+                decks.insert(retry_key, sha256(retry.as_bytes()));
+            }
+            decks.insert(key, sha256(text.as_bytes()));
         }
     }
     let volume_scale = rivals.settings.target.volume_scale;

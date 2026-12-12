@@ -4,6 +4,10 @@ use std::{fmt::Write as _, path::Path, process::Command};
 
 pub(super) struct Abinit;
 
+const RETRY_TOLRDE: f64 = 0.001;
+const RETRY_NLINE: usize = 8;
+const RETRY_NNSCLO: usize = 2;
+
 struct Etot<'a> {
     iteration: Option<&'a str>,
     energy: Option<&'a str>,
@@ -145,6 +149,12 @@ impl Adapter for Abinit {
             let _ = writeln!(s, "{line}");
         }
         Ok(s)
+    }
+
+    fn capped_retry(&self, mode: Mode, deck: &str) -> Option<String> {
+        (mode == Mode::Stress).then(|| {
+            format!("{deck}tolrde {RETRY_TOLRDE}\nnline {RETRY_NLINE}\nnnsclo {RETRY_NNSCLO}\n")
+        })
     }
 
     fn step(&self) -> engine::StepLine {
