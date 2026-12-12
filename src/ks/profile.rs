@@ -147,7 +147,7 @@ pub(super) struct Meter {
 }
 
 impl Meter {
-    pub(super) fn new(on: bool) -> Self {
+    pub(super) fn switched(on: bool) -> Self {
         Self {
             on,
             ..Self::default()

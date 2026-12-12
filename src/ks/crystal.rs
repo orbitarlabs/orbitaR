@@ -1144,7 +1144,7 @@ impl<'a> Crystal<'a> {
         let rows = point.basis.millers().len();
         if self.spec.draft().solver == Solver::Dense || rows <= 3 * m {
             let identity = Mat::<c64>::identity(rows, rows);
-            let meter = Meter::new(profiled);
+            let meter = Meter::switched(profiled);
             let (h_full, s_full) = (
                 meter.h(rows, || h.h(identity.as_ref())),
                 meter.s(rows, || h.s(identity.as_ref())),
@@ -1165,7 +1165,7 @@ impl<'a> Crystal<'a> {
             };
         }
         let kinetic_ha = point.basis.kinetic_ha();
-        let meter = Meter::new(profiled);
+        let meter = Meter::switched(profiled);
         if let Some(RealForm { pairs, .. }) = &point.real {
             let paired = (h.paired(pairs)).expect("a dataset's projectors are real functions");
             let (apply_h, apply_s) = (

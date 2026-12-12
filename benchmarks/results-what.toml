@@ -158,6 +158,6 @@ metric = ["term_difference_ha"]
 unit = "Ha"
 
 [24]
-what = "work profile counts against their identities"
+what = "work profile counts vs identities"
 metric = ["s_minus_h_columns", "coarse_forward_gap", "coarse_inverse_gap", "rayleigh_ritz_solve_gap", "potential_build_gap"]
 unit = "operations"
