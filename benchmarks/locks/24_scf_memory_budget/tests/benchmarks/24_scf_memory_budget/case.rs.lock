@@ -1,3 +1,3 @@
-sha256 = "265cefdccc0c5c788ce1854ef5b55298c02b8223e86ebb6b6daeaaa25fec5ff4"
+sha256 = "a0f56b537d25ec8e40e1ce76b8b29c8db174ea41f5a0423cd2c6fa5fb1580487"
 reviewer = "PENDING"
 reason = "Compare both outcomes, process peaks and the actual scratch extent."

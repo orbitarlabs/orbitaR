@@ -47,11 +47,18 @@ pub type Measure = fn(&Evidence) -> Result<Metrics, String>;
 
 type Reads = RefCell<BTreeSet<(String, String)>>;
 
+#[derive(Clone)]
+pub struct RunMeasurements {
+    pub peak_rss_bytes: u64,
+    pub scratch_bytes: u64,
+    pub step_energy_bits: Vec<Vec<u64>>,
+}
+
 pub struct Evidence {
     dir: PathBuf,
     inputs: Vec<(String, toml::Table)>,
     outputs: Vec<(String, Value)>,
-    storage: BTreeMap<String, (u64, u64)>,
+    measurements: BTreeMap<String, RunMeasurements>,
     reads: Reads,
     missing: RefCell<BTreeSet<String>>,
 }
@@ -98,19 +105,11 @@ impl Evidence {
             .ok_or_else(|| format!("no output for input {name}"))
     }
 
-    pub fn peak_rss_bytes(&self, name: &str) -> Result<u64, String> {
-        self.storage
+    pub fn measurements(&self, name: &str) -> Result<&RunMeasurements, String> {
+        self.measurements
             .get(name)
-            .map(|(rss, _)| *rss)
-            .filter(|peak| *peak > 0)
-            .ok_or_else(|| format!("no peak RSS measurement for {name}"))
-    }
-
-    pub fn scratch_bytes(&self, name: &str) -> Result<u64, String> {
-        self.storage
-            .get(name)
-            .map(|(_, bytes)| *bytes)
-            .ok_or_else(|| format!("no storage measurement for {name}"))
+            .filter(|r| r.peak_rss_bytes > 0)
+            .ok_or_else(|| format!("no measured process RSS for {name}"))
     }
 
     pub fn warm(&self, name: &str) -> Result<Output<'_>, String> {
@@ -168,7 +167,7 @@ impl Evidence {
             })
             .collect();
         Evidence {
-            storage: self.storage.clone(),
+            measurements: self.measurements.clone(),
             ..Evidence::new(&self.dir, self.inputs.clone(), outputs)
         }
     }
@@ -182,7 +181,7 @@ impl Evidence {
             dir: dir.to_owned(),
             inputs,
             outputs,
-            storage: BTreeMap::new(),
+            measurements: BTreeMap::new(),
             reads: Reads::default(),
             missing: RefCell::default(),
         }
@@ -1980,7 +1979,14 @@ impl Session {
                 })
                 .max()
                 .unwrap_or(0);
-            (rss, scratch)
+            RunMeasurements {
+                peak_rss_bytes: rss,
+                scratch_bytes: scratch,
+                step_energy_bits: runs
+                    .iter()
+                    .map(|r| r.steps.iter().map(|s| s.free_energy_ha.to_bits()).collect())
+                    .collect(),
+            }
         };
         let judged: Vec<_> = if own.is_empty() {
             blocks
@@ -2039,7 +2045,10 @@ impl Session {
                 .1
                 .inputs
                 .push((b.input.to_owned(), b.table.clone()));
-            evidences[at].1.storage.insert(b.input.to_owned(), storage);
+            evidences[at]
+                .1
+                .measurements
+                .insert(b.input.to_owned(), storage);
             evidences[at].1.outputs.push((b.input.to_owned(), output));
         }
         for (_, evidence) in &mut evidences {
