@@ -88,14 +88,31 @@ fn outside_a_pool_each_chunk_runs_in_order_on_the_calling_thread_with_one_buffer
 }
 
 #[test]
-fn a_product_in_blocks_has_the_bits_of_faers_whole_product_at_any_thread_count() {
+fn a_product_has_the_bits_of_faers_product_tile_by_tile_at_any_thread_count() {
     within(|| {
-        a_product_in_blocks_has_the_bits_of_faers_whole_product_at_any_thread_count_in::<c64>();
-        a_product_in_blocks_has_the_bits_of_faers_whole_product_at_any_thread_count_in::<f64>();
+        a_product_has_the_bits_of_faers_product_tile_by_tile_at_any_thread_count_in::<c64>();
+        a_product_has_the_bits_of_faers_product_tile_by_tile_at_any_thread_count_in::<f64>();
     });
 }
 
-fn a_product_in_blocks_has_the_bits_of_faers_whole_product_at_any_thread_count_in<T: Parts>() {
+fn tile_by_tile<T: Parts>(
+    rows: usize,
+    columns: usize,
+    inner: usize,
+    block: impl Fn((usize, usize), (usize, usize)) -> Mat<T>,
+) -> Mat<T> {
+    let [row_tiles, column_tiles] = product_tiles(rows, columns, inner);
+    let mut whole = Mat::zeros(rows, columns);
+    for &(row, height) in &row_tiles {
+        for &(column, width) in &column_tiles {
+            let tile = block((row, height), (column, width));
+            (whole.submatrix_mut(row, column, height, width)).copy_from(&tile);
+        }
+    }
+    whole
+}
+
+fn a_product_has_the_bits_of_faers_product_tile_by_tile_at_any_thread_count_in<T: Parts>() {
     let pool = ThreadPoolBuilder::new().num_threads(3).build().unwrap();
     for (seed, (n, k, q)) in [
         (3000, 120, 40),
@@ -119,8 +136,12 @@ fn a_product_in_blocks_has_the_bits_of_faers_whole_product_at_any_thread_count_i
             random::<T>(k, q, seed + 1),
             random::<T>(n, q, seed + 2),
         );
-        let tall: Mat<T> = &a * &b;
-        let square: Mat<T> = a.adjoint() * &c;
+        let tall = tile_by_tile(n, q, k, |(row, height), (column, width)| {
+            a.subrows(row, height) * b.subcols(column, width)
+        });
+        let square = tile_by_tile(k, q, n, |(row, height), (column, width)| {
+            a.subcols(row, height).adjoint() * c.subcols(column, width)
+        });
         for threads in [None, Some(&pool)] {
             let run = |f: &(dyn Fn() -> Mat<T> + Sync)| match threads {
                 Some(pool) => pool.install(f),
@@ -226,7 +247,8 @@ fn a_product_has_the_same_bits_at_any_thread_count() {
 }
 
 fn a_product_has_the_same_bits_at_any_thread_count_in<T: Parts>() {
-    let pools: Vec<_> = [1, 2, 3, 4, 8]
+    let every = std::thread::available_parallelism().unwrap().get();
+    let pools: Vec<_> = [1, 2, 3, 4, 8, every]
         .into_iter()
         .map(|n| ThreadPoolBuilder::new().num_threads(n).build().unwrap())
         .collect();
@@ -240,6 +262,7 @@ fn a_product_has_the_same_bits_at_any_thread_count_in<T: Parts>() {
         (1500, 300, 300),
         (20_000, 4, 1),
         (3000, 1, 700),
+        (3000, 120, 40),
     ]
     .into_iter()
     .enumerate()
