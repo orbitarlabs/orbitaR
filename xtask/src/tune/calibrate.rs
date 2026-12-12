@@ -211,10 +211,10 @@ fn measure(
         if let Some(mixing) = mixing {
             job.mixing = mixing.to_vec();
         }
-        let run =
-            (rivals.run(&job, jth, STOP_HA, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
+        let stop = code.stop_kind(mode).start_or(STOP_HA);
+        let run = (rivals.run(&job, jth, stop, mode, Clocks::Warning, TIMEOUT)).map_err(failed)?;
         let sample = (mode == Mode::Stress)
-            .then(|| rivals.stress_sample(&job, jth, STOP_HA, &run, rivals.pressure_observable()));
+            .then(|| rivals.stress_sample(&job, jth, stop, &run, rivals.pressure_observable()));
         let e = run
             .steps
             .last()
@@ -276,7 +276,20 @@ fn measure(
         }
     };
     let mut at = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<(Ran, f64), String> {
-        let mut ran = settled((cell, "V₁"), cutoff_ha, Mode::Stress, state)?;
+        let independent_energy = code.stop_kind(Mode::Stress).needs_energy_run();
+        let mut ran = match settled((cell, "V₁"), cutoff_ha, Mode::Stress, state) {
+            Err(reason) if independent_energy && state.is_some() => {
+                println!(
+                    "rivals: {} {name} at {cutoff_ha} Ha: {reason}",
+                    code.adapter().name()
+                );
+                return Ok((
+                    settled((cell, "V₁"), cutoff_ha, Mode::Energy, state)?,
+                    f64::NAN,
+                ));
+            }
+            result => result?,
+        };
         if state.is_none() {
             magnetic_state(&ran).inspect_err(|reason| ran.refused(rivals, reason))?;
         }
@@ -289,7 +302,6 @@ fn measure(
                     &ran.job,
                     jth,
                     coarse,
-                    None,
                     rivals.pressure_observable(),
                     (Clocks::Warning, TIMEOUT),
                 )
@@ -309,7 +321,17 @@ fn measure(
             }
             Err(e) => return Err(e),
         };
-        Ok((ran, p))
+        let energy = if independent_energy {
+            settled(
+                (cell, "V₁"),
+                cutoff_ha,
+                Mode::Energy,
+                ran.moments.as_deref(),
+            )?
+        } else {
+            ran
+        };
+        Ok((energy, p))
     };
     let at_v2 = |cutoff_ha: f64, state: Option<&[f64]>| -> Result<Ran, String> {
         settled((&compressed, &v2), cutoff_ha, Mode::Energy, state)

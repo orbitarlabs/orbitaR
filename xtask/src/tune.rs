@@ -314,50 +314,43 @@ fn write_reference(
     let hash = crate::harness::reuse::sha256(&input);
     let code_name = code.adapter().name();
     let dir = root.join("target/rival-references").join(code_name);
+    let kind = code.stop_kind(Mode::Stress);
     let (job, stop, label) = match calibration_cutoff_ha {
         Some(c) => {
             let layout = code.calibration_layout(&cell.cell);
             let job = rivals.tune_job(code, &cell.cell, c, layout, &cell.jth_files)?;
             let label = format!("calibration-{c}");
-            (job, Ok(STOP_HA), label)
+            (job, Ok(kind.start_or(STOP_HA)), label)
         }
         None => (
             rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?,
-            crate::harness::speed::start_stop(
-                &cell.path,
-                cell.cell.atoms(),
-                rivals
-                    .settings
-                    .setup(code)
-                    .stop_floor_ha
-                    .unwrap_or_default(),
-            )
-            .map_err(failed),
+            kind.start().map_or_else(
+                || {
+                    crate::harness::speed::start_stop(
+                        &cell.path,
+                        cell.cell.atoms(),
+                        rivals
+                            .settings
+                            .setup(code)
+                            .stop_floor_ha
+                            .unwrap_or_default(),
+                    )
+                    .map_err(failed)
+                },
+                Ok,
+            ),
             threads.to_string(),
         ),
     };
-    let check = |stop| {
-        let run = rivals
-            .run(
-                &job,
-                &cell.jth_files,
-                stop,
-                Mode::Stress,
-                Clocks::Warning,
-                TIMEOUT,
-            )
-            .map_err(failed)?;
-        let sample = rivals.stress_sample(&job, &cell.jth_files, stop, &run, observable)?;
-        rivals.checked_reference(
+    let pair = stop.and_then(|stop| {
+        rivals.measure_reference(
             &job,
             &cell.jth_files,
-            sample,
-            None,
+            stop,
             observable,
             (Clocks::Warning, TIMEOUT),
         )
-    };
-    let pair = stop.and_then(check);
+    });
     let quantity = observable.name();
     let mut record = serde_json::json!({
         "code": code_name, "input_sha256": hash, "threads": threads, "cutoff_ha": job.cutoff_ha,

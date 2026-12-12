@@ -1,0 +1,3 @@
+sha256 = "a4e762b6bd668c1983ac0d6305ab4b84170fed26b5db15a33b3aa8ef09dfb325"
+reviewer = "claude-review-78-661c183"
+reason = "ABINIT pressure and stress references require confirmed tolvrs decades from 1e-12 to 1e-18 and must pass the existing observable drift budget. ABINIT energy references and timed runs retain toldfe, QE retains conv_thr, and case tolerances and frozen cutoffs are unchanged."

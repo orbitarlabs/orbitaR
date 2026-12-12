@@ -791,7 +791,7 @@ fn a_tampered_pressure_beside_a_valid_pair_requires_a_fresh_reference() {
 #[test]
 fn a_supplied_check_one_decade_beyond_the_next_tighter_stop_is_refused() {
     damaged_pressure_is_rerun("reuse-wrong-check-stop", |block| {
-        let next = block["pressure_reference"]["tight"]["stop_ha"]
+        let next = block["pressure_reference"]["tight"]["tolvrs"]
             .as_f64()
             .unwrap();
         let supplied = next / 10.0;
@@ -800,7 +800,7 @@ fn a_supplied_check_one_decade_beyond_the_next_tighter_stop_is_refused() {
             .unwrap()
             .to_owned();
         let check = &mut block["pressure_reference"]["tight"];
-        check["stop_ha"] = json!(supplied);
+        check["tolvrs"] = json!(supplied);
         check["deck_sha256"] = json!(deck);
     });
 }
@@ -829,8 +829,10 @@ fn replay_pressure(name: &str, damage: impl FnOnce(&mut Value)) -> Value {
     assert_eq!(block["p_ref_gpa"], 0.0, "{block}");
     let pair = &block["pressure_reference"];
     let decks = &block["reuse_key"]["decks"];
-    assert_eq!(decks["reference"], pair["coarse"]["deck_sha256"]);
-    assert_eq!(decks["check"], pair["tight"]["deck_sha256"]);
+    assert_eq!(decks["stress_1e-12"], pair["coarse"]["deck_sha256"]);
+    assert_ne!(decks["reference"], decks["stress_1e-12"]);
+    assert_eq!(decks["stress_1e-13"], pair["tight"]["deck_sha256"]);
+    assert_ne!(decks["check"], decks["stress_1e-13"]);
     assert_ne!(decks["check"], decks["reference"]);
     damage(block);
     std::fs::write(earlier.join("prior.json"), saved.to_string()).unwrap();

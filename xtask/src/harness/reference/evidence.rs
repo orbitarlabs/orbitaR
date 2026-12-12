@@ -1,8 +1,8 @@
-use super::{Measured, Tensor, component, pressure_from_tensor, printed_tensor, trace};
+use super::{Measured, Stop, Tensor, component, pressure_from_tensor, printed_tensor, trace};
 use crate::harness::{
     engine::ColdDir,
     reuse::sha256,
-    rival::{Job, Rivals, ScfProgress, printed_number},
+    rival::{Job, Mode, Rivals, ScfProgress, printed_number},
 };
 use serde_json::{Value, json};
 use std::{fs, io, path::Path};
@@ -24,7 +24,8 @@ fn read_output(path: &Path, optional: bool, errors: &mut Vec<String>) -> Option<
 
 #[derive(serde::Serialize)]
 struct RefusedSample {
-    requested_stop_ha: f64,
+    #[serde(flatten, serialize_with = "Stop::serialize_request")]
+    requested: Stop,
     step_cap: usize,
     #[serde(flatten)]
     progress: ScfProgress,
@@ -99,7 +100,7 @@ fn measurement(job: &Job, stop: f64, dir: &ColdDir) -> Value {
         .map(|(s, r)| (pressure_from_tensor(&s), trace(&r)))
         .or(printed_pressure);
     json!(RefusedSample {
-        requested_stop_ha: stop,
+        requested: job.code.stop_kind(Mode::Stress).request(stop),
         step_cap: job.step_cap(),
         progress,
         pressure_gpa: pressure.map(|p| p.0),
@@ -123,21 +124,8 @@ impl Rivals {
         self.refusals.borrow_mut().push(event);
     }
 
-    pub(crate) fn include_check(&self, job: &Job, stop: f64, files: &ColdDir, reason: &str) {
-        let mut events = self.refusals.borrow_mut();
-        if let Some(samples) = events
-            .last_mut()
-            .and_then(|event| event["samples"].as_array_mut())
-        {
-            samples.push(measurement(job, stop, files));
-        } else {
-            drop(events);
-            self.refused(job, &[(stop, files)], reason);
-        }
-    }
-
     pub(crate) fn refuse_sample(&self, job: &Job, sample: &Measured, reason: &str) {
-        self.refused(job, &[(sample.sample.stop_ha, &sample.files)], reason);
+        self.refused(job, &[(sample.sample.stop.value(), &sample.files)], reason);
     }
 
     pub(crate) fn include_coarse(&self, job: &Job, coarse: &Measured, start: usize, reason: &str) {
@@ -146,10 +134,13 @@ impl Rivals {
             .get_mut(start)
             .and_then(|e| e["samples"].as_array_mut())
         {
-            samples.insert(0, measurement(job, coarse.sample.stop_ha, &coarse.files));
+            samples.insert(
+                0,
+                measurement(job, coarse.sample.stop.value(), &coarse.files),
+            );
         } else {
             drop(events);
-            self.refused(job, &[(coarse.sample.stop_ha, &coarse.files)], reason);
+            self.refused(job, &[(coarse.sample.stop.value(), &coarse.files)], reason);
         }
     }
 
