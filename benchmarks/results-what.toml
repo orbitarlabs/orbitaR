@@ -156,3 +156,8 @@ unit = "Ha/Bohr³"
 what = "SCF energies with and without saves"
 metric = ["term_difference_ha"]
 unit = "Ha"
+
+[24]
+what = "Peak RSS under an SCF budget"
+metric = ["rss_fraction_of_budget"]
+unit = ""

@@ -1,0 +1,20 @@
+schema=1
+[structure]
+cell_bohr=[[3.6120681879141445, 2.0854285406235147, 17.693446971482516], [-3.612068187914144, 2.0854285406235147, 17.693446971482516], [-1.4606228506070216e-16, -4.170857081247029, 17.693446971482516]]
+species=["Na","Na","Na"]
+positions_fractional=[[-3.700743415417188e-17, 0.0, 0.0], [0.22222222, 0.22222222000000003, 0.22222222000000005], [0.7777777799999998, 0.7777777800000001, 0.77777778]]
+[basis]
+cutoff_ha=50.0
+density_cutoff_ha=100.0
+[kpoints]
+mesh=[22,22,22]
+[occupations]
+smearing="gaussian"
+width_ha=0.00225
+[parallel]
+threads=4
+[outputs]
+step_energies=true
+[scf]
+max_iterations=2
+memory_budget_mib=6144

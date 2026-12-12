@@ -1,0 +1,3 @@
+sha256 = "c51c639a97b61ebae07390f122fc1f67ec11447072af9088b6e01ca784ed7bcd"
+reviewer = "PENDING"
+reason = "Measure the budgeted SCF result and engine peak RSS"

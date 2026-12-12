@@ -917,3 +917,12 @@ fn orbitar_datasets_takes_its_two_flags_by_their_exact_names() {
         assert!(stderr.contains("usage: orbitar"), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn help_describes_the_optional_memory_estimate_and_scratch_location() {
+    let (code, text, stderr) = orbitar(&["--help"], "");
+    assert_eq!(code, 0);
+    assert!(stderr.is_empty());
+    assert!(text.contains("[scf] memory_budget_mib estimates process memory"));
+    assert!(text.contains("beside the run input"));
+}

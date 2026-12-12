@@ -1436,3 +1436,11 @@ limit = 0e0
 measured = 0e0
 ratio = 0e0
 headline = true
+
+[[case]]
+number = 24
+id = "24_scf_memory_budget"
+what = "Peak RSS under an SCF budget"
+unit = ""
+tier = "push"
+outcome = "no record"

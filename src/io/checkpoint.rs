@@ -279,7 +279,13 @@ impl crate::ks::OpenScratch for Path {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 1 << 26);
+        {
+            const FILE_FLAG_DELETE_ON_CLOSE: u32 = 1 << 26;
+            std::os::windows::fs::OpenOptionsExt::custom_flags(
+                &mut options,
+                FILE_FLAG_DELETE_ON_CLOSE,
+            );
+        }
         let file = options.open(&path)?;
         #[cfg(not(windows))]
         std::fs::remove_file(path)?;

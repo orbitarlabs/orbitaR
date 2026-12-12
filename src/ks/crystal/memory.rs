@@ -1,16 +1,30 @@
-use super::{Crystal, Failure, Grid, Point, SOLVES_IN_FLIGHT, Solver, Spec, Variable};
+use super::{Crystal, Failure, Grid, Point, SOLVES_IN_FLIGHT, Spec, Variable};
 
 pub(super) const KPOINT_METADATA_BYTES: u128 = 4 * size_of::<([f64; 3], f64)>() as u128;
 const RUNTIME_RESERVE_BYTES: u128 = 32 << 20;
 const DENSE_WORK_MATRICES: u128 = 12;
 const ITERATIVE_WORK_BLOCKS: u128 = 48;
+const COARSE_SPIN_FIELDS: u128 = 16;
+const FFT_WORK_FIELDS: u128 = 8;
+const KINETIC_FFT_FIELDS: u128 = 4;
+const FINE_SHARED_FIELDS: u128 = 16;
+const FINE_SPIN_FIELDS: u128 = 6;
+const FINE_KINETIC_FIELDS: u128 = 12;
+const PAW_MESH_SPIN_FIELDS: u128 = 9;
+const PROJECTOR_WORK_BLOCKS: u128 = 4;
+const BLOCK_METADATA_BYTES: u128 = 256;
+const BAND_SCALARS: u128 = 5;
+const MIXER_WORDS_PER_MODE: u128 = 40;
+const PADDED_ROW_GROUP: usize = 64;
+const ALLOCATOR_MARGIN_DIVISOR: u128 = 4;
+const WORD_BYTES: u128 = size_of::<f64>() as u128;
 const COMPLEX_BYTES: u128 = size_of::<crate::pw::c64>() as u128;
 const BASIS_ROW_BYTES: u128 =
     (size_of::<[i32; 3]>() + size_of::<f64>() + size_of::<[f64; 3]>()) as u128;
 
-pub(super) fn budget_error(bytes: u128) -> Failure {
+pub(super) fn budget_error(bytes: u128, phase: &str) -> Failure {
     Failure::Invalid(format!(
-        "scf.memory_budget_mib: geometry and workspace require at least {} MiB",
+        "scf.memory_budget_mib: geometry and workspace require at least {} MiB ({phase})",
         bytes.div_ceil(1 << 20)
     ))
 }
@@ -21,17 +35,21 @@ pub(super) fn grid_reserve(spec: &Spec, coarse: &Grid, fine: &Grid) -> u128 {
     let tau = u128::from(spec.functional().rung().reads(Variable::TauUp));
     let threads = spec.threads().get() as u128;
     RUNTIME_RESERVE_BYTES
-        + grid(coarse) * (size_of::<f64>() as u128 * (16 * spins + (8 + 4 * tau) * threads))
-        + grid(fine) * (size_of::<f64>() as u128 * (16 + 6 * spins + 12 * tau))
+        + grid(coarse)
+            * (WORD_BYTES
+                * (COARSE_SPIN_FIELDS * spins
+                    + (FFT_WORK_FIELDS + KINETIC_FFT_FIELDS * tau) * threads))
+        + grid(fine)
+            * (WORD_BYTES
+                * (FINE_SHARED_FIELDS + FINE_SPIN_FIELDS * spins + FINE_KINETIC_FIELDS * tau))
 }
 
 impl Point {
     pub(super) fn geometry_bytes(&self) -> u128 {
         let rows = self.fft.len() as u128;
-        let paired = self
-            .real
-            .as_ref()
-            .map_or(0, |r| rows * 8 + r.phases.capacity() as u128 * 16);
+        let paired = self.real.as_ref().map_or(0, |r| {
+            rows * size_of::<usize>() as u128 + r.phases.capacity() as u128 * COMPLEX_BYTES
+        });
         rows * BASIS_ROW_BYTES
             + (self.projectors.capacity() * size_of::<super::Sampled>()) as u128
             + self.fft.index_bytes() as u128
@@ -46,6 +64,21 @@ impl Point {
 }
 
 impl Crystal<'_> {
+    fn paw_mesh_workspace(&self) -> u128 {
+        if !self.reads_tau() {
+            return 0;
+        }
+        let radial = self
+            .kinds
+            .iter()
+            .map(|kind| kind.species.dataset().draft().grid.radii().len())
+            .max()
+            .unwrap_or(0) as u128;
+        let angular = crate::paw::AngularMesh::abinit().points().len() as u128;
+        let words = 1 + PAW_MESH_SPIN_FIELDS * self.spins as u128;
+        radial * angular * words * WORD_BYTES * self.spec.threads().get() as u128
+    }
+
     pub(in crate::ks) fn resident_blocks(
         &self,
         columns: usize,
@@ -53,18 +86,18 @@ impl Crystal<'_> {
         let spec = self.spec;
         let limit = spec.draft().memory_budget_mib.unwrap() as u128 * (1 << 20);
         let rows = self.points.iter().map(|p| p.fft.len()).max().unwrap_or(0) as u128;
-        let columns = columns as u128;
+        let width = columns as u128;
         let parallel = (spec.threads().get().min(SOLVES_IN_FLIGHT)) as u128;
-        let dense = spec.draft().solver == Solver::Dense;
+        let solver = spec.draft().solver;
         let work = self
             .points
             .iter()
             .map(|point| {
                 let n = point.fft.len() as u128;
-                if dense || n <= 3 * columns {
+                if point.uses_dense_solver(solver, columns) {
                     DENSE_WORK_MATRICES * n * n
                 } else {
-                    ITERATIVE_WORK_BLOCKS * n * columns
+                    ITERATIVE_WORK_BLOCKS * n * width
                 }
             })
             .max()
@@ -77,21 +110,27 @@ impl Crystal<'_> {
         let geometry: u128 = self.points.iter().map(Point::geometry_bytes).sum();
         let bands = self.points.len() as u128 * self.spins as u128;
         let reserve = grid_reserve(spec, &self.coarse, &self.fine)
+            + self.paw_mesh_workspace()
             + geometry
-            + parallel * COMPLEX_BYTES * (work + 4 * rows * projectors)
+            + parallel * COMPLEX_BYTES * (work + PROJECTOR_WORK_BLOCKS * rows * projectors)
             + (spec.draft().kpoints.points().len() as u128) * KPOINT_METADATA_BYTES
-            + bands * (256 + columns * 40)
-            + self.sphere.len() as u128 * (320 + self.symmetries.len() as u128 * 24);
+            + bands * (BLOCK_METADATA_BYTES + width * BAND_SCALARS * WORD_BYTES)
+            + self.sphere.len() as u128
+                * (MIXER_WORDS_PER_MODE * WORD_BYTES
+                    + self.symmetries.len() as u128 * size_of::<(usize, crate::pw::c64)>() as u128);
         let mut remaining = limit
             .checked_sub(reserve)
-            .ok_or_else(|| budget_error(reserve))?;
+            .ok_or_else(|| budget_error(reserve, "solver workspace"))?;
         let resident = (0..self.spins)
             .flat_map(|_| &self.points)
             .take_while(|p| {
-                let real = p.real.is_some() && !dense && p.fft.len() as u128 > 3 * columns;
-                let bytes =
-                    p.fft.len().next_multiple_of(64) as u128 * columns * if real { 8 } else { 16 };
-                let Some(rest) = remaining.checked_sub(bytes + bytes.div_ceil(4)) else {
+                let real = p.real.is_some() && !p.uses_dense_solver(solver, columns);
+                let bytes = p.fft.len().next_multiple_of(PADDED_ROW_GROUP) as u128
+                    * width
+                    * if real { WORD_BYTES } else { COMPLEX_BYTES };
+                let Some(rest) =
+                    remaining.checked_sub(bytes + bytes.div_ceil(ALLOCATOR_MARGIN_DIVISOR))
+                else {
                     return false;
                 };
                 remaining = rest;

@@ -8,7 +8,8 @@ use std::process::ExitCode;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const USAGE: &str = "usage: orbitar run <input.toml> | orbitar ipi --unix <socket> <input.toml> \
-                     | orbitar datasets --directory <dir> [--family <name>] | orbitar --version";
+                     | orbitar datasets --directory <dir> [--family <name>] | orbitar --version\n\
+                     [scf] memory_budget_mib estimates process memory and spills wavefunctions beside the run input.";
 
 fn main() -> ExitCode {
     #[expect(clippy::disallowed_methods, reason = "the CLI reads its arguments")]
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
             .and_then(|name| Family::read(Path::new(directory), name).map_err(Failure::Invalid))
             .map(|family| family.json())
         }
+        [flag] if flag == "--help" => Ok(USAGE.into()),
         [flag] if flag == "--version" => Ok(version()),
         _ => Err(Failure::Invalid(USAGE.into())),
     };
@@ -46,6 +48,10 @@ fn main() -> ExitCode {
         Err(Failure::Unsupported(message)) => {
             eprintln!("{message}");
             ExitCode::from(3)
+        }
+        Err(Failure::Io(message)) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
         }
         Err(Failure::Unconverged(message)) => {
             eprintln!("{message}");

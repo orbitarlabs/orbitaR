@@ -20,6 +20,7 @@ A row shows its case's headline metric: of those that results-what.toml names, t
 | 5 `lobpcg_dense` | LOBPCG SCF vs dense eigensolver | `eigenvalue_difference_ha` | 1.5e-12 | ≤ 2e-11 | Ha | pass | 631c179 |
 | 19 `family_v0` | rebuilt O dataset vs JTH v2.0 on MgO | `term_difference_ha` | 4.5e-9 | ≤ 2e-8 | Ha | pass | 631c179 |
 | 23 `scf_checkpoint` | SCF energies with and without saves | `term_difference_ha` | 0 | ≤ 0 | Ha | pass | 3736d0c |
+| 24 `scf_memory_budget` | Peak RSS under an SCF budget |  | |  |  | no record | none |
 
 ## pr tier
 

@@ -108,6 +108,10 @@ struct RealForm {
 }
 
 impl Point {
+    fn uses_dense_solver(&self, solver: Solver, columns: usize) -> bool {
+        solver == Solver::Dense || self.fft.len() <= 3 * columns
+    }
+
     fn columns<'b>(&'b self, vectors: &'b Vectors) -> Columns<'b> {
         match (vectors, &self.real) {
             (Vectors::Complex(x), _) => Columns::Complex(x.as_ref()),
@@ -218,7 +222,7 @@ impl<'a> Crystal<'a> {
         if let Some(mib) = draft.memory_budget_mib {
             let grids = grid_reserve(spec, &coarse, &fine);
             if grids > (mib as u128) << 20 {
-                return Err(budget_error(grids));
+                return Err(budget_error(grids, "grids"));
             }
         }
         let largest_l = (datasets.iter())
@@ -374,7 +378,7 @@ impl<'a> Crystal<'a> {
                     let point = build_point(i);
                     bytes += point.geometry_bytes();
                     if bytes > limit {
-                        return Err(budget_error(bytes));
+                        return Err(budget_error(bytes, "k-point geometry"));
                     }
                     Ok(point)
                 })
@@ -1178,7 +1182,7 @@ impl<'a> Crystal<'a> {
             Start::Warm(guess) => guess.ncols(),
         };
         let rows = point.basis.millers().len();
-        if self.spec.draft().solver == Solver::Dense || rows <= 3 * m {
+        if point.uses_dense_solver(self.spec.draft().solver, m) {
             let identity = Mat::<c64>::identity(rows, rows);
             let (values, vectors) = dense(
                 h.h(identity.as_ref()).as_ref(),

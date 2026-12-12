@@ -1,0 +1,20 @@
+[case]
+tier = "push"
+status = "active"
+claims = ["correctness"]
+reference = "oracle"
+
+[tolerance]
+outcome_mismatch_max = 0.0
+rss_fraction_of_budget_max = 1.0
+
+[why]
+inputs = "The same displaced Si pair, full k mesh and iterative solver run with and without a budget. At 41 MiB the resident prefix leaves a suffix of wavefunction blocks on disk."
+outcome_mismatch_max = "Scratch storage is lossless. The complete, converged numerical output must match bit for bit."
+rss_fraction_of_budget_max = """Peak resident bytes of the limited engine child, including setup, divided by the deck budget in bytes.
+On arm64 macOS, process high-water RSS / budget in MiB for two SCF steps of this Si deck:
+Gamma only 15.9/38, full mesh 20.6/41 (one thread) and 38.3/44 (four threads), dense 45.4/47 (one thread),
+spin moments [+0.5, -0.5] 44.3/45 (four threads). The one-thread full-mesh scratch file reached 533878 bytes.
+For r2SCAN the corresponding peaks were 47.6/66 and 127.3/141. At four threads the earlier estimate of 46 MiB
+omitted the PAW angular/radial arrays and peaked at 125.5 MiB. These measurements calibrate the combined reserve.
+The case checks the converged one-thread result and child RSS again on every smoke run."""

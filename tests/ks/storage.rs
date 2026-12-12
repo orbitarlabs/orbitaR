@@ -1,22 +1,99 @@
 use crate::io::checkpoint::{deck, fixture};
 use orbitar::io::run_file;
 use orbitar::ks::Failure;
+use orbitar::model::KPoints;
 use serde_json::Value;
+use std::path::Path;
+
+const THREAD_BUDGETS: [(usize, usize); 2] = [(1, 35), (4, 36)];
+const SAVE: &str = "max_iterations = 1\n[checkpoint]\ndirectory = \"save\"\nevery_seconds = 0\n";
+const RESUME: &str = "[checkpoint]\ndirectory = \"save\"\n";
+type Trace = Vec<(usize, u64)>;
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "run a public schema-1 input next to its test dataset"
+)]
+fn replay(
+    root: &Path,
+    threads: usize,
+    mib: Option<usize>,
+    scf: &str,
+    mut observe: impl FnMut(usize),
+) -> (Result<String, Failure>, Trace) {
+    let mesh = KPoints::mesh([6, 4, 4], [0.0; 3]).unwrap();
+    let mut points = mesh.points().to_vec();
+    let gamma = points.iter().position(|k| *k == [0.0; 3]).unwrap();
+    points.remove(gamma);
+    points.insert(points.len() - 1, [0.0; 3]);
+    let budget = mib
+        .map(|n| format!("memory_budget_mib = {n}\n"))
+        .unwrap_or_default();
+    let settings = format!(
+        "[bands]\ncount = 9\n[parallel]\nthreads = {threads}\n\
+         [outputs]\nforces = true\nstress = true\nstep_energies = true\n\
+         [scf]\nenergy_tolerance_ha = 1e-4\n{budget}{scf}"
+    );
+    let text = deck(&settings).replace("list = [[0.0, 0.0, 0.0]]", &format!("list = {points:?}"));
+    let path = root.join("input.toml");
+    std::fs::write(&path, text).unwrap();
+    let mut trace = Vec::new();
+    let outcome = run_file(path.to_str().unwrap(), |i, e| {
+        trace.push((i, e.to_bits()));
+        observe(i);
+    });
+    (outcome, trace)
+}
+
+#[test]
+fn iterative_replay_preserves_the_complete_outcome_and_every_step_energy() {
+    let root = fixture("wavefunction-replay");
+    for (threads, tight) in THREAD_BUDGETS {
+        let (answer, trace) = replay(&root, threads, None, "", |_| {});
+        let answer = answer.unwrap();
+        for budget in [tight, 96] {
+            let (outcome, steps) = replay(&root, threads, Some(budget), "", |_| {});
+            assert_eq!(outcome.unwrap(), answer);
+            assert_eq!(steps, trace);
+        }
+    }
+}
+
+#[test]
+fn an_iterative_checkpoint_resumes_across_storage_policies_in_both_directions() {
+    let root = fixture("wavefunction-resume");
+    let (threads, tight) = THREAD_BUDGETS[0];
+    let (answer, trace) = replay(&root, threads, None, "", |_| {});
+    let answer = answer.unwrap();
+    for (save, restore) in [(Some(tight), None), (None, Some(tight))] {
+        let (stopped, mut prefix) = replay(&root, threads, save, SAVE, |_| {});
+        assert!(matches!(stopped, Err(Failure::Unconverged(_))));
+        let (outcome, suffix) = replay(&root, threads, restore, RESUME, |_| {});
+        prefix.extend(suffix);
+        assert_eq!(prefix, trace);
+        let mut value: Value = serde_json::from_str(&outcome.unwrap()).unwrap();
+        assert_eq!(
+            value.as_object_mut().unwrap().remove("resumed_at_step"),
+            Some(1.into())
+        );
+        assert_eq!(value.to_string(), answer);
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::disallowed_methods,
-    reason = "observe only the scratch descriptors for this test's run directory"
+    reason = "inspect the private, unlinked descriptor belonging to this calculation"
 )]
-fn scratch_bytes(directory: &std::path::Path) -> Vec<u64> {
+fn descriptors(root: &Path) -> Vec<std::path::PathBuf> {
     use std::os::unix::fs::MetadataExt;
     std::fs::read_dir("/proc/self/fd")
         .unwrap()
         .flatten()
         .filter_map(|entry| {
-            let path = entry.path();
-            let target = std::fs::read_link(&path).ok()?;
-            if target.parent() != Some(directory)
+            let fd = entry.path();
+            let target = std::fs::read_link(&fd).ok()?;
+            if target.parent() != Some(root)
                 || !target
                     .file_name()?
                     .to_string_lossy()
@@ -24,101 +101,84 @@ fn scratch_bytes(directory: &std::path::Path) -> Vec<u64> {
             {
                 return None;
             }
-            let metadata = std::fs::metadata(path).ok()?;
+            let metadata = std::fs::metadata(&fd).unwrap();
             assert_eq!(metadata.nlink(), 0);
             assert_eq!(metadata.mode() & 0o077, 0);
-            Some(metadata.len())
+            Some(fd)
         })
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 #[expect(
     clippy::disallowed_methods,
-    reason = "compare the complete results across independent runs in the same input directory"
+    clippy::disallowed_types,
+    reason = "perturb only a test-owned wavefunction between completed SCF steps"
 )]
+fn inspect_blocks(root: &Path, perturb: bool) -> (usize, usize) {
+    use std::os::unix::fs::FileExt;
+    let fds = descriptors(root);
+    assert_eq!(fds.len(), 1);
+    let bytes = std::fs::read(&fds[0]).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&fds[0])
+        .unwrap();
+    let mut counts = [0; 2];
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let tag = usize::from(bytes[offset]);
+        let count =
+            |i| usize::try_from(u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap())).unwrap();
+        let rows = count(offset + 1);
+        let columns = count(offset + 9);
+        assert_eq!(columns, 12);
+        assert!(rows > 3 * columns);
+        counts[tag] += 1;
+        let width = if tag == 1 { 8 } else { 16 };
+        let start = offset + 17;
+        let size = rows * width;
+        if perturb {
+            for column in 0..columns {
+                let at = start + column * size;
+                let last = at + size - width;
+                file.write_all_at(&bytes[last..last + width], at as u64)
+                    .unwrap();
+                file.write_all_at(&bytes[at..at + width], last as u64)
+                    .unwrap();
+            }
+        }
+        offset = start + columns * size;
+    }
+    assert_eq!(offset, bytes.len());
+    (counts[0], counts[1])
+}
+
+#[cfg(target_os = "linux")]
 #[test]
-fn budgeting_replays_step_energies_and_the_complete_result_across_a_checkpoint() {
-    let root = fixture("wavefunction-replay");
-    let path = root.join("input.toml");
-    let run = |threads: usize, budget: &str, checkpoint: &str| {
-        let text = deck(&format!(
-            "[parallel]\nthreads = {threads}\n[outputs]\nforces = true\nstress = true\nstep_energies = true\n[scf]\n{budget}{checkpoint}"
-        )).replace("list = [[0.0, 0.0, 0.0]]", "mesh = [4, 4, 4]\nsymmetry = false\n[bands]\ncount = 14\nsolver = \"dense\"");
-        #[cfg(target_os = "linux")]
-        let full_size: u64 = {
-            let spec = orbitar::io::read_spec(&text).unwrap();
-            let draft = spec.draft();
-            draft
-                .kpoints
-                .points()
-                .iter()
-                .map(|&k| {
-                    let basis = orbitar::pw::Basis::sphere(&draft.cell, k, draft.cutoff_ha);
-                    17 + (basis.millers().len() * 17 * 16) as u64
-                })
-                .sum()
-        };
-        #[cfg(target_os = "linux")]
-        let mut initial_size = None;
-        std::fs::write(&path, text).unwrap();
-        let mut trace = Vec::new();
-        let result = run_file(path.to_str().unwrap(), |step, energy| {
-            #[cfg(target_os = "linux")]
-            if checkpoint.is_empty() {
-                let sizes = scratch_bytes(&root);
-                if budget.is_empty() {
-                    assert!(sizes.is_empty());
+fn mixed_real_and_complex_spills_are_read_as_iterative_starts() {
+    let root = fixture("wavefunction-perturb");
+    let (threads, mib) = THREAD_BUDGETS[0];
+    let steps = |budget, perturb| {
+        let (result, trace) = replay(&root, threads, budget, "max_iterations = 2\n", |step| {
+            if step == 1 {
+                if budget.is_none() {
+                    assert!(descriptors(&root).is_empty());
                 } else {
-                    assert_eq!(sizes.len(), 1);
-                    if budget == "memory_budget_mib = 96\n" {
-                        assert_eq!(sizes[0], 0);
-                    } else {
-                        assert!(sizes[0] > 0 && sizes[0] < full_size);
-                        if threads == 1 {
-                            assert_eq!(*initial_size.get_or_insert(sizes[0]), sizes[0]);
-                        }
-                    }
+                    let (complex, real) = inspect_blocks(&root, perturb);
+                    assert!(complex > 0 && real > 0 && complex + real < 96);
                 }
             }
-            trace.push((step, energy.to_bits()))
         });
-        (result, trace)
+        assert!(matches!(result, Err(Failure::Unconverged(_))));
+        assert!(descriptors(&root).is_empty());
+        trace
     };
-    for (threads, tight) in [
-        (1, "memory_budget_mib = 35\n"),
-        (4, "memory_budget_mib = 36\n"),
-    ] {
-        let (reference, trace) = run(threads, "", "");
-        let reference = reference.unwrap();
-        for budget in [tight, "memory_budget_mib = 96\n"] {
-            let (result, steps) = run(threads, budget, "");
-            assert_eq!(result.unwrap(), reference);
-            assert_eq!(steps, trace);
-        }
-        for (save, restart) in [(tight, ""), ("", tight)] {
-            let (interrupted, mut prefix) = run(
-                threads,
-                save,
-                "max_iterations = 2\n[checkpoint]\ndirectory = \"save\"\nevery_seconds = 0\n",
-            );
-            assert!(matches!(interrupted, Err(Failure::Unconverged(_))));
-            let (resumed, suffix) = run(threads, restart, "[checkpoint]\ndirectory = \"save\"\n");
-            prefix.extend(suffix);
-            assert_eq!(prefix, trace);
-            let mut resumed: Value = serde_json::from_str(&resumed.unwrap()).unwrap();
-            assert_eq!(
-                resumed.as_object_mut().unwrap().remove("resumed_at_step"),
-                Some(2.into())
-            );
-            assert_eq!(resumed.to_string(), reference);
-        }
-    }
-    assert!(!std::fs::read_dir(root).unwrap().any(|e| {
-        e.unwrap()
-            .file_name()
-            .to_string_lossy()
-            .ends_with(".scratch")
-    }));
+    let clean = steps(None, false);
+    assert_eq!(steps(Some(mib), false), clean);
+    let damaged = steps(Some(mib), true);
+    assert_eq!(damaged[0], clean[0]);
+    assert_ne!(damaged[1], clean[1]);
 }
 
 #[test]
@@ -154,4 +214,32 @@ fn changing_the_budget_preserves_warm_geometry_starts() {
         };
         assert_eq!(solve(&mut budgeted, &limited), solve(&mut reference, &spec));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "truncate the test calculation's unlinked scratch descriptor after its first step"
+)]
+fn a_short_scratch_read_is_a_runtime_io_failure() {
+    let root = fixture("wavefunction-short-read");
+    let (threads, mib) = THREAD_BUDGETS[0];
+    let (result, steps) = replay(&root, threads, Some(mib), "", |step| {
+        assert_eq!(step, 1);
+        let descriptors = descriptors(&root);
+        assert_eq!(descriptors.len(), 1);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&descriptors[0])
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+    });
+    assert_eq!(steps.len(), 1);
+    assert!(
+        matches!(result, Err(Failure::Io(message)) if message.contains("wavefunction scratch"))
+    );
+    assert!(descriptors(&root).is_empty());
 }

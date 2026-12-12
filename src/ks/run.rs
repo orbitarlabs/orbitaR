@@ -9,6 +9,7 @@ pub enum Failure {
     Invalid(String),
     Unsupported(String),
     Unconverged(String),
+    Io(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

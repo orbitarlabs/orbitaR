@@ -14,7 +14,7 @@ pub(crate) trait OpenScratch {
 }
 
 pub(super) fn failure(e: io::Error) -> Failure {
-    Failure::Invalid(format!("scf.memory_budget_mib: {e}"))
+    Failure::Io(format!("scf.memory_budget_mib: wavefunction scratch: {e}"))
 }
 
 pub(super) trait Block: Send + Sync + Sized {

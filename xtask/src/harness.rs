@@ -51,6 +51,7 @@ pub struct Evidence {
     dir: PathBuf,
     inputs: Vec<(String, toml::Table)>,
     outputs: Vec<(String, Value)>,
+    peak_rss: BTreeMap<String, u64>,
     reads: Reads,
     missing: RefCell<BTreeSet<String>>,
 }
@@ -95,6 +96,14 @@ impl Evidence {
                 reads: &self.reads,
             })
             .ok_or_else(|| format!("no output for input {name}"))
+    }
+
+    pub fn peak_rss_bytes(&self, name: &str) -> Result<u64, String> {
+        self.peak_rss
+            .get(name)
+            .copied()
+            .filter(|peak| *peak > 0)
+            .ok_or_else(|| format!("no peak RSS measurement for {name}"))
     }
 
     pub fn warm(&self, name: &str) -> Result<Output<'_>, String> {
@@ -151,7 +160,10 @@ impl Evidence {
                 (name.clone(), value)
             })
             .collect();
-        Evidence::new(&self.dir, self.inputs.clone(), outputs)
+        Evidence {
+            peak_rss: self.peak_rss.clone(),
+            ..Evidence::new(&self.dir, self.inputs.clone(), outputs)
+        }
     }
 
     fn new(
@@ -163,6 +175,7 @@ impl Evidence {
             dir: dir.to_owned(),
             inputs,
             outputs,
+            peak_rss: BTreeMap::new(),
             reads: Reads::default(),
             missing: RefCell::default(),
         }
@@ -417,6 +430,24 @@ impl Output<'_> {
             .borrow_mut()
             .insert((self.name.to_owned(), key.to_owned()));
         &self.value[key]
+    }
+
+    pub fn bitwise_equal(&self, other: &Output<'_>) -> bool {
+        fn numeric(value: &Value) -> bool {
+            match value {
+                Value::Array(items) => items.iter().any(numeric),
+                Value::Object(fields) => fields.values().any(numeric),
+                _ => value.is_number(),
+            }
+        }
+        for output in [self, other] {
+            if let Some(fields) = output.value.as_object() {
+                for (key, _) in fields.iter().filter(|(_, value)| numeric(value)) {
+                    output.field(key);
+                }
+            }
+        }
+        same_text(self.value, other.value)
     }
 
     pub fn basis_sizes(&self) -> Result<Vec<usize>, String> {
@@ -1927,18 +1958,28 @@ impl Session {
                     continue;
                 }
                 match run {
-                    Ok(run) => own.push((b, run.stdout)),
+                    Ok(run) => own.push((b, run)),
                     Err(failure) => return vec![trace.failed(name, failure)],
                 }
             }
         }
-        let judged: Vec<(&Block, &String)> = match own.is_empty() {
-            true => blocks
+        let judged: Vec<(&Block, &String, u64)> = if own.is_empty() {
+            blocks
                 .iter()
-                .zip(ran.iter().map(|(stdout, _)| stdout))
+                .zip(&ran)
                 .filter(|(b, _)| !held.contains_key(b.input) && !refused.contains(b.input))
-                .collect(),
-            false => own.iter().map(|(b, stdout)| (b, stdout)).collect(),
+                .map(|(b, (stdout, runs))| {
+                    (
+                        b,
+                        stdout,
+                        runs.iter().map(|r| r.peak_rss_bytes).max().unwrap_or(0),
+                    )
+                })
+                .collect()
+        } else {
+            own.iter()
+                .map(|(b, run)| (b, &run.stdout, run.peak_rss_bytes))
+                .collect()
         };
         let measured_inputs: Vec<String> = (trace.inputs.iter())
             .filter(|n| !held.contains_key(*n) && !refused.contains(*n))
@@ -1946,7 +1987,7 @@ impl Session {
             .collect();
         let mut worst = engine::Change::default();
         let mut evidences: Vec<(Option<NonZeroUsize>, Evidence)> = Vec::new();
-        for (b, stdout) in judged {
+        for (b, stdout, peak_rss) in judged {
             let (turned, rotation) = match engine::rotated(&b.text, self.seed) {
                 Ok(turned) => turned,
                 Err(e) => return vec![trace.failed(b.input, engine::Failure::Harness(e))],
@@ -1985,6 +2026,10 @@ impl Session {
                 .1
                 .inputs
                 .push((b.input.to_owned(), b.table.clone()));
+            evidences[at]
+                .1
+                .peak_rss
+                .insert(b.input.to_owned(), peak_rss);
             evidences[at].1.outputs.push((b.input.to_owned(), output));
         }
         for (_, evidence) in &mut evidences {
