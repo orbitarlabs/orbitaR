@@ -1,3 +1,3 @@
-sha256 = "444e7736d25b86becc8d83d9928016ccc1bbca5de14b76656e49550b0d1415f5"
-reviewer = "codex-review-82-89ade77"
-reason = "README line cap 126 to 130 for the checkpoint example lines"
+sha256 = "db638addd78842c50f0a0d803b33b8098cc2139e260dfbbf34099e1de238a61f"
+reviewer = "PENDING"
+reason = "README line cap 130 to 131 for the memory budget example line"
