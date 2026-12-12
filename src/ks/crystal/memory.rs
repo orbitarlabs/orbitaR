@@ -17,6 +17,7 @@ const BAND_SCALARS: u128 = 5;
 const MIXER_WORDS_PER_MODE: u128 = 40;
 const PADDED_ROW_GROUP: usize = 64;
 const ALLOCATOR_MARGIN_DIVISOR: u128 = 4;
+const WAVEFUNCTION_GENERATIONS: u128 = 2;
 const WORD_BYTES: u128 = size_of::<f64>() as u128;
 const COMPLEX_BYTES: u128 = size_of::<crate::pw::c64>() as u128;
 const BASIS_ROW_BYTES: u128 =
@@ -72,6 +73,12 @@ impl Point {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::ks) struct Plan {
+    pub(in crate::ks) resident: usize,
+    pub(in crate::ks) pooled_solves: bool,
+}
+
 impl Crystal<'_> {
     fn paw_mesh_workspace(&self) -> u128 {
         if !self.reads_tau() {
@@ -88,11 +95,11 @@ impl Crystal<'_> {
         radial * angular * words * WORD_BYTES * self.spec.threads().get() as u128
     }
 
-    pub(in crate::ks) fn resident_blocks(
+    pub(in crate::ks) fn memory_plan(
         &self,
         columns: usize,
         baseline: u128,
-    ) -> Result<(usize, &std::path::Path), Failure> {
+    ) -> Result<(Plan, &std::path::Path), Failure> {
         let spec = self.spec;
         let limit = spec.draft().memory_budget_mib.unwrap() as u128 * (1 << 20);
         let rows = self.points.iter().map(|p| p.fft.len()).max().unwrap_or(0) as u128;
@@ -118,15 +125,22 @@ impl Crystal<'_> {
             .map(|a| self.kinds[a.kind].overlap.nrows() as u128)
             .sum::<u128>();
         let bands = self.points.len() as u128 * self.spins as u128;
+        let solve = COMPLEX_BYTES * (work + PROJECTOR_WORK_BLOCKS * rows * projectors);
         let reserve = baseline
             + grid_reserve(spec, &self.coarse, &self.fine)
             + self.paw_mesh_workspace()
-            + parallel * COMPLEX_BYTES * (work + PROJECTOR_WORK_BLOCKS * rows * projectors)
+            + solve
             + bands * (BLOCK_METADATA_BYTES + width * BAND_SCALARS * WORD_BYTES)
             + self.sphere.len() as u128 * MIXER_WORDS_PER_MODE * WORD_BYTES;
         let mut remaining = limit
             .checked_sub(reserve)
             .ok_or_else(|| budget_error(reserve, "solver workspace"))?;
+        let pool_heaps = (spec.threads().get() - 1) as u128 * ALLOCATOR_SEGMENT_BYTES;
+        let extra = pool_heaps + (parallel - 1) * solve;
+        let pooled_solves = remaining >= extra;
+        if pooled_solves {
+            remaining -= extra;
+        }
         let resident = (0..self.spins)
             .flat_map(|_| &self.points)
             .take_while(|p| {
@@ -134,15 +148,21 @@ impl Crystal<'_> {
                 let bytes = p.fft.len().next_multiple_of(PADDED_ROW_GROUP) as u128
                     * width
                     * if real { WORD_BYTES } else { COMPLEX_BYTES };
-                let Some(rest) =
-                    remaining.checked_sub(bytes + bytes.div_ceil(ALLOCATOR_MARGIN_DIVISOR))
-                else {
+                let Some(rest) = remaining.checked_sub(
+                    WAVEFUNCTION_GENERATIONS * (bytes + bytes.div_ceil(ALLOCATOR_MARGIN_DIVISOR)),
+                ) else {
                     return false;
                 };
                 remaining = rest;
                 true
             })
             .count();
-        Ok((resident, &spec.run_directory))
+        Ok((
+            Plan {
+                resident,
+                pooled_solves,
+            },
+            &spec.run_directory,
+        ))
     }
 }

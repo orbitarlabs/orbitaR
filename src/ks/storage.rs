@@ -1,5 +1,5 @@
 use super::Failure;
-use super::crystal::{Crystal, Vectors};
+use super::crystal::{Crystal, Vectors, memory::Plan};
 use super::snapshot::{Reader, Writer};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -40,6 +40,7 @@ pub(super) enum WarmBlocks {
 pub(super) trait Shelf: Sized + Sync {
     type Block: Block;
     const BUDGETED: bool;
+    fn pooled_solves(&self) -> bool;
     fn for_geometry(crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure>;
     fn with_columns(&self, crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure>;
     fn hold(&self, index: usize, vectors: Vectors) -> io::Result<Self::Block>;
@@ -51,6 +52,9 @@ pub(super) struct Memory;
 impl Shelf for Memory {
     type Block = Vectors;
     const BUDGETED: bool = false;
+    fn pooled_solves(&self) -> bool {
+        true
+    }
     fn for_geometry(_: &Crystal<'_>, _: usize) -> Result<Self, Failure> {
         Ok(Self)
     }
@@ -88,7 +92,7 @@ type File = Arc<Mutex<Scratch>>;
 pub(super) struct Budgeted {
     columns: usize,
     baseline: u128,
-    resident: usize,
+    plan: Plan,
     file: File,
 }
 
@@ -150,9 +154,12 @@ impl Block for Stored {
 impl Shelf for Budgeted {
     type Block = Stored;
     const BUDGETED: bool = true;
+    fn pooled_solves(&self) -> bool {
+        self.plan.pooled_solves
+    }
     fn for_geometry(crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure> {
         let baseline = super::crystal::memory::resident_bytes()?;
-        let (resident, directory) = crystal.resident_blocks(columns, baseline)?;
+        let (plan, directory) = crystal.memory_plan(columns, baseline)?;
         let io = directory.scratch().map_err(|e| {
             Failure::Invalid(format!(
                 "scf.memory_budget_mib: scratch directory {}: {e}",
@@ -162,7 +169,7 @@ impl Shelf for Budgeted {
         Ok(Self {
             columns,
             baseline,
-            resident,
+            plan,
             file: Arc::new(Mutex::new(Scratch {
                 io: Box::new(io),
                 vacant: HashMap::new(),
@@ -171,21 +178,21 @@ impl Shelf for Budgeted {
     }
 
     fn with_columns(&self, crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure> {
-        let resident = if columns == self.columns {
-            self.resident
+        let plan = if columns == self.columns {
+            self.plan
         } else {
-            crystal.resident_blocks(columns, self.baseline)?.0
+            crystal.memory_plan(columns, self.baseline)?.0
         };
         Ok(Self {
             columns,
             baseline: self.baseline,
-            resident,
+            plan,
             file: self.file.clone(),
         })
     }
 
     fn hold(&self, index: usize, vectors: Vectors) -> io::Result<Stored> {
-        if index < self.resident {
+        if index < self.plan.resident {
             return Ok(Stored::Memory(vectors));
         }
         let shape = Shape {

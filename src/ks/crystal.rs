@@ -707,7 +707,7 @@ impl<'a> Crystal<'a> {
                 converged: b.converged,
             })
         };
-        let Some(pool) = pool else {
+        let Some(pool) = pool.filter(|_| shelf.pooled_solves()) else {
             return (starts.into_iter().enumerate())
                 .map(|(spin, starts)| {
                     starts

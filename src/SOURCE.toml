@@ -92,7 +92,7 @@ X_SWITCH_MIDDLE = "Libxc 7.0.0 mgga_x_rscan.mpl rscan_fx: c4 to c2."
 
 ["src/ks/crystal/memory.rs"]
 KPOINT_METADATA_BYTES = "Four copies of the point and its weight cover the model, the reduced mesh, the warm settings and assembly temporaries. Case 24 checks the combined reservation against process RSS."
-ALLOCATOR_SEGMENT_BYTES = "libmimalloc-sys 0.1.49, mimalloc/include/mimalloc/types.h MI_SEGMENT_SHIFT. Reserve one prospective heap segment above measured process RSS, 32 MiB for 64-bit pointers and 4 MiB for 32-bit pointers. Case 24 checks the combined plan."
+ALLOCATOR_SEGMENT_BYTES = "libmimalloc-sys 0.1.49, mimalloc/include/mimalloc/types.h MI_SEGMENT_SHIFT. Each worker can own a heap with a separate segment, 32 MiB on 64-bit and 4 MiB on 32-bit. Above measured RSS reserve one segment for the calling thread. Use the pool for eigensolves only if the budget covers extra worker segments and concurrent solver work. Case 24 checks the combined peak."
 DENSE_WORK_MATRICES = "Allowance in square complex matrices for H, S, identity, factorization, eigenvectors, copies and temporaries in pw::dense. Case 24 exercises the dense fallback on its full Si mesh."
 ITERATIVE_WORK_BLOCKS = "Allowance in plane-wave-by-band matrices for the LOBPCG trial, residual, direction, their H/S images, persistent workspaces and Ritz temporaries. The iterative replay and checkpoint controls are in tests/ks/storage.rs."
 PROJECTOR_WORK_BLOCKS = "Complex work blocks for construction and application of atomic projectors in each concurrent solve. Included in case 24's Si measurements."
@@ -107,4 +107,5 @@ BLOCK_METADATA_BYTES = "Per-spin/k allowance for vector headers, solver results,
 BAND_SCALARS = "Five scalar arrays cover eigenvalues and occupations plus copies during SCF assembly. The allowance is per band at each spin and k. See case 24."
 MIXER_WORDS_PER_MODE = "Allowance for reciprocal density input/output and Pulay work. ks::mixer keeps up to eight pairs of input and damped residual plus the arrays used to solve for weights. Case 24 includes an entire converged Pulay history."
 PADDED_ROW_GROUP = "faer 0.24.4 src/mat/matown.rs align_for and RawMat::try_reserve round column storage to a 64-byte boundary for these scalar types. The estimator conservatively rounds to 64 rows for both scalar widths. Case 24 measures the resulting resident prefix and process peak."
-ALLOCATOR_MARGIN_DIVISOR = "Charge one additional quarter of each padded block for allocation granularity and transient copies. Case 24 measures the combined estimate against peak RSS. These are allowances, not independent fits."
+ALLOCATOR_MARGIN_DIVISOR = "Charge one additional quarter of each padded block for allocation granularity. Case 24 measures the combined estimate against peak RSS. These are allowances, not independent fits."
+WAVEFUNCTION_GENERATIONS = "The previous SCF starts and their replacements use separate matrix allocations. Rayon workers can release a start on a different heap from the one that allocates its replacement. Reserve space for both generations of the resident prefix. The four-thread Si pair in case 24 measures process high water across these transitions."
