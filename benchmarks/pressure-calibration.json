@@ -394,10 +394,28 @@
           }
         }
       ]
-    }
+    },
+    "source_runs": [
+      {
+        "job": 212,
+        "commit": "4ae2a4e8932e9d76d1f763c2d7a06b70b47c894f",
+        "results_sha256": "84ada0020208e4b4db62c50a6ede295f56e459ad25cde098c628525e2cf19e3a"
+      },
+      {
+        "job": 215,
+        "commit": "6a9226dd347c8a9774a8073d41464de99a146fc3",
+        "results_sha256": "0a993d7f086ed216e5ca0caa0aee60e4827571f409233cdfc38b988189766a88"
+      }
+    ]
   },
   "qe": {
     "commit": "ff93cf552fa64cce432efca0037cf3189eb9b134",
-    "source_tuned_sha256": "f3b0cfb639f140a9e390947c3f7b3046fcc6c5450388f2d8bfb49ca15859b34a"
+    "source_tuned_sha256": "f3b0cfb639f140a9e390947c3f7b3046fcc6c5450388f2d8bfb49ca15859b34a",
+    "job": 208,
+    "results_sha256": "ad7508164ac3b5400e0315c8270d476f3297792d7a0d9df9dbd546c59bf96272",
+    "timing_refresh": {
+      "job": 216,
+      "record": "benchmarks/14_set_w/qe-srti-40.json"
+    }
   }
 }

@@ -1,0 +1,3 @@
+sha256 = "9c4280a2158a3bef0668d4f038c8685331857fa8beb25e2ae96bd69fd9ec8e80"
+reviewer = "PENDING"
+reason = "Record the certified references and resulting pressure bounds. Retain both QE Sr/Ti calibrations and the 40 Ha timing and accuracy measurements on the two public inputs under the existing targets."
