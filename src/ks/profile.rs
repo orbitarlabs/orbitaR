@@ -1,23 +1,26 @@
 use super::Hamiltonian;
-use crate::pw::{Ritz, Work};
+use crate::pw::{Ritz, Work, timed};
 use std::cell::Cell;
 use std::ops::AddAssign;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub coarse_grid: [usize; 3],
     pub fine_grid: [usize; 3],
+    pub setup: Counts,
     pub steps: Vec<StepProfile>,
+    pub finish: Counts,
     pub seconds: Seconds,
 }
 
 impl Profile {
     pub fn total(&self) -> Counts {
-        let mut total = Counts::default();
+        let mut total = self.setup;
         for step in &self.steps {
             total += step.counts;
         }
+        total += self.finish;
         total
     }
 }
@@ -71,7 +74,7 @@ pub struct Transforms {
 }
 
 impl Transforms {
-    pub(super) fn since(now: [u64; 2], before: [u64; 2]) -> Self {
+    pub(super) fn between(before: [u64; 2], now: [u64; 2]) -> Self {
         Self {
             forward: now[0] - before[0],
             inverse: now[1] - before[1],
@@ -134,15 +137,9 @@ impl AddAssign for BandTasks {
     }
 }
 
-pub(super) fn timed<R>(clock: &mut Duration, f: impl FnOnce() -> R) -> R {
-    let start = Instant::now();
-    let result = f();
-    *clock += start.elapsed();
-    result
-}
-
 #[derive(Default)]
 pub(super) struct Meter {
+    on: bool,
     h_columns: Cell<u64>,
     s_columns: Cell<u64>,
     h: Cell<Duration>,
@@ -150,23 +147,34 @@ pub(super) struct Meter {
 }
 
 impl Meter {
+    pub(super) fn new(on: bool) -> Self {
+        Self {
+            on,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn h<R>(&self, columns: usize, f: impl FnOnce() -> R) -> R {
-        Self::metered(&self.h_columns, &self.h, columns, f)
+        self.metered(&self.h_columns, &self.h, columns, f)
     }
 
     pub(super) fn s<R>(&self, columns: usize, f: impl FnOnce() -> R) -> R {
-        Self::metered(&self.s_columns, &self.s, columns, f)
+        self.metered(&self.s_columns, &self.s, columns, f)
     }
 
     fn metered<R>(
+        &self,
         count: &Cell<u64>,
         clock: &Cell<Duration>,
         columns: usize,
         f: impl FnOnce() -> R,
     ) -> R {
-        let start = Instant::now();
-        let result = f();
-        clock.set(clock.get() + start.elapsed());
+        if !self.on {
+            return f();
+        }
+        let mut spent = clock.get();
+        let result = timed(Some(&mut spent), f);
+        clock.set(spent);
         count.set(count.get() + columns as u64);
         result
     }
@@ -174,9 +182,12 @@ impl Meter {
     pub(super) fn tally(
         self,
         hamiltonian: &Hamiltonian<'_>,
-        work: &Work,
+        work: Option<Work>,
         start: Option<Ritz>,
     ) -> (Counts, BandTasks) {
+        let Some(work) = work.filter(|_| self.on) else {
+            return Default::default();
+        };
         let nonlocal_h = hamiltonian.nonlocal_h_time();
         let mut rayleigh_ritz = work.rayleigh_ritz;
         if let Some(start) = start {
@@ -186,15 +197,24 @@ impl Meter {
             eigensolver_iterations: work.iterations as u64,
             h_columns: self.h_columns.get(),
             s_columns: self.s_columns.get(),
-            coarse_ffts: Transforms::since(hamiltonian.transforms(), [0, 0]),
             rayleigh_ritz,
             ..Counts::default()
         };
         let tasks = BandTasks {
             local_h: self.h.get().saturating_sub(nonlocal_h),
             nonlocal_h_s: nonlocal_h + self.s.get(),
-            ..BandTasks::of(work)
+            ..BandTasks::of(&work)
         };
         (counts, tasks)
+    }
+}
+
+impl Counts {
+    pub(super) fn of_transforms(before: [[u64; 2]; 2], now: [[u64; 2]; 2]) -> Self {
+        Self {
+            coarse_ffts: Transforms::between(before[0], now[0]),
+            fine_ffts: Transforms::between(before[1], now[1]),
+            ..Self::default()
+        }
     }
 }

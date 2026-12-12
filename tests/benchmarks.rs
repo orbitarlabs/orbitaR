@@ -31,6 +31,8 @@ mod n21_symmetry_r2scan;
 mod n22_r2scan_derivatives;
 #[path = "benchmarks/23_scf_checkpoint/case.rs"]
 mod n23_scf_checkpoint;
+#[path = "benchmarks/24_work_profile/case.rs"]
+mod n24_work_profile;
 #[path = "benchmarks/2_ewald_madelung/case.rs"]
 mod n2_ewald_madelung;
 #[path = "benchmarks/3_hartree_gaussians/case.rs"]
@@ -72,6 +74,7 @@ const CASES: &[(&str, Measure)] = &[
     ("21_symmetry_r2scan", n21_symmetry_r2scan::measure),
     ("22_r2scan_derivatives", n22_r2scan_derivatives::measure),
     ("23_scf_checkpoint", n23_scf_checkpoint::measure),
+    ("24_work_profile", n24_work_profile::measure),
 ];
 // cases: end
 

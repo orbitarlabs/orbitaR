@@ -1,0 +1,62 @@
+use serde_json::Value;
+use xtask::harness::{Evidence, Metrics};
+
+const DENSITY_SPECTRA_PER_STEP: u64 = 1;
+const FIRST_ORDER_SYNTHESES_PER_STEP: u64 = 1;
+
+pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
+    let output = evidence.output("input")?;
+    let profile = output.profile()?;
+    let kpoints = output.kpoints_fractional()?.len() as u64;
+    let occupied: u64 = (output.occupations()?.iter().flatten().flatten())
+        .filter(|&&f| f != 0.0)
+        .count() as u64;
+    let steps = profile["steps"]
+        .as_array()
+        .filter(|steps| steps.len() > 1)
+        .ok_or("the profile must hold more than one SCF step")?;
+    let last = steps.len() - 1;
+    let mut gaps = [0u64; 5];
+    for (i, step) in steps.iter().enumerate() {
+        let n = |path: &[&str]| -> Result<u64, String> {
+            path.iter()
+                .fold(step, |v: &Value, key| &v[*key])
+                .as_u64()
+                .ok_or_else(|| format!("profile step {i}: {path:?} must be a count"))
+        };
+        let h = n(&["h_columns"])?;
+        let starts = if i == 0 { kpoints } else { 0 };
+        let builds = if i == last { 2 } else { 1 };
+        let identities = [
+            (n(&["s_columns"])?, h),
+            (
+                n(&["ffts", "coarse", "forward"])?,
+                h + DENSITY_SPECTRA_PER_STEP,
+            ),
+            (
+                n(&["ffts", "coarse", "inverse"])?,
+                h + occupied + FIRST_ORDER_SYNTHESES_PER_STEP,
+            ),
+            (
+                n(&["rayleigh_ritz", "solves"])?,
+                n(&["eigensolver_iterations"])? + starts,
+            ),
+            (n(&["potential_builds"])?, builds),
+        ];
+        for (gap, (measured, derived)) in gaps.iter_mut().zip(identities) {
+            *gap = (*gap).max(measured.abs_diff(derived));
+        }
+    }
+    let names = [
+        "s_minus_h_columns",
+        "coarse_forward_gap",
+        "coarse_inverse_gap",
+        "rayleigh_ritz_solve_gap",
+        "potential_build_gap",
+    ];
+    Ok(names
+        .into_iter()
+        .map(str::to_owned)
+        .zip(gaps.map(|g| g as f64))
+        .collect())
+}

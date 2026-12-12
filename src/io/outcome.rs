@@ -99,7 +99,9 @@ fn profile(p: &Profile) -> Value {
     let s = &p.seconds;
     let t = &s.band_tasks;
     json!({
+        "setup": counts(&p.setup, None),
         "steps": steps,
+        "finish": counts(&p.finish, None),
         "total": counts(&p.total(), Some((p.coarse_grid, p.fine_grid))),
         "seconds": {
             "setup": s.setup.as_secs_f64(),
@@ -140,9 +142,9 @@ fn counts(c: &Counts, grids: Option<([usize; 3], [usize; 3])>) -> Value {
             "fine": ffts(&c.fine_ffts, grids.map(|g| g.1)),
         },
         "rayleigh_ritz": {
-            "solves": r.solves,
-            "dimension_max": r.dimension_max,
-            "dimension_cubed_sum": r.dimension_cubed_sum,
+            "solves": r.solves(),
+            "dimension_max": r.dimension_max(),
+            "dimension_cubed_sum": r.dimension_cubed_sum(),
         },
         "density_evaluations": c.density_evaluations,
         "potential_builds": c.potential_builds,

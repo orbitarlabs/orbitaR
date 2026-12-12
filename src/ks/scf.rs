@@ -1,12 +1,12 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
-use super::profile::{Counts, Preconditioner, Profile, Seconds, StepProfile, Transforms, timed};
+use super::profile::{Counts, Preconditioner, Profile, Seconds, StepProfile};
 use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
-use crate::pw::Pool;
+use crate::pw::{Pool, timed};
 use std::num::NonZeroUsize;
 use std::ops::RangeFrom;
 use std::time::Instant;
@@ -204,7 +204,9 @@ pub(super) fn ground_state(
     let mut profile = Profile {
         coarse_grid,
         fine_grid,
+        setup: Counts::of_transforms([[0; 2]; 2], crystal.transforms()),
         steps: Vec::new(),
+        finish: Counts::default(),
         seconds: Seconds {
             setup: entry.elapsed(),
             ..Seconds::default()
@@ -347,12 +349,12 @@ impl ScfProblem<'_> {
             density_evaluations: 1,
             ..Counts::default()
         };
-        let field = timed(&mut seconds.potential, || {
+        let field = timed(Some(&mut seconds.potential), || {
             on(pool.as_ref(), || {
                 crystal.field(&input, &crystal.fine(&input))
             })
         });
-        let bands = timed(&mut seconds.bands, || {
+        let bands = timed(Some(&mut seconds.bands), || {
             crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance)
         });
         for b in bands.iter().flatten() {
@@ -383,7 +385,7 @@ impl ScfProblem<'_> {
             .min(self.most),
             false => reported,
         };
-        let (output, kinetic_ha) = timed(&mut seconds.output_density, || {
+        let (output, kinetic_ha) = timed(Some(&mut seconds.output_density), || {
             on(pool.as_ref(), || crystal.output(&bands, &counted))
         });
         let change = crystal.change(&input, &output);
@@ -402,7 +404,7 @@ impl ScfProblem<'_> {
         };
         let energies = done.then(|| {
             counts.potential_builds += 1;
-            let produced = timed(&mut seconds.potential, || {
+            let produced = timed(Some(&mut seconds.potential), || {
                 on(pool.as_ref(), || {
                     crystal.field(&output, &crystal.fine(&output))
                 })
@@ -419,11 +421,8 @@ impl ScfProblem<'_> {
         }
         let mut record = |counts: Counts, preconditioner| {
             if let Some(free_energy_ha) = free_ha.filter(|_| draft.profile) {
-                let [coarse, fine] = crystal.transforms();
-                let [coarse_before, fine_before] = transforms_before;
                 let mut counts = counts;
-                counts.coarse_ffts += Transforms::since(coarse, coarse_before);
-                counts.fine_ffts += Transforms::since(fine, fine_before);
+                counts += Counts::of_transforms(transforms_before, crystal.transforms());
                 profile.steps.push(StepProfile {
                     step,
                     since_solver_entry,
@@ -452,6 +451,7 @@ impl ScfProblem<'_> {
                 )));
             }
             record(counts, None);
+            let finish_from = crystal.transforms();
             let seconds = &mut profile.seconds;
             let held = |spin: &[Vec<f64>]| -> f64 {
                 (spin.iter().zip(self.weights))
@@ -462,16 +462,20 @@ impl ScfProblem<'_> {
                 [up, down] => Some(held(up) - held(down)),
                 _ => None,
             };
-            let forces_ha_bohr = timed(&mut seconds.forces, || {
+            let forces_ha_bohr = timed(Some(&mut seconds.forces), || {
                 (draft.forces)
                     .then(|| on(pool.as_ref(), || crystal.forces(&output, &bands, &counted)))
                     .transpose()
             })?;
-            let stress_ha_bohr3 = timed(&mut seconds.stress, || {
+            let stress_ha_bohr3 = timed(Some(&mut seconds.stress), || {
                 (draft.stress)
                     .then(|| on(pool.as_ref(), || crystal.stress(&output, &bands, &counted)))
                     .transpose()
             })?;
+            profile.finish = Counts {
+                potential_builds: u64::from(draft.forces) + u64::from(draft.stress),
+                ..Counts::of_transforms(finish_from, crystal.transforms())
+            };
             let ground = Ground {
                 kpoints: crystal.kpoints.clone(),
                 basis_sizes: crystal.points.iter().map(|p| p.fft.len()).collect(),
@@ -525,7 +529,7 @@ impl ScfProblem<'_> {
         };
         let mut ldos = if added == 0 && eligible {
             counts.density_evaluations += 1;
-            timed(&mut seconds.output_density, || {
+            timed(Some(&mut seconds.output_density), || {
                 on(pool.as_ref(), || {
                     crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)
                 })
@@ -562,7 +566,7 @@ impl ScfProblem<'_> {
         let mut preconditioner = None;
         if added == 0 {
             let mixing = &mut seconds.mixing;
-            input = timed(mixing, || {
+            input = timed(Some(mixing), || {
                 on(pool.as_ref(), || {
                     let (x, y) = (self.density_values(&input), self.density_values(&output));
                     let damped = ldos

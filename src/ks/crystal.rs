@@ -15,11 +15,12 @@ use crate::pw::{
     Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool, Ritz,
     Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense, exchange_correlation, grid_points,
     hartree, kinetic_strain, lowest, per_point, pool_threads, random, ritz_start,
-    ritz_start_paired,
+    ritz_start_paired, timed,
 };
 use crate::xc::Variable;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const LDOS_DAMPING: f64 = 0.5;
@@ -207,8 +208,9 @@ impl<'a> Crystal<'a> {
         let draft = spec.draft();
         let (cell, cutoff, density_cutoff) =
             (&draft.cell, draft.cutoff_ha, spec.density_cutoff_ha());
-        let coarse = Grid::coarse(cell, cutoff);
-        let fine = Grid::fine(density_cutoff, &coarse);
+        let tallied = |grid: Grid| if draft.profile { grid.tallied() } else { grid };
+        let coarse = tallied(Grid::coarse(cell, cutoff));
+        let fine = tallied(Grid::fine(density_cutoff, &coarse));
         let largest_l = (datasets.iter())
             .flat_map(|d| d.draft().channels.iter().map(|c| c.l))
             .max()
@@ -985,12 +987,7 @@ impl<'a> Crystal<'a> {
     }
 
     pub(super) fn transforms(&self) -> [[u64; 2]; 2] {
-        let mut coarse = self.coarse.transforms();
-        for point in &self.points {
-            let [forward, inverse] = point.fft.transforms();
-            coarse = [coarse[0] + forward, coarse[1] + inverse];
-        }
-        [coarse, self.fine.transforms()]
+        [self.coarse.transforms(), self.fine.transforms()]
     }
 
     pub(super) fn grids(&self) -> [[usize; 3]; 2] {
@@ -1094,24 +1091,28 @@ impl<'a> Crystal<'a> {
     }
 
     fn lowest<T: Scalar>(
+        &self,
         free_workspaces: &Mutex<Vec<Workspace<T>>>,
         pencil: &Pencil<T>,
         guess: Guess<T>,
         converged: usize,
         tolerance: f64,
-    ) -> (Vec<f64>, Mat<T>, bool, Work) {
+    ) -> (Vec<f64>, Mat<T>, bool, Option<Work>) {
         let lock_workspace_list = || {
             free_workspaces
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
-        let mut work = lock_workspace_list().pop().unwrap_or_default();
-        let solved = lowest(pencil, guess, converged, tolerance, ITERATIONS, &mut work);
-        lock_workspace_list().push(work);
+        let fresh = || match self.spec.draft().profile {
+            true => Workspace::tallied(),
+            false => Workspace::default(),
+        };
+        let mut space = lock_workspace_list().pop().unwrap_or_else(fresh);
+        let solved = lowest(pencil, guess, converged, tolerance, ITERATIONS, &mut space);
+        let work = space.take_work();
+        lock_workspace_list().push(space);
         let converged = solved.is_ok();
-        let pairs = solved.unwrap_or_else(|pairs| pairs);
-        let work = *pairs.work();
-        let (values, vectors) = pairs.into_parts();
+        let (values, vectors) = solved.unwrap_or_else(|pairs| pairs).into_parts();
         (values, vectors, converged, work)
     }
 
@@ -1132,8 +1133,10 @@ impl<'a> Crystal<'a> {
                 q: self.kinds[atom.kind].overlap.as_ref(),
             })
             .collect::<Vec<_>>();
+        let profiled = self.spec.draft().profile;
         let h = Hamiltonian::assembled(&point.basis, &self.coarse, &field.local[spin], &atoms)
-            .expect("each k-point's plane waves, potential, and projectors agree");
+            .expect("each k-point's plane waves, potential, and projectors agree")
+            .timing(profiled);
         let m = match &start {
             Start::Atoms { columns, .. } => *columns,
             Start::Warm(guess) => guess.ncols(),
@@ -1141,13 +1144,18 @@ impl<'a> Crystal<'a> {
         let rows = point.basis.millers().len();
         if self.spec.draft().solver == Solver::Dense || rows <= 3 * m {
             let identity = Mat::<c64>::identity(rows, rows);
-            let meter = Meter::default();
-            let (values, vectors) = dense(
-                meter.h(rows, || h.h(identity.as_ref())).as_ref(),
-                meter.s(rows, || h.s(identity.as_ref())).as_ref(),
-            )
+            let meter = Meter::new(profiled);
+            let (h_full, s_full) = (
+                meter.h(rows, || h.h(identity.as_ref())),
+                meter.s(rows, || h.s(identity.as_ref())),
+            );
+            let mut work = profiled.then(Work::default);
+            let (values, vectors) = timed(work.as_mut().map(|w| &mut w.eigensolve), || {
+                dense(h_full.as_ref(), s_full.as_ref())
+            })
             .expect("S = 1 + Σ P q Pᴴ is positive definite");
-            let (counts, tasks) = meter.tally(&h, &Work::default(), Some(Ritz::of(rows)));
+            let dimension = NonZeroUsize::new(rows).expect("a k-point holds plane waves");
+            let (counts, tasks) = meter.tally(&h, work, Some(Ritz::of(dimension)));
             return Bands {
                 values: values[..m].to_vec(),
                 vectors: Vectors::Complex(vectors.subcols(0, m).to_owned()),
@@ -1157,7 +1165,7 @@ impl<'a> Crystal<'a> {
             };
         }
         let kinetic_ha = point.basis.kinetic_ha();
-        let meter = Meter::default();
+        let meter = Meter::new(profiled);
         if let Some(RealForm { pairs, .. }) = &point.real {
             let paired = (h.paired(pairs)).expect("a dataset's projectors are real functions");
             let (apply_h, apply_s) = (
@@ -1181,14 +1189,14 @@ impl<'a> Crystal<'a> {
                     (guess, start)
                 }
             };
-            let (values, vectors, converged, work) = Self::lowest(
+            let (values, vectors, converged, work) = self.lowest(
                 &self.paired_workspaces,
                 &pencil,
                 guess,
                 converged,
                 tolerance,
             );
-            let (counts, tasks) = meter.tally(&h, &work, start);
+            let (counts, tasks) = meter.tally(&h, work, start);
             return Bands {
                 values,
                 vectors: Vectors::Real(vectors),
@@ -1219,8 +1227,8 @@ impl<'a> Crystal<'a> {
             }
         };
         let (values, vectors, converged, work) =
-            Self::lowest(&self.workspaces, &pencil, guess, converged, tolerance);
-        let (counts, tasks) = meter.tally(&h, &work, start);
+            self.lowest(&self.workspaces, &pencil, guess, converged, tolerance);
+        let (counts, tasks) = meter.tally(&h, work, start);
         Bands {
             values,
             vectors: Vectors::Complex(vectors),
@@ -1653,5 +1661,6 @@ impl Point {
 }
 
 fn start_ritz<T>(guess: &Guess<T>, orbitals: usize) -> Option<Ritz> {
+    let orbitals = NonZeroUsize::new(orbitals)?;
     matches!(guess, Guess::Images(_)).then(|| Ritz::of(orbitals))
 }

@@ -13,7 +13,7 @@ pub struct Grid {
     dims: [usize; 3],
     forward: [Arc<dyn Fft<f64>>; 3],
     inverse: [Arc<dyn Fft<f64>>; 3],
-    transforms: Transforms,
+    transforms: Option<Arc<Transforms>>,
 }
 
 #[derive(Default)]
@@ -36,6 +36,12 @@ impl Transforms {
     }
 }
 
+fn count(transforms: &Option<Arc<Transforms>>, tick: impl FnOnce(&Transforms)) {
+    if let Some(transforms) = transforms {
+        tick(transforms);
+    }
+}
+
 impl Grid {
     pub fn coarse(cell: &Cell, cutoff_ha: f64) -> Self {
         Self::sized(cell, box_size(cell, cutoff_ha, [2; 3]))
@@ -52,7 +58,14 @@ impl Grid {
             dims,
             forward: dims.map(|n| planner.plan_fft_forward(n)),
             inverse: dims.map(|n| planner.plan_fft_inverse(n)),
-            transforms: Transforms::default(),
+            transforms: None,
+        }
+    }
+
+    pub fn tallied(self) -> Self {
+        Self {
+            transforms: Some(Arc::default()),
+            ..self
         }
     }
 
@@ -146,16 +159,16 @@ impl Grid {
     }
 
     pub fn transforms(&self) -> [u64; 2] {
-        self.transforms.counts()
+        self.transforms.as_ref().map_or([0, 0], |t| t.counts())
     }
 
     pub fn forward(&self, values: &mut [Complex64]) {
-        self.transforms.forward();
+        count(&self.transforms, Transforms::forward);
         self.transform(values, &self.forward);
     }
 
     pub fn inverse(&self, values: &mut [Complex64]) {
-        self.transforms.inverse();
+        count(&self.transforms, Transforms::inverse);
         self.transform(values, &self.inverse);
         let scale = 1.0 / values.len() as f64;
         per_chunk(
@@ -332,7 +345,7 @@ impl Grid {
             planes,
             columns: picked(&columns),
             lines: lines.chunks_exact(n3).map(picked).collect(),
-            transforms: Transforms::default(),
+            transforms: self.transforms.clone(),
         })
     }
 
@@ -494,7 +507,7 @@ pub struct SphereFft {
     planes: Vec<bool>,
     columns: Vec<usize>,
     lines: Vec<Vec<usize>>,
-    transforms: Transforms,
+    transforms: Option<Arc<Transforms>>,
 }
 
 impl SphereFft {
@@ -502,16 +515,12 @@ impl SphereFft {
         self.slots.len()
     }
 
-    pub fn transforms(&self) -> [u64; 2] {
-        self.transforms.counts()
-    }
-
     pub fn inverse(
         &self,
         coefficients: impl ExactSizeIterator<Item = Complex64>,
         values: &mut [Complex64],
     ) {
-        self.transforms.inverse();
+        count(&self.transforms, Transforms::inverse);
         let [n1, n2, n3] = self.dims;
         assert_eq!(values.len(), n1 * n2 * n3, "one value per grid point");
         let count = coefficients.len();
@@ -561,7 +570,7 @@ impl SphereFft {
     }
 
     pub fn forward(&self, values: &mut [Complex64]) -> impl Iterator<Item = Complex64> {
-        self.transforms.forward();
+        count(&self.transforms, Transforms::forward);
         let [n1, n2, n3] = self.dims;
         assert_eq!(values.len(), n1 * n2 * n3, "one value per grid point");
         let zero = Complex64::default();

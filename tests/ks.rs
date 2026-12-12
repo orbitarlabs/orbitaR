@@ -7,6 +7,7 @@ mod hamiltonian;
 mod mixer;
 mod occupations;
 mod probe;
+mod profile;
 mod run;
 mod scf;
 mod snapshot;

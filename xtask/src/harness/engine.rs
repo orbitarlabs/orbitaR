@@ -71,7 +71,7 @@ enum Transform {
     Discrete,
 }
 
-const FIELDS: [(&str, Transform); 25] = [
+const FIELDS: [(&str, Transform); 26] = [
     ("eigenvalues_ha", Transform::Invariant),
     ("basis_sizes", Transform::Invariant),
     ("ewald_energy_ha", Transform::Invariant),
@@ -95,6 +95,7 @@ const FIELDS: [(&str, Transform); 25] = [
     ("forces_ha_bohr", Transform::Vectors),
     ("stress_ha_bohr3", Transform::Tensor),
     ("scf_steps", Transform::Steps),
+    ("profile", Transform::Steps),
     ("datasets", Transform::Exact("read other files")),
     ("discretization", Transform::Discrete),
 ];

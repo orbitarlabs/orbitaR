@@ -1,11 +1,10 @@
 use super::Local;
 use crate::pw::{
     Basis, Complex64, Grid, Mat, MatRef, Pairs, SphereFft, accumulate, c64, per_column,
-    per_column_pair, per_point, times,
+    per_column_pair, per_point, timed, times,
 };
-
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const REAL_FUNCTION: f64 = 1e-12;
 
@@ -22,7 +21,7 @@ pub struct Hamiltonian<'a> {
     fft: SphereFft,
     local: &'a Local,
     atoms: Vec<Projected<'a>>,
-    nonlocal_h_nanos: AtomicU64,
+    nonlocal_h_nanos: Option<AtomicU64>,
 }
 
 struct Scratch {
@@ -83,23 +82,31 @@ impl<'a> Hamiltonian<'a> {
             fft,
             local,
             atoms,
-            nonlocal_h_nanos: AtomicU64::new(0),
+            nonlocal_h_nanos: None,
         })
     }
 
-    pub fn transforms(&self) -> [u64; 2] {
-        self.fft.transforms()
+    pub(super) fn timing(self, on: bool) -> Self {
+        Self {
+            nonlocal_h_nanos: on.then(AtomicU64::default),
+            ..self
+        }
     }
 
-    pub fn nonlocal_h_time(&self) -> Duration {
-        Duration::from_nanos(self.nonlocal_h_nanos.load(Ordering::Relaxed))
+    pub(super) fn nonlocal_h_time(&self) -> Duration {
+        (self.nonlocal_h_nanos.as_ref()).map_or(Duration::ZERO, |n| {
+            Duration::from_nanos(n.load(Ordering::Relaxed))
+        })
     }
 
     fn nonlocal_h_timed<R>(&self, f: impl FnOnce() -> R) -> R {
-        let start = Instant::now();
-        let result = f();
-        let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.nonlocal_h_nanos.fetch_add(nanos, Ordering::Relaxed);
+        let Some(total) = &self.nonlocal_h_nanos else {
+            return f();
+        };
+        let mut spent = Duration::ZERO;
+        let result = timed(Some(&mut spent), f);
+        let nanos = u64::try_from(spent.as_nanos()).unwrap_or(u64::MAX);
+        total.fetch_add(nanos, Ordering::Relaxed);
         result
     }
 
