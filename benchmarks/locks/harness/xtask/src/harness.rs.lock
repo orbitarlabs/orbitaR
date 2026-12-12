@@ -1,3 +1,3 @@
-sha256 = "5d8def238e1b627b844d72912f95406cc68726c52ff083867521b4ca18cbb873"
+sha256 = "9e5dcb6748cc12f6b54fd8d95f5e245c0afca287634820e087642a9f00868b46"
 reviewer = "PENDING"
-reason = "shim reads the Pss tree only at a new RSS high: X0 showed the 50 ms smaps_rollup poll slowed QE 11-47%"
+reason = "shim walks Pss at each new RSS-sum high and every 500 ms; X0b (probe choice) and X0c (acceptance) pending on the node"
