@@ -188,8 +188,49 @@ impl Layout {
 pub(crate) struct Tuned {
     #[serde(default)]
     pub(crate) tuning_set: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Ours::untuned")]
+    pub(crate) orbitar: Ours,
     #[serde(flatten)]
     codes: BTreeMap<Rival, Frozen>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Ours {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop: Option<TimedStop>,
+}
+
+impl Ours {
+    fn untuned(&self) -> bool {
+        self.timed_stop.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TimedStop {
+    pub(crate) stop_ha: f64,
+    pub(crate) rule: String,
+    pub(crate) margin: f64,
+    pub(crate) reference_stop_ha: f64,
+    pub(crate) rows: Vec<StopRow>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StopRow {
+    pub(crate) cell: String,
+    pub(crate) stop_ha: f64,
+    pub(crate) steps: usize,
+    pub(crate) seconds: f64,
+    pub(crate) energy_change_ha_per_atom: f64,
+    pub(crate) energy_resolution_ha_per_atom: f64,
+    pub(crate) energy_bound_ha_per_atom: f64,
+    pub(crate) pressure_change_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) pressure_bound_gpa: f64,
+    pub(crate) passes: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -211,6 +252,8 @@ pub(crate) struct Frozen {
     pub(crate) mixing: Mixing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) layout_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop: Option<TimedStop>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -262,6 +305,7 @@ static UNTUNED: Frozen = Frozen {
         searched: Vec::new(),
     },
     layout_policy: None,
+    timed_stop: None,
 };
 
 impl Mixing {
@@ -284,6 +328,7 @@ impl Tuned {
 pub(crate) enum Mode {
     Energy,
     Stress,
+    EnergyStress,
 }
 
 #[derive(Clone, Copy, PartialEq)]

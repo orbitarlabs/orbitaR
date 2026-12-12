@@ -1,9 +1,14 @@
 use super::{Cells, STOP_HA, TIMEOUT, TuningCell, failed};
-use crate::harness::reference::{Measured, Rung};
+use crate::harness::reference::{
+    Measured, Rung, pressure_budget, printed_energy, printed_pressure,
+};
+use crate::harness::speed::{DELTA_HA_PER_ATOM, SHARE};
+use crate::harness::{at_abinit_cutoff, at_threads, engine, pressure_gpa};
 use crate::{
     harness::rival::Rival,
-    harness::rival::{Cell, Clocks, Job, Mode, Rivals, Row, TUNED},
+    harness::rival::{Cell, Clocks, Job, Mode, Rivals, Row, StopRow, TUNED, TimedStop},
 };
+use std::path::Path;
 
 pub(super) fn calibrate(
     rivals: &mut Rivals,
@@ -421,4 +426,218 @@ fn row(
 
 fn meets(r: &Row, (energy, pressure): (f64, f64)) -> bool {
     r[1] <= energy && r[2] <= pressure
+}
+
+pub(crate) const STOP_MARGIN: f64 = 2.0;
+pub(crate) const STOP_DECADES_HA: [f64; 7] = [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9];
+const STOP_REFERENCE_TIGHTER: f64 = 100.0;
+const STOP_RULE: &str = "the loosest decade from which every tighter decade passes on every tuning cell; a row passes \
+     when |ΔE| per atom plus both runs' printed resolution ≤ SHARE · δ / margin and |ΔP| plus both resolutions ≤ the \
+     pressure budget / margin, each against one run of the same code reference_stop_ha deep";
+
+pub(crate) struct Exit {
+    pub(crate) energy_ha: f64,
+    pub(crate) energy_resolution_ha: f64,
+    pub(crate) pressure_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) steps: usize,
+    pub(crate) seconds: f64,
+}
+
+pub(crate) fn stop_row(
+    (cell, atoms): (&str, usize),
+    stop_ha: f64,
+    at: &Exit,
+    reference: &Exit,
+    budget_gpa: f64,
+) -> StopRow {
+    let n = atoms as f64;
+    let energy_change_ha_per_atom = (at.energy_ha - reference.energy_ha).abs() / n;
+    let energy_resolution_ha_per_atom =
+        (at.energy_resolution_ha + reference.energy_resolution_ha) / n;
+    let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM / STOP_MARGIN;
+    let pressure_change_gpa = (at.pressure_gpa - reference.pressure_gpa).abs();
+    let pressure_resolution_gpa = at.pressure_resolution_gpa + reference.pressure_resolution_gpa;
+    let pressure_bound_gpa = budget_gpa / STOP_MARGIN;
+    StopRow {
+        cell: cell.to_owned(),
+        stop_ha,
+        steps: at.steps,
+        seconds: at.seconds,
+        energy_change_ha_per_atom,
+        energy_resolution_ha_per_atom,
+        energy_bound_ha_per_atom,
+        pressure_change_gpa,
+        pressure_resolution_gpa,
+        pressure_bound_gpa,
+        passes: energy_change_ha_per_atom + energy_resolution_ha_per_atom
+            <= energy_bound_ha_per_atom
+            && pressure_change_gpa + pressure_resolution_gpa <= pressure_bound_gpa,
+    }
+}
+
+pub(crate) fn loosest_stop(rows: &[StopRow]) -> Result<f64, String> {
+    if let Some(r) = rows.iter().find(|r| {
+        r.energy_resolution_ha_per_atom > r.energy_bound_ha_per_atom
+            || r.pressure_resolution_gpa > r.pressure_bound_gpa
+    }) {
+        return Err(format!(
+            "{} at {:e} Ha: the printed digits alone ({:e} Ha per atom, {:e} GPa) exceed the bounds ({:e} Ha per atom, \
+             {:e} GPa), so no stop is shown below that print floor",
+            r.cell,
+            r.stop_ha,
+            r.energy_resolution_ha_per_atom,
+            r.pressure_resolution_gpa,
+            r.energy_bound_ha_per_atom,
+            r.pressure_bound_gpa
+        ));
+    }
+    STOP_DECADES_HA
+        .into_iter()
+        .find(|&d| {
+            let tighter: Vec<&StopRow> = rows.iter().filter(|r| r.stop_ha <= d).collect();
+            !tighter.is_empty() && tighter.iter().all(|r| r.passes)
+        })
+        .ok_or_else(|| {
+            "no decade passes on every tuning cell with every tighter decade passing too".to_owned()
+        })
+}
+
+pub(crate) fn reference_stop_ha(floor_ha: f64) -> f64 {
+    (STOP_DECADES_HA[STOP_DECADES_HA.len() - 1] / STOP_REFERENCE_TIGHTER).max(floor_ha)
+}
+
+pub(super) fn timed_stops(
+    root: &Path,
+    rivals: &mut Rivals,
+    codes: &[Rival],
+    cells: &Cells,
+    bin: &Path,
+) -> (bool, Vec<String>) {
+    let Some(&threads) = rivals.settings.threads.first() else {
+        return (
+            false,
+            vec!["rivals stop: RIVALS.toml names no thread count".into()],
+        );
+    };
+    let budget = pressure_budget(rivals.settings.target.pressure_gpa);
+    let (mut wrote, mut failures) = (false, Vec::new());
+    for code in std::iter::once(None).chain(codes.iter().copied().map(Some)) {
+        let name = code.map_or("orbitar", |c| c.adapter().name());
+        let floor = code.map_or(0.0, |c| {
+            rivals.settings.setup(c).stop_floor_ha.unwrap_or(0.0)
+        });
+        let deepest = reference_stop_ha(floor);
+        let decades: Vec<f64> = (STOP_DECADES_HA.into_iter())
+            .filter(|&d| d >= deepest * STOP_REFERENCE_TIGHTER)
+            .collect();
+        let exit = |cell: &TuningCell, stop: f64| match code {
+            Some(code) => rival_exit(rivals, code, cell, threads, stop),
+            None => orbitar_exit(root, rivals, bin, cell, threads, stop),
+        };
+        let mut rows = Vec::new();
+        let measured: Result<(), String> = (cells.iter())
+            .filter(|cell| code.is_none_or(|c| rivals.settings.skips(c, &cell.path).is_none()))
+            .try_for_each(|cell| {
+                let reference = exit(cell, deepest).map_err(|e| format!("{}: {e}", cell.path))?;
+                for &stop in &decades {
+                    let at = exit(cell, stop).map_err(|e| format!("{}: {e}", cell.path))?;
+                    let row = stop_row(
+                        (&cell.path, cell.cell.atoms()),
+                        stop,
+                        &at,
+                        &reference,
+                        budget,
+                    );
+                    println!("rivals stop: {name}: {row:?}");
+                    rows.push(row);
+                }
+                Ok(())
+            });
+        let chosen = measured.and_then(|()| loosest_stop(&rows));
+        match chosen {
+            Ok(stop_ha) => {
+                println!("rivals stop: {name}: timed stop {stop_ha:e} Ha");
+                let frozen = Some(TimedStop {
+                    stop_ha,
+                    rule: STOP_RULE.to_owned(),
+                    margin: STOP_MARGIN,
+                    reference_stop_ha: deepest,
+                    rows,
+                });
+                match code {
+                    Some(code) => rivals.tuned.of_mut(code).timed_stop = frozen,
+                    None => rivals.tuned.orbitar.timed_stop = frozen,
+                }
+                wrote = true;
+            }
+            Err(e) => failures.push(format!("rivals stop: {name}: {e}")),
+        }
+    }
+    (wrote, failures)
+}
+
+fn rival_exit(
+    rivals: &Rivals,
+    code: Rival,
+    cell: &TuningCell,
+    threads: usize,
+    stop: f64,
+) -> Result<Exit, String> {
+    let job = rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?;
+    let run = (rivals.run(
+        &job,
+        &cell.jth_files,
+        stop,
+        Mode::EnergyStress,
+        Clocks::Warning,
+        TIMEOUT,
+    ))
+    .map_err(failed)?;
+    let (energy_ha, energy_resolution_ha) = printed_energy(code, &run.stdout)
+        .ok_or(format!("at {stop:e} Ha: no printed total energy"))?;
+    let (pressure_gpa, pressure_resolution_gpa) = printed_pressure(code, &run.stdout)
+        .ok_or(format!("at {stop:e} Ha: no printed stress tensor"))?;
+    Ok(Exit {
+        energy_ha,
+        energy_resolution_ha,
+        pressure_gpa,
+        pressure_resolution_gpa,
+        steps: run.steps.len(),
+        seconds: run.seconds,
+    })
+}
+
+fn orbitar_exit(
+    root: &Path,
+    rivals: &Rivals,
+    bin: &Path,
+    cell: &TuningCell,
+    threads: usize,
+    stop: f64,
+) -> Result<Exit, String> {
+    let text = std::fs::read_to_string(root.join(&cell.path)).map_err(|e| e.to_string())?;
+    let table: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
+    let (mut table, _) = at_abinit_cutoff(&table, &rivals.claim_cutoff())?;
+    let p = std::num::NonZeroUsize::new(threads).ok_or("zero threads")?;
+    at_threads(&mut table, p, false)?;
+    engine::set(&mut table, "scf", "energy_tolerance_ha", stop.into())?;
+    engine::set(&mut table, "outputs", "stress", true.into())?;
+    let input = toml::to_string(&table).map_err(|e| e.to_string())?;
+    let run = engine::once(bin, &input, &cell.jth_files, TIMEOUT).map_err(failed)?;
+    let out: serde_json::Value =
+        serde_json::from_str(&run.stdout).map_err(|e| format!("the outcome is not JSON: {e}"))?;
+    let read = |key: &str| {
+        out[key]
+            .as_f64()
+            .ok_or(format!("the outcome holds no {key}"))
+    };
+    Ok(Exit {
+        energy_ha: read("free_energy_ha")?,
+        energy_resolution_ha: 0.0,
+        pressure_gpa: pressure_gpa(&run.stdout)?,
+        pressure_resolution_gpa: 0.0,
+        steps: read("scf_steps")? as usize,
+        seconds: run.seconds,
+    })
 }

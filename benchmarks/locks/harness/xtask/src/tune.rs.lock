@@ -1,3 +1,3 @@
-sha256 = "b70c819632bceb90756019b63a8738f89119209794951543a832ec7538c3dfbc"
-reviewer = "claude-review-78-661c183"
-reason = "ABINIT pressure and stress references require confirmed tolvrs decades from 1e-12 to 1e-18 and must pass the existing observable drift budget. ABINIT energy references and timed runs retain toldfe, QE retains conv_thr, and case tolerances and frozen cutoffs are unchanged."
+sha256 = "ffab2a841c0a1329bd164e7a08d4267d375357c813393d0746fbe5f6211698e6"
+reviewer = "PENDING"
+reason = "The stop job calibrates each code's timed SCF stop, orbitaR's too, by one procedure and one 2x margin on the tuning set: energy and pressure against a 100x tighter run of the same code. TUNED.toml keeps every row. Timed runs read the frozen stop. Records gain wall-to-exit medians, their ratio and G on wall beside T(delta), not judged."

@@ -53,7 +53,7 @@ impl Adapter for Qe {
         let (types, of) = cell.types();
         let file = |element: &str| datasets.iter().find(|(e, _, _)| e == element);
         let mut s = String::new();
-        let stress = if mode == Mode::Stress {
+        let stress = if mode != Mode::Energy {
             ".true."
         } else {
             ".false."

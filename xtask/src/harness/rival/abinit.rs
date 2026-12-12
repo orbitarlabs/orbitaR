@@ -137,7 +137,7 @@ impl Adapter for Abinit {
             let spins: Vec<[f64; 3]> = moments.iter().map(|&m| [0.0, 0.0, m]).collect();
             rows(&mut s, &spins);
         }
-        let stress = i32::from(mode == Mode::Stress);
+        let stress = i32::from(mode != Mode::Energy);
         let criterion = job.code.stop_kind(mode).criterion();
         let nstep = job.step_cap();
         let _ = writeln!(

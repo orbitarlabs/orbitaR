@@ -1,3 +1,3 @@
-sha256 = "1385d0cdd1dee3c942a39164194208e774bdda23f2a3fe1a38f3b6fb222b088c"
-reviewer = "claude-review-79-6a9226d"
-reason = "Each untimed ABINIT pressure or stress reference that reaches its SCF cap gets one cold retry at the same stop with the FAQ eigensolver settings. Preserve the capped evidence and certify the deck actually used under the existing drift budget. Timed runs and energy references keep their original decks."
+sha256 = "b74e71e47a443aca3462e2414ae17768d607cdf092836a3b98cc3c8f058be950"
+reviewer = "PENDING"
+reason = "The stop job calibrates each code's timed SCF stop, orbitaR's too, by one procedure and one 2x margin on the tuning set: energy and pressure against a 100x tighter run of the same code. TUNED.toml keeps every row. Timed runs read the frozen stop. Records gain wall-to-exit medians, their ratio and G on wall beside T(delta), not judged."

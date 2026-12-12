@@ -30,6 +30,8 @@ pub(super) struct Versus {
     pub(super) rival: String,
     pub(super) g: f64,
     pub(super) g_ci: [f64; 2],
+    #[serde(default)]
+    pub(super) g_wall: Option<f64>,
     pub(super) r: f64,
     #[serde(rename = "pair")]
     pub(super) pairs: Vec<Pair>,
@@ -46,6 +48,12 @@ pub(super) struct Pair {
     pub(super) peak_pss_bytes_orbitar: f64,
     pub(super) in_r: bool,
     pub(super) losses: u32,
+    #[serde(default)]
+    pub(super) wall_s_rival: Option<f64>,
+    #[serde(default)]
+    pub(super) wall_s_orbitar: Option<f64>,
+    #[serde(default)]
+    pub(super) wall_ratio: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -173,6 +181,7 @@ pub(super) fn read(root: &Path, id: &str, case: &Case, record: &Value) -> Result
             rival: v["code"].as_str().unwrap_or("").to_owned(),
             g: number(&v["g"]),
             g_ci: [number(&v["g_ci"][0]), number(&v["g_ci"][1])],
+            g_wall: read_finite(&v["g_wall"]),
             r: number(&v["r"]),
             pairs: (v["pairs"].as_array().into_iter().flatten())
                 .map(|p| Pair {
@@ -184,6 +193,9 @@ pub(super) fn read(root: &Path, id: &str, case: &Case, record: &Value) -> Result
                     peak_pss_bytes_orbitar: number(&p["medians_peak_pss_bytes"][1]),
                     in_r: p["in_r"] == Value::Bool(true),
                     losses: count(&p["losses"]),
+                    wall_s_rival: read_finite(&p["medians_wall_s"][0]),
+                    wall_s_orbitar: read_finite(&p["medians_wall_s"][1]),
+                    wall_ratio: read_finite(&p["wall_ratio"]),
                 })
                 .collect(),
         })
@@ -231,6 +243,9 @@ pub(super) fn write(out: &mut String, claim: &Claim) {
             num(v.g_ci[1]),
             num(v.r)
         );
+        if let Some(g_wall) = v.g_wall {
+            let _ = writeln!(out, "g_wall = {}", num(g_wall));
+        }
         for p in &v.pairs {
             let _ = write!(
                 out,
@@ -244,6 +259,15 @@ pub(super) fn write(out: &mut String, claim: &Claim) {
                 p.in_r,
                 p.losses
             );
+            for (key, value) in [
+                ("wall_s_rival", p.wall_s_rival),
+                ("wall_s_orbitar", p.wall_s_orbitar),
+                ("wall_ratio", p.wall_ratio),
+            ] {
+                if let Some(value) = value {
+                    let _ = writeln!(out, "{key} = {}", num(value));
+                }
+            }
         }
     }
     for s in &claim.series {

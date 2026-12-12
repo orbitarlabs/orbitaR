@@ -1130,7 +1130,7 @@ fn g_and_r_are_geomeans_over_the_pairs_of_the_ratios_of_the_medians_each_pair_re
         let code = v["code"].as_str().unwrap();
         let pairs = v["pairs"].as_array().unwrap();
         assert_eq!(pairs.len(), 2, "{v}");
-        let (mut ln_t, mut ln_m) = (0.0, 0.0);
+        let (mut ln_t, mut ln_m, mut ln_wall) = (0.0, 0.0, 0.0);
         for p in pairs {
             let input = p["input"].as_str().unwrap();
             let (t, m) = (&p["medians_t_delta_s"], &p["medians_peak_pss_bytes"]);
@@ -1156,12 +1156,16 @@ fn g_and_r_are_geomeans_over_the_pairs_of_the_ratios_of_the_medians_each_pair_re
                 "{p}"
             );
             assert!(close(number(&p["pss_ratio"]), m), "{p}");
+            let wall = median(code, input, "wall_s") / median("orbitar", input, "wall_s");
+            assert!(close(number(&p["wall_ratio"]), wall), "{p}");
+            ln_wall += wall.ln();
             assert_eq!(p["in_r"], true, "{p}");
             lost += p["losses"].as_u64().unwrap();
             (ln_t, ln_m) = (ln_t + t.ln(), ln_m + m.ln());
         }
         assert!(close(number(&v["g"]), (ln_t / 2.0).exp()), "{v}");
         assert!(close(number(&v["r"]), (ln_m / 2.0).exp()), "{v}");
+        assert!(close(number(&v["g_wall"]), (ln_wall / 2.0).exp()), "{v}");
     }
     assert!(lost > 0, "no QE pair lost a run: {record}");
 }

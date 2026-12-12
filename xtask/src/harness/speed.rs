@@ -16,7 +16,7 @@ use std::{
 
 pub(crate) const DELTA_HA_PER_ATOM: f64 = 1e-4 / 27.211_386_245_988;
 pub(crate) const TIGHTER: f64 = 10.0;
-const SHARE: f64 = 1e-2;
+pub(crate) const SHARE: f64 = 1e-2;
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&Block, f64, Pass) -> Result<Run, Failure>;
 
@@ -803,6 +803,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         )
     };
     let pss = |i: usize| median(&pss(i));
+    let walls = |i: usize| median(&lost(i, timed[i].wall_s.clone()));
     let mut codes: Vec<Rival> = (records.iter())
         .filter_map(|b| match b.code {
             Code::Rival(code) => Some(code),
@@ -814,7 +815,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
     let (mut entries, mut failures, mut lines) = (Vec::new(), Vec::new(), Vec::new());
     for code in codes {
         let (mut pairs, mut t_ratios, mut pss_ratios) = (Vec::new(), Vec::new(), Vec::new());
-        let mut t_runs = Vec::new();
+        let (mut t_runs, mut wall_ratios) = (Vec::new(), Vec::new());
         for (r, b) in (records.iter().enumerate()).filter(|(_, b)| b.code == Code::Rival(code)) {
             let Some(o) = (0..records.len()).find(|&o| {
                 records[o].code == Code::Orbitar
@@ -832,6 +833,8 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             }
             let (t_delta, peak_pss) = ([times(r), times(o)], [pss(r), pss(o)]);
             let (t, m) = (t_delta[0] / t_delta[1], peak_pss[0] / peak_pss[1]);
+            let wall = [walls(r), walls(o)];
+            wall_ratios.push(wall[0] / wall[1]);
             let shortest = (timed[r].wall_s.iter())
                 .chain(&timed[o].wall_s)
                 .copied()
@@ -848,6 +851,8 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
                 "medians_t_delta_s": t_delta.map(finite),
                 "medians_peak_pss_bytes": peak_pss.map(finite),
                 "t_ratio": finite(t),
+                "medians_wall_s": wall.map(finite),
+                "wall_ratio": finite(wall[0] / wall[1]),
                 "pss_ratio": finite(m),
                 "in_r": in_r,
                 "shortest_run_s": finite(shortest),
@@ -860,6 +865,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             logs.geometric_mean(&pss_ratios),
         );
         let [low, high] = g_interval(&t_runs, G_RESAMPLES, G_SEED, logs);
+        let g_wall = logs.geometric_mean(&wall_ratios);
         let name = Code::Rival(code);
         if long == 0 {
             failures.push(format!(
@@ -889,7 +895,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         }
         lines.push(format!(
             "versus {name}: R {r} (judged, ≥ {R_MIN}) over {long} pairs, G {g} with 95% CI [{low}, {high}] (judged, \
-             {bar}) over {n} pairs"
+             {bar}) over {n} pairs; G on wall to exit {g_wall} (not judged)"
         ));
         entries.push(json!({
             "code": name,
@@ -897,6 +903,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             "r_min": R_MIN,
             "g": finite(g),
             "g_ci": [finite(low), finite(high)],
+            "g_wall": finite(g_wall),
             "g_min": G_MIN,
             "milestone": milestone,
             "g_point_min": milestone.g_point_min(),
@@ -970,7 +977,8 @@ pub(crate) fn delta_ha(atoms: usize) -> f64 {
 fn timed_stop(b: &Block) -> Result<f64, Failure> {
     b.stop_ha.ok_or_else(|| {
         Failure::Harness(
-            "a timed input needs a number scf.energy_tolerance_ha: its timed runs stop there"
+            "a timed input needs a number scf.energy_tolerance_ha, or TUNED.toml a timed_stop for its code: its \
+             timed runs stop there"
                 .into(),
         )
     })

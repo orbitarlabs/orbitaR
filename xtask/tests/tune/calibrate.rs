@@ -893,3 +893,73 @@ fn a_reference_refuses_a_magnetic_moment_that_only_matches_in_one_direction() {
         "{findings:?}"
     );
 }
+
+const BUMP: &str = "p=$(awk -v s=\"$s\" 'BEGIN {print 1 + ((s > 5e-5 && s < 5e-4) ? 0.1 : 0)}')";
+const AFM_PW: &str = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in)";
+const AFM_ABINIT: &str = "s=$(awk '/^toldfe/ {print $2}' run.abi)";
+const AFM_ENGINE: &str = "s=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)";
+const ENGINE_OUTPUT: &str = "printf '{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"free_energy_ha\": -1.0, \"scf_steps\": 3, \"stress_ha_bohr3\": [[%s, 0, 0], [0, %s, 0], [0, 0, %s]]}' $sig $sig $sig";
+
+fn stop(root: &Tree, codes: &[&str]) -> (Vec<String>, toml::Table) {
+    let env = Env {
+        rivals: Some(root.join("rivals")),
+        ..crate::env(false)
+    };
+    let body = format!(
+        "{AFM_ENGINE}\n{BUMP}\nsig=$(awk -v p=\"$p\" 'BEGIN {{print -p / 29421.015697}}')\n{ENGINE_OUTPUT}"
+    );
+    let bin = crate::harness::engine(root, &body);
+    let mut args = vec!["rivals", "stop", "--engine", bin.to_str().unwrap()];
+    args.extend(codes);
+    let findings = xtask::run(&args, root, &env);
+    let text = std::fs::read_to_string(root.join("benchmarks/TUNED.toml")).unwrap();
+    (findings, text.parse().unwrap())
+}
+
+fn afm_tree(name: &str, qe_energy: &str) -> Tree {
+    let pw = format!("{AFM_PW}\n{BUMP}\ne={qe_energy}\n{PW}\nqe_stress $p");
+    let abinit = format!("{AFM_ABINIT}\n{BUMP}\ne=-2.000000000000\n{ABINIT}\nabinit_stress $p");
+    rivals_tree(name, INPUT, TUNED, &pw, &abinit)
+}
+
+fn frozen<'a>(tuned: &'a toml::Table, code: &str) -> Option<&'a toml::Value> {
+    tuned.get(code)?.get("timed_stop")
+}
+
+#[test]
+fn a_stop_that_fails_one_decade_tighter_is_not_chosen_and_each_row_is_written() {
+    let root = afm_tree("tune-stop-afm", "-4.00000000");
+    let (findings, tuned) = stop(&root, &[]);
+    assert!(findings.is_empty(), "{findings:?}");
+    for code in ["orbitar", "qe", "abinit"] {
+        let frozen = frozen(&tuned, code).unwrap_or_else(|| panic!("{code}: {tuned}"));
+        assert_eq!(frozen["stop_ha"].as_float(), Some(1e-5), "{code}: {frozen}");
+        assert_eq!(frozen["margin"].as_float(), Some(2.0), "{code}: {frozen}");
+        let rows = frozen["rows"].as_array().unwrap();
+        let passes = |stop: f64| {
+            (rows.iter())
+                .find(|r| r["stop_ha"].as_float() == Some(stop))
+                .and_then(|r| r["passes"].as_bool())
+        };
+        assert_eq!(
+            (passes(1e-3), passes(1e-4), passes(1e-5)),
+            (Some(true), Some(false), Some(true)),
+            "{code}: {frozen}"
+        );
+    }
+}
+
+#[test]
+fn a_code_whose_printed_energy_is_coarser_than_the_bound_gets_no_stop() {
+    let root = afm_tree("tune-stop-floor", "-4.0");
+    let (findings, tuned) = stop(&root, &["qe"]);
+    assert!(
+        has(
+            &findings,
+            "rivals stop: qe: benchmarks/1_a/input.toml at 1e-3 Ha: the printed digits alone"
+        ),
+        "{findings:?}"
+    );
+    assert!(frozen(&tuned, "qe").is_none(), "{tuned}");
+    assert!(frozen(&tuned, "orbitar").is_some(), "{tuned}");
+}

@@ -695,8 +695,10 @@ impl<'a> Block<'a> {
     fn rival(&self, code: rival::Rival, rivals: &rival::Rivals) -> Result<Block<'a>, String> {
         let p = self.threads.map_or(1, NonZeroUsize::get);
         let cell = rival::Cell::parse(&self.table)?;
+        let frozen = rivals.tuned.of(code).timed_stop.as_ref();
         Ok(Block {
             rival: Some(rivals.job(code, cell, p, self.datasets)?),
+            stop_ha: frozen.map(|t| t.stop_ha).or(self.stop_ha),
             table: self.table.clone(),
             text: String::new(),
             ..*self
@@ -763,7 +765,7 @@ impl<'a> Block<'a> {
     }
 }
 
-fn at_abinit_cutoff(
+pub(crate) fn at_abinit_cutoff(
     table: &toml::Table,
     cutoffs: &rival::ClaimCutoff,
 ) -> Result<(toml::Table, (f64, f64)), String> {
@@ -776,7 +778,7 @@ fn at_abinit_cutoff(
 
 const GPA_PER_HA_BOHR3: f64 = 29_421.015_697;
 
-fn pressure_gpa(stdout: &str) -> Result<f64, String> {
+pub(crate) fn pressure_gpa(stdout: &str) -> Result<f64, String> {
     let out: Value =
         serde_json::from_str(stdout).map_err(|e| format!("the outcome is not JSON: {e}"))?;
     let sigma: [[f64; 3]; 3] = serde_json::from_value(out["stress_ha_bohr3"].clone())
@@ -1525,10 +1527,16 @@ impl Session {
                     Ok(table) => table,
                     Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                 };
-                let ours = match Block::new(name, i, threads, table, &files[i], atoms[i]) {
+                let mut ours = match Block::new(name, i, threads, table, &files[i], atoms[i]) {
                     Ok(block) => block,
                     Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                 };
+                if let Some(frozen) = rivals
+                    .as_ref()
+                    .and_then(|r| r.tuned.orbitar.timed_stop.as_ref())
+                {
+                    ours.stop_ha = Some(frozen.stop_ha);
+                }
                 for (&code, rivals) in case.rivals().iter().zip(std::iter::repeat(&rivals)) {
                     let Some(rivals) = rivals else { break };
                     if let Some(reason) = rivals.settings.skips(code, &paths.keyed(name)) {
@@ -2442,7 +2450,11 @@ impl Job {
     }
 }
 
-fn at_threads(table: &mut toml::Table, p: NonZeroUsize, steps: bool) -> Result<(), String> {
+pub(crate) fn at_threads(
+    table: &mut toml::Table,
+    p: NonZeroUsize,
+    steps: bool,
+) -> Result<(), String> {
     engine::set(table, "parallel", "threads", (p.get() as i64).into())?;
     if steps {
         engine::set(table, "outputs", "step_energies", true.into())?;
@@ -2638,15 +2650,16 @@ pub struct Summaries {
 }
 
 pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
-    let made = claim_summaries(root, record)?;
+    let mut made = claim_summaries(root, record)?;
     if (record["schema"].as_u64()).and_then(speed::Logs::of_schema) != Some(speed::Logs::Pinned) {
         return Err(format!(
             "its schema {} sums up its speed blocks with the platform's logarithms, so no replay can check its readouts to the last bit; run the claim again",
             record["schema"]
         ));
     }
+    let versus = before_wall_to_exit(&record["versus"], &made.versus);
     for (key, want) in [
-        ("versus", &made.versus),
+        ("versus", &versus),
         ("skipped", &made.skipped),
         ("series", &made.series),
     ] {
@@ -2654,6 +2667,7 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
             return Err(differs(key, &record[key], want));
         }
     }
+    made.versus = versus;
     for (name, value) in &made.derived {
         let (got, want) = (&record["metrics"][name], json!(value));
         if !same_text(got, &want) {
@@ -2669,6 +2683,23 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
         ));
     }
     Ok(made)
+}
+
+fn before_wall_to_exit(recorded: &Value, made: &Value) -> Value {
+    let mut made = made.clone();
+    let entries = recorded.as_array().into_iter().flatten();
+    if entries.clone().any(|v| v.get("g_wall").is_some()) {
+        return made;
+    }
+    for v in made.as_array_mut().into_iter().flatten() {
+        let _ = v.as_object_mut().map(|v| v.remove("g_wall"));
+        for p in v["pairs"].as_array_mut().into_iter().flatten() {
+            for key in ["medians_wall_s", "wall_ratio"] {
+                let _ = p.as_object_mut().map(|p| p.remove(key));
+            }
+        }
+    }
+    made
 }
 
 fn same_text(got: &Value, want: &Value) -> bool {
