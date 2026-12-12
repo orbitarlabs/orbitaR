@@ -1,0 +1,1758 @@
+{
+  "commit": "334443524cab93031f9120d7aee2fb7f2a874c7f",
+  "complete": true,
+  "containment": {
+    "argv": [
+      "--user",
+      "--scope",
+      "--quiet",
+      "-p",
+      "MemoryMax=14000000000",
+      "-p",
+      "MemorySwapMax=0",
+      "--"
+    ],
+    "limit": "systemd-run --user --scope: MemoryMax over the whole process tree, no swap",
+    "max_bytes": 14000000000,
+    "program": "/usr/bin/systemd-run"
+  },
+  "error": null,
+  "hashes": {
+    "benchmarks/NODE.toml": "2e6420f7a8d85f8f2e01c1246b63d0ef756d81948ad0c8d1f82687e16127d7d2",
+    "benchmarks/RIVALS.toml": "d532297c95f3735bb8e0ee527f40f864ddbcaf7f7994cddc8d8c2a0dd9d9e619",
+    "benchmarks/TUNED.toml": "77ba9b6aaa8370718cccb42e5545ce1abf9620da54edab5c9bbf18f3014f0b3d"
+  },
+  "held_out_run": false,
+  "job": 216,
+  "load": [
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.86,
+            3.51,
+            1.35
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.69,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 88.33999999985099,
+          "child_cpu_s": 88.29999999999995,
+          "harness_cpu_s": 0.009999999999999995,
+          "others_cpu_s": 0.029999999851033868,
+          "share": 0.00030672995069030664,
+          "wall_s": 12.225737894
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.97,
+            3.75,
+            1.46
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.17,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 461.85999999940395,
+          "child_cpu_s": 461.21000000000004,
+          "harness_cpu_s": 0.009999999999999995,
+          "others_cpu_s": 0.6399999994039172,
+          "share": 0.00135183946968524,
+          "wall_s": 59.178624178
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "loaded": {
+          "sample": {
+            "load_avg": [
+              8.27,
+              4.6,
+              1.9
+            ],
+            "others_runnable": 1,
+            "psi_some_avg10": 6.21,
+            "psi_some_share": 0.0028334488575524268
+          },
+          "why": "1 other runnable tasks hold 0.125 of the node's 8 CPUs, not under 0.05"
+        }
+      },
+      "culprits": [
+        {
+          "comm": "kworker/2:2-events",
+          "pid": 1119551,
+          "ppid": 2
+        }
+      ]
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.27,
+            4.6,
+            1.9
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 6.21,
+          "psi_some_share": 0.00016352433641574627
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 485.69999999925494,
+          "child_cpu_s": 485.26,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.429999999254951,
+          "share": 0.0008626483813239596,
+          "wall_s": 62.308121212
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "loaded": {
+          "sample": {
+            "load_avg": [
+              8.22,
+              5.27,
+              2.31
+            ],
+            "others_runnable": 1,
+            "psi_some_avg10": 6.09,
+            "psi_some_share": 0.003304314277002346
+          },
+          "why": "1 other runnable tasks hold 0.125 of the node's 8 CPUs, not under 0.05"
+        }
+      },
+      "culprits": [
+        {
+          "comm": "kworker/2:2-events",
+          "pid": 1119551,
+          "ppid": 2
+        }
+      ]
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "loaded": {
+          "sample": {
+            "load_avg": [
+              8.22,
+              5.27,
+              2.31
+            ],
+            "others_runnable": 1,
+            "psi_some_avg10": 6.09,
+            "psi_some_share": 0.0033381774024177214
+          },
+          "why": "1 other runnable tasks hold 0.125 of the node's 8 CPUs, not under 0.05"
+        }
+      },
+      "culprits": [
+        {
+          "comm": "kworker/2:2-mm_percpu_wq",
+          "pid": 1119551,
+          "ppid": 2
+        }
+      ]
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.22,
+            5.27,
+            2.31
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 4.98,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 88.45999999996275,
+          "child_cpu_s": 88.40000000000009,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.04999999996265614,
+          "share": 0.000510765008011548,
+          "wall_s": 12.236546939
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "loaded": {
+          "sample": {
+            "load_avg": [
+              7.78,
+              5.31,
+              2.37
+            ],
+            "others_runnable": 1,
+            "psi_some_avg10": 4.16,
+            "psi_some_share": 0.00028748649684636027
+          },
+          "why": "1 other runnable tasks hold 0.125 of the node's 8 CPUs, not under 0.05"
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.78,
+            5.31,
+            2.37
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 4.16,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 83.12000000011176,
+          "child_cpu_s": 83.10999999999967,
+          "harness_cpu_s": 0.009999999999999981,
+          "others_cpu_s": 1.120861459202871e-10,
+          "share": 1.2114728790672016e-12,
+          "wall_s": 11.565069661999999
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.9,
+            5.41,
+            2.44
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.19,
+          "psi_some_share": 0.0015204720703761358
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 475.78000000026077,
+          "child_cpu_s": 475.4100000000003,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.3600000002604611,
+          "share": 0.0007372338824596328,
+          "wall_s": 61.038974338
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.21,
+            6.0,
+            2.84
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 5.91,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 473.0099999997765,
+          "child_cpu_s": 472.50999999999976,
+          "harness_cpu_s": 0.01999999999999999,
+          "others_cpu_s": 0.47999999977671903,
+          "share": 0.0009895936511684358,
+          "wall_s": 60.630946754
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.36,
+            6.44,
+            3.2
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 6.29,
+          "psi_some_share": 0.0006216894723504231
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 93.50999999977648,
+          "child_cpu_s": 93.45000000000027,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.049999999776209725,
+          "share": 0.00048579113543589943,
+          "wall_s": 12.865611404
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "loaded": {
+          "sample": {
+            "load_avg": [
+              8.36,
+              6.54,
+              3.28
+            ],
+            "others_runnable": 1,
+            "psi_some_avg10": 4.43,
+            "psi_some_share": 0.0024070234305186675
+          },
+          "why": "1 other runnable tasks hold 0.125 of the node's 8 CPUs, not under 0.05"
+        }
+      },
+      "culprits": [
+        {
+          "comm": "ksoftirqd/2",
+          "pid": 30,
+          "ppid": 2
+        }
+      ]
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.36,
+            6.54,
+            3.28
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 4.43,
+          "psi_some_share": 0.0009324748406554038
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 83.1000000005588,
+          "child_cpu_s": 83.06999999999971,
+          "harness_cpu_s": 0.01999999999999999,
+          "others_cpu_s": 0.010000000559084593,
+          "share": 0.00010811247699679595,
+          "wall_s": 11.562033399
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.31,
+            6.58,
+            3.33
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.57,
+          "psi_some_share": 0.0018737695974953155
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 482.12999999988824,
+          "child_cpu_s": 481.4300000000003,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.6899999998879502,
+          "share": 0.0013957541417889022,
+          "wall_s": 61.794550633
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.37,
+            6.94,
+            3.67
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 6.37,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 80.35999999940395,
+          "child_cpu_s": 80.32999999999993,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.019999999404026303,
+          "share": 0.00022348419994718072,
+          "wall_s": 11.186472807
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.47,
+            7.01,
+            3.73
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.98,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto39_vo at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 467.3400000007823,
+          "child_cpu_s": 466.8299999999999,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.5000000007823837,
+          "share": 0.0010422774677336711,
+          "wall_s": 59.96483857
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            8.17,
+            7.16,
+            3.99
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 6.15,
+          "psi_some_share": 0.001443082504122647
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 87.52999999932945,
+          "child_cpu_s": 87.43000000000029,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.0899999993291567,
+          "share": 0.0009287728456844247,
+          "wall_s": 12.112757138
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.66,
+            7.08,
+            4.02
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 4.1,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 76.86000000033528,
+          "child_cpu_s": 76.81999999999971,
+          "harness_cpu_s": 0.019999999999999962,
+          "others_cpu_s": 0.020000000335567203,
+          "share": 0.00023165950436889287,
+          "wall_s": 10.791700728
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.71,
+            7.12,
+            4.06
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.25,
+          "psi_some_share": 0.0002097480401667497
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 88.37999999988824,
+          "child_cpu_s": 88.27999999999975,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.08999999988849594,
+          "share": 0.0009221031576955633,
+          "wall_s": 12.200370308
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.85,
+            7.18,
+            4.13
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.67,
+          "psi_some_share": 0.0
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 80.4199999999255,
+          "child_cpu_s": 80.39000000000033,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.019999999925166767,
+          "share": 0.000222754383176381,
+          "wall_s": 11.223123671
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "before": {
+        "quiet": {
+          "load_avg": [
+            7.96,
+            7.22,
+            4.17
+          ],
+          "others_runnable": 0,
+          "psi_some_avg10": 3.54,
+          "psi_some_share": 0.0013618485190053388
+        }
+      }
+    },
+    {
+      "at": "qe: sto5 at 8 threads",
+      "during": {
+        "quiet": {
+          "busy_cpu_s": 88.48000000044703,
+          "child_cpu_s": 88.40999999999985,
+          "harness_cpu_s": 0.010000000000000009,
+          "others_cpu_s": 0.060000000447180346,
+          "share": 0.0006133468509377088,
+          "wall_s": 12.227991461
+        }
+      }
+    }
+  ],
+  "node": {
+    "abinit": {
+      "abinit": "10.0.3 h2b8cb88_2 sha256:d6e50e88abb41ba371118d3ad468665ec00ea8b7256e1e6fc9d23d4e5166f379",
+      "fftw": "3.3.10 mpi_mpich_h084ba78_11 sha256:2206800d2d50f5f7f25ef8ae30fc96d0be2ad7c70f103350479e2f132bf6ff0b",
+      "libblas": "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968",
+      "libopenblas": "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60",
+      "libxc": "4.3.4 hd8f1df9_4 sha256:3c0a6aa19df8d7c0c803ebc42346ae4354759a5ba51219c23077ef28b41845d8",
+      "mpich": "4.3.2 h79b1c89_101 sha256:c3f819f0e6986d775140773a840cff2a6c1b6a620f299b2408227a63886c6b16"
+    },
+    "host": {
+      "core_cpus": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "cores": 8,
+      "cpu": "AMD EPYC 9645 96-Core Processor",
+      "cpus_allowed": "0-7",
+      "governor": "unknown",
+      "kernel": "6.8.0-147-generic",
+      "logical_cpus": 8,
+      "memory_bytes": 16762847232,
+      "microcode": "0xb101058",
+      "smt": "notsupported"
+    },
+    "orbitar": {
+      "build": "cargo build --release --locked --package orbitar --bin orbitar",
+      "profile_release": {
+        "lto": "thin"
+      }
+    },
+    "qe": {
+      "fftw": "3.3.11 nompi_h3b011a4_100 sha256:6fd5d681fba20adaca771f138ac52dbf0a52e0dc2ac31b9ce7406068d102a9a7",
+      "libblas": "3.11.0 11_h4a7cf45_openblas sha256:d942e0c820d60a613a6f786d074f0820fb6343e3f1ccfb110b1d98b44fb75968",
+      "libopenblas": "0.3.34 pthreads_hf13c14d_2 sha256:69a722751e14eab2eb3bfdcb9acb1187afbd962b0c49b48d829341e0f6787f60",
+      "openmpi": "5.0.11 hee33aa4_0 sha256:14b0aac9c9253586558fdede5e0ccfaf3a359dd5c702514af642b96e1f3322f0",
+      "qe": "7.5 h19104ac_2 sha256:4f21a746fcc644d2170caf28e6b620716e993f8a994a9810dce694c49a3f03da"
+    }
+  },
+  "policy": {
+    "cv_max": 0.05,
+    "factor": 2,
+    "repeats": 5,
+    "threads": 8
+  },
+  "rows": [
+    {
+      "calibration_source": "benchmarks/14_set_w/tuning/sto5.toml",
+      "certified_calibration_row": [
+        40.0,
+        2.406999999493564e-06,
+        0.0990507528465665,
+        8.602199999927507e-05,
+        6.50351551982185
+      ],
+      "cutoff_ha": 40.0,
+      "e1_ha": -1239.33819776,
+      "e2_ha": -1239.2551571,
+      "input": "sto39_vo",
+      "p_gpa": 6.274570982673029,
+      "path": "benchmarks/14_set_w/inputs/sto39_vo.toml",
+      "pressure_reference": {
+        "budget_gpa": 0.0025000000000000005,
+        "coarse": {
+          "deck_sha256": "7b430d1e1b5f5b1a3319d6ed50bfbbaf11176f76d4df8256f940e8d9d5a0e552",
+          "energy_ha": -1239.338197795,
+          "moments": [],
+          "output_sha256": "d27ca61017a5ea858a9b6131a064d8cfb8e9cca1423f007281417238ea75e667",
+          "resolution_gpa": [
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ]
+          ],
+          "steps": 17,
+          "stop_ha": 1.4332235648505446e-08,
+          "stress_gpa": [
+            [
+              -6.80066777836155,
+              -0.010150250415464999,
+              0.005442887903945
+            ],
+            [
+              -0.010150250415464999,
+              -5.19369190099141,
+              -0.0088263047091
+            ],
+            [
+              0.005442887903945,
+              -0.0088263047091,
+              -6.835531681962494
+            ]
+          ]
+        },
+        "max_component_change_gpa": 0.0025007863342443315,
+        "policy": 1,
+        "pressure_change_gpa": 0.002059471098789345,
+        "tight": {
+          "deck_sha256": "135f44b0ff6e5a935bc212acc381b432230fb10791308c23a3f5db6ee081ecd6",
+          "energy_ha": -1239.3381978,
+          "moments": [],
+          "output_sha256": "8e8c3c860c160ca0dbdf85c48b1c7a61069446286658d6829b7ce4cad437d3f0",
+          "resolution_gpa": [
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ]
+          ],
+          "steps": 19,
+          "stop_ha": 1.4332235648505446e-09,
+          "stress_gpa": [
+            [
+              -6.79890251741973,
+              -0.010150250415464999,
+              0.005442887903945
+            ],
+            [
+              -0.010150250415464999,
+              -5.191191114657165,
+              -0.0088263047091
+            ],
+            [
+              0.005442887903945,
+              -0.0088263047091,
+              -6.833619315942189
+            ]
+          ]
+        }
+      },
+      "sha256": "280b737964bfb6c351466b08992400f4fcca3aea9cc9acb5c73363b6ffc5916e",
+      "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+      "target_pressure_gpa": 0.1,
+      "volume_scale": 0.94,
+      "refused_pressure_pairs": [
+        {
+          "samples": [
+            {
+              "output_sha256": "d5f1142798f2913ef2235bde06078e3b94c2502f097cb548fd88de5341c5e055",
+              "requested_stop_ha": 1.4332235648505446e-07,
+              "estimated_accuracy_ha": 7e-08,
+              "last_iteration": 16,
+              "pressure_gpa": 6.262753541368067,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            },
+            {
+              "output_sha256": "d27ca61017a5ea858a9b6131a064d8cfb8e9cca1423f007281417238ea75e667",
+              "requested_stop_ha": 1.4332235648505446e-08,
+              "estimated_accuracy_ha": 1e-08,
+              "last_iteration": 17,
+              "pressure_gpa": 6.276630453771818,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            }
+          ],
+          "pressure_change_gpa": 0.01387691240375144
+        }
+      ]
+    },
+    {
+      "calibration_source": "benchmarks/14_set_w/tuning/sto5.toml",
+      "certified_calibration_row": [
+        40.0,
+        2.406999999493564e-06,
+        0.0990507528465665,
+        8.602199999927507e-05,
+        6.50351551982185
+      ],
+      "cutoff_ha": 40.0,
+      "e1_ha": -157.533406075,
+      "e2_ha": -157.52261428,
+      "input": "sto5",
+      "measured_cutoff_error": {
+        "e_abs_ha_per_atom": 8.602400000086163e-05,
+        "e_ha_per_atom": 2.404999997906998e-06,
+        "e_p_gpa": 0.09885461274191876
+      },
+      "p_gpa": 6.5037116599264975,
+      "path": "benchmarks/14_set_w/tuning/sto5.toml",
+      "pressure_reference": {
+        "budget_gpa": 0.0025000000000000005,
+        "coarse": {
+          "deck_sha256": "9b24cefd511ec1abff9f9c18ea823fd241991c691b0d55b1f468259c5cc56337",
+          "energy_ha": -157.533406085,
+          "moments": [],
+          "output_sha256": "a048c865bd89e2f3318329094b5c571728a87c8a278519870ab92ad2df2545b7",
+          "resolution_gpa": [
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ]
+          ],
+          "steps": 14,
+          "stop_ha": 1.8374661087827495e-10,
+          "stress_gpa": [
+            [
+              -6.503662624900335,
+              -0.0,
+              0.0
+            ],
+            [
+              -0.0,
+              -6.50380972997882,
+              -0.0
+            ],
+            [
+              0.0,
+              -0.0,
+              -6.503662624900335
+            ]
+          ]
+        },
+        "max_component_change_gpa": 0.0,
+        "policy": 1,
+        "pressure_change_gpa": 0.0,
+        "tight": {
+          "deck_sha256": "a23d664e0ace4161843ba1defdc5bafcc24a5f4ba9283fa5d0d03320a6b00f6d",
+          "energy_ha": -157.533406085,
+          "moments": [],
+          "output_sha256": "5d2667c366e3d7b7a4ec27848f006d7df0430cf616905ab01335a73de3e4562e",
+          "resolution_gpa": [
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ],
+            [
+              7.35525392425e-05,
+              7.35525392425e-05,
+              7.35525392425e-05
+            ]
+          ],
+          "steps": 14,
+          "stop_ha": 1.8374661087827494e-11,
+          "stress_gpa": [
+            [
+              -6.503662624900335,
+              -0.0,
+              0.0
+            ],
+            [
+              -0.0,
+              -6.50380972997882,
+              -0.0
+            ],
+            [
+              0.0,
+              -0.0,
+              -6.503662624900335
+            ]
+          ]
+        }
+      },
+      "sha256": "8f03718d2896f6ed9730f79a74698ba6820de18dd6233ae9d2b3560481b8f884",
+      "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+      "target_pressure_gpa": 0.1,
+      "volume_scale": 0.94,
+      "refused_pressure_pairs": [
+        {
+          "samples": [
+            {
+              "output_sha256": "0d7b319786bd85c5fc551b1faae56e27d4b8b010511ae8f27f1acaf428acd4e3",
+              "requested_stop_ha": 1.8374661087827495e-08,
+              "estimated_accuracy_ha": 1e-08,
+              "last_iteration": 10,
+              "pressure_gpa": 6.522786285103385,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            },
+            {
+              "output_sha256": "c9f3e7dccd898df858e488ce265530d9c12ec106e114bd88f76438ec05c30a93",
+              "requested_stop_ha": 1.8374661087827495e-09,
+              "estimated_accuracy_ha": 4.85e-10,
+              "last_iteration": 13,
+              "pressure_gpa": 6.500230173069018,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            }
+          ],
+          "pressure_change_gpa": 0.02255611203436736
+        },
+        {
+          "samples": [
+            {
+              "output_sha256": "c9f3e7dccd898df858e488ce265530d9c12ec106e114bd88f76438ec05c30a93",
+              "requested_stop_ha": 1.8374661087827495e-09,
+              "estimated_accuracy_ha": 4.85e-10,
+              "last_iteration": 13,
+              "pressure_gpa": 6.500230173069018,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            },
+            {
+              "output_sha256": "a048c865bd89e2f3318329094b5c571728a87c8a278519870ab92ad2df2545b7",
+              "requested_stop_ha": 1.8374661087827495e-10,
+              "estimated_accuracy_ha": 8e-12,
+              "last_iteration": 14,
+              "pressure_gpa": 6.5037116599264975,
+              "pressure_resolution_gpa": 7.35525392425e-05
+            }
+          ],
+          "pressure_change_gpa": 0.00348148685747951
+        }
+      ]
+    }
+  ],
+  "scope": "QE cutoff refresh on two public inputs",
+  "seed": 8450186237434823625,
+  "sto5_high_reference": {
+    "calibration_log_sha256": "108918931addf583494c0e365ad76aa0537172fa254eb2a9d276474845d0083c",
+    "cutoff_ha": 100.0,
+    "e1_ha": -157.533836195,
+    "e2_ha": -157.523056425,
+    "p_gpa": 6.602566272668416,
+    "path": "benchmarks/14_set_w/tuning/sto5.toml",
+    "pressure_reference": {
+      "budget_gpa": 0.0025000000000000005,
+      "coarse": {
+        "deck_sha256": "bf399fbe1a204bef6203d438ffde01bdb92b6f357e3b3b445052d7a8301f4562",
+        "energy_ha": -157.533836195,
+        "moments": [],
+        "output_sha256": "0a3f615f1b7a1454226e5b466b9217efa8c1638e6faf2bf7c466571a64e37bd3",
+        "resolution_gpa": [
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ],
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ],
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ]
+        ],
+        "steps": 12,
+        "stop_ha": 1e-09,
+        "stress_gpa": [
+          [
+            -6.601634607171344,
+            0.0,
+            -0.0
+          ],
+          [
+            0.0,
+            -6.601340397014375,
+            -0.0
+          ],
+          [
+            -0.0,
+            -0.0,
+            -6.601340397014375
+          ]
+        ]
+      },
+      "max_component_change_gpa": 0.0011768406278802601,
+      "policy": 1,
+      "pressure_change_gpa": 0.0011278056017189897,
+      "tight": {
+        "deck_sha256": "6a145cbc63258540e6417d8d5faf5f0aa8035e0fd14b7a6f67220c4ce599e57d",
+        "energy_ha": -157.5338362,
+        "moments": [],
+        "output_sha256": "9e8e68cce6a69c4d90de582118a4f0b34bec853c13605e55d95441145e561c8c",
+        "resolution_gpa": [
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ],
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ],
+          [
+            7.35525392425e-05,
+            7.35525392425e-05,
+            7.35525392425e-05
+          ]
+        ],
+        "steps": 13,
+        "stop_ha": 1e-10,
+        "stress_gpa": [
+          [
+            -6.60266434272074,
+            0.0,
+            -0.0
+          ],
+          [
+            0.0,
+            -6.602517237642255,
+            0.0
+          ],
+          [
+            -0.0,
+            0.0,
+            -6.602517237642255
+          ]
+        ]
+      }
+    },
+    "source_tuned_sha256": "f3b0cfb639f140a9e390947c3f7b3046fcc6c5450388f2d8bfb49ca15859b34a",
+    "volume_scale": 0.94
+  },
+  "timing": [
+    {
+      "accuracy": {
+        "basis": "borrowed from benchmarks/14_set_w/tuning/sto5.toml",
+        "e_abs_ha_per_atom": 8.602400000086163e-05,
+        "e_ha_per_atom": 2.404999997906998e-06,
+        "e_p_gpa": 0.09885461274191876,
+        "p_gpa": 6.5037116599264975,
+        "pressure_unmeasured": null,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1
+      },
+      "atoms": 39,
+      "code": "qe",
+      "cv_t_delta": 0.015561596190841149,
+      "delta_ha": 0.00014332235648505446,
+      "during": [
+        {
+          "quiet": {
+            "busy_cpu_s": 461.85999999940395,
+            "child_cpu_s": 461.21000000000004,
+            "harness_cpu_s": 0.009999999999999995,
+            "others_cpu_s": 0.6399999994039172,
+            "share": 0.00135183946968524,
+            "wall_s": 59.178624178
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 485.69999999925494,
+            "child_cpu_s": 485.26,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.429999999254951,
+            "share": 0.0008626483813239596,
+            "wall_s": 62.308121212
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 475.78000000026077,
+            "child_cpu_s": 475.4100000000003,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.3600000002604611,
+            "share": 0.0007372338824596328,
+            "wall_s": 61.038974338
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 473.0099999997765,
+            "child_cpu_s": 472.50999999999976,
+            "harness_cpu_s": 0.01999999999999999,
+            "others_cpu_s": 0.47999999977671903,
+            "share": 0.0009895936511684358,
+            "wall_s": 60.630946754
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 482.12999999988824,
+            "child_cpu_s": 481.4300000000003,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.6899999998879502,
+            "share": 0.0013957541417889022,
+            "wall_s": 61.794550633
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 467.3400000007823,
+            "child_cpu_s": 466.8299999999999,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.5000000007823837,
+            "share": 0.0010422774677336711,
+            "wall_s": 59.96483857
+          }
+        }
+      ],
+      "e_ref_ha": -1239.33819776,
+      "e_ref_shift_ha": -3.50000846083276e-08,
+      "e_ref_steps": [
+        16,
+        17
+      ],
+      "gamma": "real: K_POINTS gamma",
+      "input": "sto39_vo",
+      "load": [
+        {
+          "quiet": {
+            "load_avg": [
+              7.97,
+              3.75,
+              1.46
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.17,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.27,
+              4.6,
+              1.9
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 6.21,
+            "psi_some_share": 0.00016352433641574627
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.9,
+              5.41,
+              2.44
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.19,
+            "psi_some_share": 0.0015204720703761358
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.21,
+              6.0,
+              2.84
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 5.91,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.31,
+              6.58,
+              3.33
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.57,
+            "psi_some_share": 0.0018737695974953155
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.47,
+              7.01,
+              3.73
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.98,
+            "psi_some_share": 0.0
+          }
+        }
+      ],
+      "losses": [],
+      "median_peak_pss_bytes": 2420488192.0,
+      "median_peak_rss_bytes": 336130048.0,
+      "median_t_delta_s": 31.574966593,
+      "noisy": false,
+      "peak_pss_bytes": [
+        2420284416,
+        2413657088,
+        2420697088,
+        2420944896,
+        2420488192
+      ],
+      "peak_rss_bytes": [
+        336130048,
+        336031744,
+        336207872,
+        336191488,
+        336093184
+      ],
+      "range_t_delta_s": [
+        31.143707948,
+        32.472897153
+      ],
+      "rival": {
+        "busy_cores": 8,
+        "cutoff_ha": 40.0,
+        "datasets": {
+          "O.pbe-n-kjpaw_psl.0.1.UPF": "7c4b6ed541f83d0afdf5c1d3a8c611340f073f3e2b11e95b7963bb2ee26929aa",
+          "Sr_pbe_v1.uspp.F.UPF": "292f7f1da5cae4b18da817ab2e82943ad90e74f267a06a6172db8dbcb6edf0ce",
+          "ti_pbe_v1.4.uspp.F.UPF": "747afa52fa17dc061e9eff72bcea534e81ffa5a4a5d33af3eb8fc9f1b3aee580"
+        },
+        "fitted": [],
+        "layout": {
+          "args": [
+            "-nd",
+            "4"
+          ],
+          "input": [],
+          "ranks": 8,
+          "threads": 1
+        },
+        "mixing": [
+          "mixing_beta = 0.3"
+        ],
+        "mpiexec": [
+          "--bind-to",
+          "none"
+        ],
+        "stop_floor_ha": null,
+        "thread_env": {
+          "OMP_NUM_THREADS": "1",
+          "OPENBLAS_NUM_THREADS": "1"
+        }
+      },
+      "step_cap": 200,
+      "steps": [
+        19,
+        19,
+        19,
+        19,
+        19
+      ],
+      "t_delta_s": [
+        31.487171712,
+        32.472897153,
+        31.580581514,
+        31.143707948,
+        31.574966593
+      ],
+      "threads": 8,
+      "wall_s": [
+        62.294780244,
+        61.02255547,
+        60.614379733,
+        61.781552321,
+        59.950665941
+      ],
+      "warmup": {
+        "peak_pss_bytes": 2420305920,
+        "peak_rss_bytes": 335749120,
+        "steps": 19,
+        "t_delta_s": 31.099199212,
+        "wall_s": 59.165663488
+      }
+    },
+    {
+      "accuracy": {
+        "basis": "own",
+        "e_abs_ha_per_atom": 8.602400000086163e-05,
+        "e_ha_per_atom": 2.404999997906998e-06,
+        "e_p_gpa": 0.09885461274191876,
+        "p_gpa": 6.5037116599264975,
+        "pressure_unmeasured": null,
+        "target_energy_difference_ha_per_atom": 3.674932217565499e-05,
+        "target_pressure_gpa": 0.1
+      },
+      "atoms": 5,
+      "code": "qe",
+      "cv_t_delta": 0.05718903969630027,
+      "delta_ha": 1.8374661087827497e-05,
+      "during": [
+        {
+          "quiet": {
+            "busy_cpu_s": 88.33999999985099,
+            "child_cpu_s": 88.29999999999995,
+            "harness_cpu_s": 0.009999999999999995,
+            "others_cpu_s": 0.029999999851033868,
+            "share": 0.00030672995069030664,
+            "wall_s": 12.225737894
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 88.45999999996275,
+            "child_cpu_s": 88.40000000000009,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.04999999996265614,
+            "share": 0.000510765008011548,
+            "wall_s": 12.236546939
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 83.12000000011176,
+            "child_cpu_s": 83.10999999999967,
+            "harness_cpu_s": 0.009999999999999981,
+            "others_cpu_s": 1.120861459202871e-10,
+            "share": 1.2114728790672016e-12,
+            "wall_s": 11.565069661999999
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 93.50999999977648,
+            "child_cpu_s": 93.45000000000027,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.049999999776209725,
+            "share": 0.00048579113543589943,
+            "wall_s": 12.865611404
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 83.1000000005588,
+            "child_cpu_s": 83.06999999999971,
+            "harness_cpu_s": 0.01999999999999999,
+            "others_cpu_s": 0.010000000559084593,
+            "share": 0.00010811247699679595,
+            "wall_s": 11.562033399
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 80.35999999940395,
+            "child_cpu_s": 80.32999999999993,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.019999999404026303,
+            "share": 0.00022348419994718072,
+            "wall_s": 11.186472807
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 87.52999999932945,
+            "child_cpu_s": 87.43000000000029,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.0899999993291567,
+            "share": 0.0009287728456844247,
+            "wall_s": 12.112757138
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 76.86000000033528,
+            "child_cpu_s": 76.81999999999971,
+            "harness_cpu_s": 0.019999999999999962,
+            "others_cpu_s": 0.020000000335567203,
+            "share": 0.00023165950436889287,
+            "wall_s": 10.791700728
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 88.37999999988824,
+            "child_cpu_s": 88.27999999999975,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.08999999988849594,
+            "share": 0.0009221031576955633,
+            "wall_s": 12.200370308
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 80.4199999999255,
+            "child_cpu_s": 80.39000000000033,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.019999999925166767,
+            "share": 0.000222754383176381,
+            "wall_s": 11.223123671
+          }
+        },
+        {
+          "quiet": {
+            "busy_cpu_s": 88.48000000044703,
+            "child_cpu_s": 88.40999999999985,
+            "harness_cpu_s": 0.010000000000000009,
+            "others_cpu_s": 0.060000000447180346,
+            "share": 0.0006133468509377088,
+            "wall_s": 12.227991461
+          }
+        }
+      ],
+      "e_ref_ha": -157.533406075,
+      "e_ref_shift_ha": -1.0000007932831068e-08,
+      "e_ref_steps": [
+        10,
+        13
+      ],
+      "input": "sto5",
+      "load": [
+        {
+          "quiet": {
+            "load_avg": [
+              7.86,
+              3.51,
+              1.35
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.69,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.22,
+              5.27,
+              2.31
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 4.98,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.78,
+              5.31,
+              2.37
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 4.16,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.36,
+              6.44,
+              3.2
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 6.29,
+            "psi_some_share": 0.0006216894723504231
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.36,
+              6.54,
+              3.28
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 4.43,
+            "psi_some_share": 0.0009324748406554038
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.37,
+              6.94,
+              3.67
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 6.37,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              8.17,
+              7.16,
+              3.99
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 6.15,
+            "psi_some_share": 0.001443082504122647
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.66,
+              7.08,
+              4.02
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 4.1,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.71,
+              7.12,
+              4.06
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.25,
+            "psi_some_share": 0.0002097480401667497
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.85,
+              7.18,
+              4.13
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.67,
+            "psi_some_share": 0.0
+          }
+        },
+        {
+          "quiet": {
+            "load_avg": [
+              7.96,
+              7.22,
+              4.17
+            ],
+            "others_runnable": 0,
+            "psi_some_avg10": 3.54,
+            "psi_some_share": 0.0013618485190053388
+          }
+        }
+      ],
+      "losses": [],
+      "median_peak_pss_bytes": 681742336.0,
+      "median_peak_rss_bytes": 119080960.0,
+      "median_t_delta_s": 6.704563128,
+      "noisy": false,
+      "peak_pss_bytes": [
+        658862080,
+        691950592,
+        692760576,
+        660147200,
+        691801088,
+        683298816,
+        686365696,
+        674976768,
+        669324288,
+        680185856
+      ],
+      "peak_rss_bytes": [
+        118439936,
+        119566336,
+        119410688,
+        119279616,
+        118685696,
+        118890496,
+        118702080,
+        119070720,
+        119283712,
+        119091200
+      ],
+      "range_t_delta_s": [
+        6.313557928,
+        7.428192027
+      ],
+      "rival": {
+        "busy_cores": 8,
+        "cutoff_ha": 40.0,
+        "datasets": {
+          "O.pbe-n-kjpaw_psl.0.1.UPF": "7c4b6ed541f83d0afdf5c1d3a8c611340f073f3e2b11e95b7963bb2ee26929aa",
+          "Sr_pbe_v1.uspp.F.UPF": "292f7f1da5cae4b18da817ab2e82943ad90e74f267a06a6172db8dbcb6edf0ce",
+          "ti_pbe_v1.4.uspp.F.UPF": "747afa52fa17dc061e9eff72bcea534e81ffa5a4a5d33af3eb8fc9f1b3aee580"
+        },
+        "fitted": [],
+        "layout": {
+          "args": [
+            "-nd",
+            "4"
+          ],
+          "input": [],
+          "ranks": 8,
+          "threads": 1
+        },
+        "mixing": [
+          "mixing_beta = 0.3"
+        ],
+        "mpiexec": [
+          "--bind-to",
+          "none"
+        ],
+        "stop_floor_ha": null,
+        "thread_env": {
+          "OMP_NUM_THREADS": "1",
+          "OPENBLAS_NUM_THREADS": "1"
+        }
+      },
+      "step_cap": 200,
+      "steps": [
+        13,
+        13,
+        13,
+        13,
+        13,
+        13,
+        13,
+        13,
+        13,
+        13
+      ],
+      "t_delta_s": [
+        6.667676729,
+        6.395262406,
+        7.428192027,
+        6.690787128,
+        6.718339128,
+        7.188271216,
+        6.313557928,
+        7.20431875,
+        6.345251754,
+        6.870327525
+      ],
+      "threads": 8,
+      "wall_s": [
+        12.218779727,
+        11.551282715,
+        12.851929446,
+        11.547763151,
+        11.171075998,
+        12.09759241,
+        10.77865538,
+        12.188075135,
+        11.209254885,
+        12.211346657
+      ],
+      "warmup": {
+        "peak_pss_bytes": 687724544,
+        "peak_rss_bytes": 118984704,
+        "steps": 13,
+        "t_delta_s": 7.669288168,
+        "wall_s": 12.212207866
+      }
+    }
+  ],
+  "sources": {
+    "results_sha256": "02fa16e24f491053c6c36f956ad1f86dadfed554d70cbedbae260f2dce48cf76",
+    "log_sha256": "228c24e24e58734c4a2c10f2a91e5a0e28746caa184b7c4b0d30dbe996348a23",
+    "high_reference": {
+      "job": 208,
+      "commit": "ff93cf552fa64cce432efca0037cf3189eb9b134",
+      "path": "benchmarks/14_set_w/tuning/sto5.toml",
+      "cutoff_ha": 100,
+      "sha256": "d4f462386d897830e6aacb9fd176217222f93f7c858599ca41442fe845cdf198"
+    },
+    "previous_sto39_vo_timing": {
+      "commit": "ce480f1f8c3846a1e447229479016c14015c875c",
+      "source_record_sha256": "ed3b072e0e7a374d45308892857d531f5527fa4a19bbfcc7744d737655ccce92",
+      "pilot": true,
+      "cutoff_ha": 45.0,
+      "warmup": {
+        "peak_pss_bytes": 2539310080,
+        "peak_rss_bytes": 350920704,
+        "steps": 19,
+        "t_delta_s": 29.425056756,
+        "wall_s": 55.446955112
+      },
+      "t_delta_s": [
+        28.850802757
+      ],
+      "wall_s": [
+        54.646860524
+      ],
+      "steps": [
+        19
+      ]
+    },
+    "sto39_vo_fft_grids": [
+      {
+        "cutoff_ha": 45,
+        "job": 206,
+        "output_sha256": "9d87286b6d2a61775129f756167a9ff49a0182cb9919a8197f408cef0b435276",
+        "dense": [
+          128,
+          128,
+          128
+        ],
+        "smooth": [
+          90,
+          90,
+          90
+        ]
+      },
+      {
+        "cutoff_ha": 40,
+        "job": 216,
+        "output_sha256": "d27ca61017a5ea858a9b6131a064d8cfb8e9cca1423f007281417238ea75e667",
+        "dense": [
+          120,
+          120,
+          120
+        ],
+        "smooth": [
+          90,
+          90,
+          90
+        ]
+      }
+    ]
+  }
+}

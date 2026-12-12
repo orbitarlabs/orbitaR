@@ -1,0 +1,3 @@
+sha256 = "9010e4a91919206c99d616a5951477fe0602409bf56afc837bac860aa858230d"
+reviewer = "claude-review-80-767c3ae"
+reason = "Certify the ABINIT and QE pressure references and record all 23 bounds in cases 11, 12 and public set W. Freeze QE Sr and Ti at 40 Ha under the existing tolerances, and preserve both calibrations and the public sto39_vo and sto5 timing and accuracy results."
