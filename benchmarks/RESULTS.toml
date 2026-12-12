@@ -1436,3 +1436,51 @@ limit = 0e0
 measured = 0e0
 ratio = 0e0
 headline = true
+
+[[case]]
+number = 24
+id = "24_work_profile"
+what = "work profile counts vs identities"
+unit = "operations"
+tier = "push"
+run = "push"
+outcome = "pass"
+commit = "d6a16401f483976f3ead39b6cf3ab8415ed811bc"
+engine_sha256 = "932ee89262e1ba7ff2ee59754f4c4f433189fac0625b7aaa87d5115df2a0c6d6"
+record_sha256 = "a43f9b93c93fbe7e8599c15c208b872d805a4acadbf215dc95726cb940437c67"
+
+[[case.metric]]
+name = "coarse_forward_gap"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "coarse_inverse_gap"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "potential_build_gap"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "rayleigh_ritz_solve_gap"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+
+[[case.metric]]
+name = "s_minus_h_columns"
+bound = "max"
+limit = 0e0
+measured = 0e0
+ratio = 0e0
+headline = true
