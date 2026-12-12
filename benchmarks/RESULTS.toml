@@ -1445,9 +1445,9 @@ unit = "operations"
 tier = "push"
 run = "push"
 outcome = "pass"
-commit = "f54cda8f4bf71f73ad56ee5b44430edffb4ad6db"
-engine_sha256 = "932ee89262e1ba7ff2ee59754f4c4f433189fac0625b7aaa87d5115df2a0c6d6"
-record_sha256 = "9bb47fb9e58101107a3d1c7d51df9193280c268c1be6cff98775568002c35727"
+commit = "412477f71fccae6751da6175304dc50867dd4cca"
+engine_sha256 = "6cad44f1784762813fe88ebfe2fb6ea48538c60bfcdf1e98d2efb7a147c5dc15"
+record_sha256 = "ff0ac273883b6328d9c3b596c38be52aa64e220bdb00e18a74c3925c5ad9e48c"
 
 [[case.metric]]
 name = "coarse_forward_gap"
@@ -1464,7 +1464,7 @@ measured = 0e0
 ratio = 0e0
 
 [[case.metric]]
-name = "potential_build_gap"
+name = "density_evaluation_gap"
 bound = "max"
 limit = 0e0
 measured = 0e0
