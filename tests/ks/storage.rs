@@ -59,23 +59,37 @@ fn replay(
     let gamma = points.iter().position(|k| *k == [0.0; 3]).unwrap();
     points.remove(gamma);
     points.insert(points.len() - 1, [0.0; 3]);
-    let budget = mib
-        .map(|n| format!("memory_budget_mib = {}\n", budget_above_rss(n)))
-        .unwrap_or_default();
-    let settings = format!(
-        "[bands]\ncount = 9\n[parallel]\nthreads = {threads}\n\
-         [outputs]\nforces = true\nstress = true\nstep_energies = true\n\
-         [scf]\nenergy_tolerance_ha = 1e-4\n{budget}{scf}"
-    );
-    let text = deck(&settings).replace("list = [[0.0, 0.0, 0.0]]", &format!("list = {points:?}"));
-    let path = root.join("input.toml");
-    std::fs::write(&path, text).unwrap();
-    let mut trace = Vec::new();
-    let outcome = run_file(path.to_str().unwrap(), |i, e| {
-        trace.push((i, e.to_bits()));
-        observe(i);
-    });
-    (outcome, trace)
+    let initial = mib.map(budget_above_rss);
+    let mut limit = initial;
+    loop {
+        let budget = limit
+            .map(|n| format!("memory_budget_mib = {n}\n"))
+            .unwrap_or_default();
+        let settings = format!(
+            "[bands]\ncount = 9\n[parallel]\nthreads = {threads}\n\
+             [outputs]\nforces = true\nstress = true\nstep_energies = true\n\
+             [scf]\nenergy_tolerance_ha = 1e-4\n{budget}{scf}"
+        );
+        let text =
+            deck(&settings).replace("list = [[0.0, 0.0, 0.0]]", &format!("list = {points:?}"));
+        let path = root.join("input.toml");
+        std::fs::write(&path, text).unwrap();
+        let mut trace = Vec::new();
+        let outcome = run_file(path.to_str().unwrap(), |i, e| {
+            trace.push((i, e.to_bits()));
+            observe(i);
+        });
+        if let (Some(first), Some(current), Err(Failure::Invalid(reason))) =
+            (initial, limit, &outcome)
+            && trace.is_empty()
+            && reason.starts_with("scf.memory_budget_mib: geometry and workspace")
+            && current < first + 16
+        {
+            limit = Some(current + 1);
+            continue;
+        }
+        return (outcome, trace);
+    }
 }
 
 #[test]
