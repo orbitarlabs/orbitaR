@@ -108,9 +108,9 @@ max_iterations = 100                       # default 100
 # options: "linear" | "pulay" | "broyden"
 mixer = "pulay"                            # default "pulay"; the others exit 3
 
-[checkpoint]
-directory = "ckpt"                         # left out: no saves; set: rerun the same input to resume, same bits
-every_seconds = 1800                       # default 1800; 0 = after every SCF step
+[checkpoint]                               # left out: no checkpoints; an SCF calculation only
+directory = "ckpt"                         # required here; rerun the input to resume from a matching checkpoint
+every_seconds = 1800                       # default 1800; 0: a checkpoint after each unconverged SCF step
 
 [outputs]
 forces = true                              # default false; adds forces_ha_bohr
