@@ -1,3 +1,3 @@
-sha256 = "5d2e3dbab1ccb3cafaf5600e39ddb5aa447b33c7bfa94f794313c326975c3618"
+sha256 = "3c3330086374f940616e80caf0f9205adc722438d44b6aaa6360a6189d2562fd"
 reviewer = "PENDING"
-reason = "Pin the 100 MiB Si calculation for the binding RSS and spill check."
+reason = "Pin the 92 MiB Si calculation for the binding RSS and spill check."

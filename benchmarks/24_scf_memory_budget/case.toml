@@ -12,7 +12,7 @@ rss_fraction_of_budget_max = 1.0
 
 [why]
 tier = "The complete ordinary, budgeted and rotated Si calculations share the pull-request tier time budget."
-inputs = "A displaced Si pair with 20 bands and a full 16³ mesh retains enough wavefunctions to exceed the limited deck's process budget. The small 4³ calibration input is separate in reproduce/si-calibration.toml."
+inputs = "A displaced Si pair with 35 bands and a full 11³ mesh retains enough wavefunctions to exceed the limited deck's process budget. The small 4³ calibration input is separate in reproduce/si-calibration.toml."
 outcome_mismatch_max = "The full converged output and every step energy must agree exactly across the two runs."
 unbudgeted_bytes_over_budget_min = "The reference child's measured peak must exceed the declared budget by at least one byte."
 spilled_bytes_min = "The limited child reports the actual file length when it closes the scratch descriptor. At least one byte must have gone to disk."
