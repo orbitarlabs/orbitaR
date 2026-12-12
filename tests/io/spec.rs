@@ -47,13 +47,12 @@ fn defaults(schema: &str) -> Vec<(&str, &str, &str)> {
         .collect()
 }
 
-fn without(schema: &str, key: &str) -> String {
+fn without(schema: &str, start: &str) -> String {
     let mut skipping = false;
     let kept: Vec<&str> = schema
         .lines()
         .filter(|line| {
-            skipping =
-                line.starts_with(&format!("{key} = ")) || (skipping && line.starts_with(' '));
+            skipping = line.starts_with(start) || (skipping && line.starts_with(' '));
             !skipping
         })
         .collect();
@@ -64,7 +63,7 @@ fn without(schema: &str, key: &str) -> String {
 fn every_stated_default_equals_leaving_the_key_out() {
     let schema = readme_block("Input schema");
     let found = defaults(&schema);
-    assert_eq!(found.len(), 14, "{found:?}");
+    assert_eq!(found.len(), 15, "{found:?}");
     for (line, key, default) in found {
         let (stated, left_out) = if key == "species" {
             (
@@ -74,7 +73,7 @@ fn every_stated_default_equals_leaving_the_key_out() {
         } else {
             (
                 schema.replace(line, &format!("{key} = {default}")),
-                without(&schema, key),
+                without(&schema, line),
             )
         };
         assert_eq!(draft(&stated).unwrap(), draft(&left_out).unwrap(), "{key}");
@@ -93,7 +92,7 @@ fn every_listed_option_is_accepted_and_no_other() {
         let key = pair[1].split(" = ").next().unwrap();
         for option in options.split(" | ") {
             let base = if option == "\"fixed\"" {
-                without(&without(&schema, "width_ha"), "moments")
+                without(&without(&schema, "width_ha = "), "moments = ")
             } else {
                 schema.clone()
             };
@@ -136,7 +135,7 @@ fn an_unknown_table_or_key_is_rejected() {
 
 #[test]
 fn left_out_threads_mean_every_core() {
-    let schema = without(&readme_block("Input schema"), "threads");
+    let schema = without(&readme_block("Input schema"), "threads = ");
     let cores = std::thread::available_parallelism().unwrap();
     assert_eq!(read_spec(&schema).unwrap().threads(), cores);
 }
