@@ -100,7 +100,10 @@ fn synthetic_draft() -> DatasetDraft {
 }
 
 fn synthetic_meta_draft() -> DatasetDraft {
-    let mut d = synthetic_draft();
+    with_core_kinetic(synthetic_draft())
+}
+
+fn with_core_kinetic(mut d: DatasetDraft) -> DatasetDraft {
     let r = d.grid.radii().to_vec();
     let c = 0.3 * (3.0 * std::f64::consts::PI.powi(2)).powf(2.0 / 3.0);
     let above = |n: &[f64], alpha: f64| -> Vec<f64> {
