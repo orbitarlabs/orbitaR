@@ -1,3 +1,3 @@
-sha256 = "71534305111086839f84b489cae25a173ff379be98370406d82c61d795f56ede"
-reviewer = "fable-review-85-aff85db"
-reason = "Restate the block_rows exclusions' reason: row blocks keep the whole product's bits because accumulate's inner sizes stay below 512, where faer's kernels split the inner sum."
+sha256 = "4ec43d1c8b1972150d405106822d0549f17b5595779c0564f0365583e3641ac1"
+reviewer = "PENDING"
+reason = "Name gemm-common cache.rs:566 beside gemm.rs:352 as the source of the one inner pass for the 256-row blocks in the block_rows exclusions' reason."
