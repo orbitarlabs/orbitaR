@@ -7,6 +7,7 @@ const SI2_VALENCE_ELECTRONS: u64 = 2 * 4;
 const DENSITY_SPECTRA_PER_STEP: u64 = 1;
 const FIRST_ORDER_SYNTHESES_PER_STEP: u64 = 1;
 const COARSE_POTENTIAL_TRANSFERS_PER_BUILD: u64 = 1;
+const DENSITIES_PER_STEP_WITHOUT_SMEARING: u64 = 1;
 
 pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
     let output = evidence.output("input")?;
@@ -43,7 +44,10 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
                 n(&["rayleigh_ritz", "solves"])?,
                 n(&["eigensolver_iterations"])? + starts,
             ),
-            (n(&["potential_builds"])?, builds),
+            (
+                n(&["density_evaluations"])?,
+                DENSITIES_PER_STEP_WITHOUT_SMEARING,
+            ),
         ];
         for (gap, (measured, derived)) in gaps.iter_mut().zip(identities) {
             *gap = (*gap).max(measured.abs_diff(derived));
@@ -54,7 +58,7 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
         "coarse_forward_gap",
         "coarse_inverse_gap",
         "rayleigh_ritz_solve_gap",
-        "potential_build_gap",
+        "density_evaluation_gap",
     ];
     Ok(names
         .into_iter()

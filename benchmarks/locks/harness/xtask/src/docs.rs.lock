@@ -1,3 +1,3 @@
-sha256 = "58407373745a8a896dc059aefd201019abf393a791a8aab8a335c620ff41f6d8"
+sha256 = "db638addd78842c50f0a0d803b33b8098cc2139e260dfbbf34099e1de238a61f"
 reviewer = "PENDING"
-reason = "The README line cap rises from 130 to 132: one line for the profile output key, one reserved for the memory_budget_mib line of PR 81. The harness reads the profile table for case 24 and leaves it out of the rotation comparison, like scf_steps. Case 24 checks the work profile counts against exact identities."
+reason = "The README line cap rises from 130 to 131 for the profile schema line; whichever of PR 81 and PR 83 merges second raises it again on its rebase."

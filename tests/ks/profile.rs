@@ -209,3 +209,110 @@ fn without_the_profile_key_the_outcome_has_no_profile() {
     assert!(outcome.profile().is_none());
     assert!(!to_json(&outcome).contains("profile"));
 }
+
+const FIRST_EIGENSOLVER_TOLERANCE: f64 = 2.5e-2;
+const TOLERANCE_PER_DENSITY_RESIDUAL: f64 = 0.02;
+const TOLERANCE_BOUNDS: [f64; 2] = [1e-13, 5e-3];
+const DENSITY_STOP_PER_ENERGY_TOLERANCE: f64 = 1e-2;
+const ENERGY_TOLERANCE_HA: f64 = 1e-9;
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().unwrap()
+}
+
+#[test]
+fn the_eigensolver_tolerance_starts_loose_then_follows_the_smallest_density_residual() {
+    let outcome = dense();
+    let steps = steps(&outcome);
+    assert_eq!(
+        number(&steps[0]["eigensolver_tolerance"]),
+        FIRST_EIGENSOLVER_TOLERANCE
+    );
+    let mut smallest = f64::INFINITY;
+    for pair in steps.windows(2) {
+        smallest = smallest.min(number(&pair[0]["density_residual"]));
+        let [low, high] = TOLERANCE_BOUNDS;
+        let expected = (TOLERANCE_PER_DENSITY_RESIDUAL * smallest).clamp(low, high);
+        assert_eq!(number(&pair[1]["eigensolver_tolerance"]), expected);
+    }
+}
+
+#[test]
+fn only_the_last_density_residual_is_below_the_density_stop() {
+    let outcome = dense();
+    let residuals: Vec<f64> = steps(&outcome)
+        .iter()
+        .map(|s| number(&s["density_residual"]))
+        .collect();
+    let stop = ENERGY_TOLERANCE_HA * DENSITY_STOP_PER_ENERGY_TOLERANCE;
+    let (last, before) = residuals.split_last().unwrap();
+    assert!(*last < stop);
+    assert!(before.iter().all(|&r| r >= stop));
+}
+
+const OCCUPIED_BANDS_PER_KPOINT: u64 = 2;
+const FIRST_ORDER_SYNTHESES_PER_STEP: u64 = 1;
+const COARSE_POTENTIAL_TRANSFERS_PER_BUILD: u64 = 1;
+
+#[test]
+fn a_mixed_dense_step_transforms_inverse_per_h_column_occupied_band_first_order_term_and_potential()
+{
+    let expected = H_COLUMNS_PER_DENSE_STEP
+        + 2 * OCCUPIED_BANDS_PER_KPOINT
+        + FIRST_ORDER_SYNTHESES_PER_STEP
+        + COARSE_POTENTIAL_TRANSFERS_PER_BUILD;
+    let outcome = dense();
+    let (last, mixed) = steps(&outcome).split_last().unwrap();
+    for step in mixed {
+        assert_eq!(count(&step["ffts"]["coarse"]["inverse"]), expected);
+    }
+    assert_eq!(
+        count(&last["ffts"]["coarse"]["inverse"]),
+        expected + COARSE_POTENTIAL_TRANSFERS_PER_BUILD
+    );
+}
+
+#[test]
+fn the_first_lobpcg_step_adds_one_start_rayleigh_ritz_solve_per_kpoint() {
+    let outcome = json("", "");
+    for (i, step) in steps(&outcome).iter().enumerate() {
+        let starts = if i == 0 { PLANE_WAVES.len() as u64 } else { 0 };
+        assert_eq!(
+            count(&step["rayleigh_ritz"]["solves"]),
+            count(&step["eigensolver_iterations"]) + starts
+        );
+    }
+}
+
+#[test]
+fn an_ldos_step_evaluates_the_output_and_the_thermal_density() {
+    let (mut draft, dataset) = super::scf::long_gapped_cell(0.001);
+    draft.cell =
+        orbitar::model::Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 32.0]])
+            .unwrap();
+    draft.bands = Some(16);
+    draft.profile = true;
+    let spec = orbitar::model::Spec::try_from(draft).unwrap();
+    let outcome = run(&spec, |_| Ok(dataset.clone()), |_, _| {}).unwrap();
+    let outcome: Value = serde_json::from_str(&to_json(&outcome)).unwrap();
+    let ldos: Vec<&Value> = (steps(&outcome).iter())
+        .filter(|s| s["preconditioner"] == "ldos")
+        .collect();
+    assert!(!ldos.is_empty());
+    for step in ldos {
+        assert_eq!(count(&step["density_evaluations"]), 2);
+    }
+}
+
+#[test]
+fn a_kerker_step_evaluates_only_the_output_density() {
+    for step in steps(&dense()) {
+        assert_eq!(count(&step["density_evaluations"]), 1);
+    }
+}
+
+#[test]
+fn every_profile_reports_its_file_reading_seconds_even_without_a_file() {
+    let outcome = dense();
+    assert_eq!(number(&outcome["profile"]["seconds"]["io"]), 0.0);
+}

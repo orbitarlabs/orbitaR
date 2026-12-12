@@ -86,14 +86,14 @@ impl<'a> Hamiltonian<'a> {
         })
     }
 
-    pub(super) fn timing(self, on: bool) -> Self {
+    pub fn timing(self, on: bool) -> Self {
         Self {
             nonlocal_h_nanos: on.then(AtomicU64::default),
             ..self
         }
     }
 
-    pub(super) fn nonlocal_h_time(&self) -> Duration {
+    pub fn nonlocal_h_time(&self) -> Duration {
         (self.nonlocal_h_nanos.as_ref()).map_or(Duration::ZERO, |n| {
             Duration::from_nanos(n.load(Ordering::Relaxed))
         })

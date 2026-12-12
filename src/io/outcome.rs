@@ -104,6 +104,7 @@ fn profile(p: &Profile) -> Value {
         "finish": counts(&p.finish, None),
         "total": counts(&p.total(), Some((p.coarse_grid, p.fine_grid))),
         "seconds": {
+            "io": 0.0,
             "setup": s.setup.as_secs_f64(),
             "potential": s.potential.as_secs_f64(),
             "bands": s.bands.as_secs_f64(),

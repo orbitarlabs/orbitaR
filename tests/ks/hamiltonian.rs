@@ -622,3 +622,24 @@ fn the_v_tau_term_is_the_integral_of_v_tau_times_the_band_tau_across_the_two_gri
         );
     }
 }
+
+#[test]
+fn a_timed_hamiltonian_reports_the_seconds_of_its_projector_work_and_an_untimed_one_none() {
+    let (cell, k) = (cell(), [0.25, -0.1, 0.4]);
+    let basis = Basis::sphere(&cell, k, 3.0);
+    let grid = Grid::coarse(&cell, 3.0);
+    let mut r = stream(3);
+    let potential: Vec<f64> = (0..grid.points().len()).map(|_| r()).collect();
+    let atoms = two_atoms(&basis, &mut r);
+    let x = Mat::from_fn(basis.millers().len(), 2, |_, _| c64::new(r(), r()));
+    let potential = plain(&potential);
+    let at = |on: bool| {
+        let h = Hamiltonian::assembled(&basis, &grid, &potential, &borrowed(&atoms))
+            .unwrap()
+            .timing(on);
+        h.h(x.as_ref());
+        h.nonlocal_h_time()
+    };
+    assert!(!at(true).is_zero());
+    assert!(at(false).is_zero());
+}

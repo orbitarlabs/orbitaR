@@ -656,3 +656,54 @@ fn random_takes_one_draw_per_real_entry_and_two_per_complex_one() {
         );
     }
 }
+
+#[test]
+fn a_tallied_solve_that_locks_nothing_searches_two_then_three_blocks_of_its_bands() {
+    let (bands, t) = (12, toy::<f64>(240, 1));
+    let mut work = Workspace::tallied();
+    let _ = solve_in(
+        &t,
+        random_block::<f64>(240, bands, 2),
+        bands,
+        0.0,
+        2,
+        &mut work,
+    );
+    let tally = work.take_work().unwrap();
+    let (two, three) = (2 * bands as u64, 3 * bands as u64);
+    let ritz = tally.rayleigh_ritz;
+    assert_eq!(tally.iterations, 2);
+    assert_eq!(
+        (
+            ritz.solves(),
+            ritz.dimension_max(),
+            ritz.dimension_cubed_sum()
+        ),
+        (2, three, two.pow(3) + three.pow(3))
+    );
+}
+
+#[test]
+fn a_tallied_solve_times_its_gram_eigensolve_orthonormalization_and_rotation() {
+    let t = toy::<f64>(240, 1);
+    let mut work = Workspace::tallied();
+    let _ = solve_in(&t, random_block::<f64>(240, 12, 2), 12, 0.0, 2, &mut work);
+    let tally = work.take_work().unwrap();
+    for (name, spent) in [
+        ("gram", tally.gram),
+        ("eigensolve", tally.eigensolve),
+        ("orthonormalization", tally.orthonormalization),
+        ("rotation", tally.rotation),
+        ("residual_preconditioner", tally.residual_preconditioner),
+    ] {
+        assert!(!spent.is_zero(), "{name}");
+    }
+}
+
+#[test]
+fn an_untallied_workspace_keeps_no_work_record() {
+    let t = toy::<f64>(240, 1);
+    let mut work = Workspace::default();
+    let _ = solve_in(&t, random_block::<f64>(240, 12, 2), 12, 0.0, 2, &mut work);
+    assert_eq!(work.take_work(), None);
+}

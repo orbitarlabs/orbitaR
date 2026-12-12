@@ -151,6 +151,10 @@ impl TryFrom<Draft> for Spec {
                 "checkpoint: requires an SCF calculation",
             )?;
         }
+        rule(
+            !draft.profile || !draft.atoms.is_empty(),
+            "outputs.profile: an input without atoms runs no SCF; remove profile",
+        )?;
         let sites: Vec<[f64; 3]> = draft.atoms.iter().map(|&(_, at)| at).collect();
         rule(
             distinct(&sites),

@@ -233,12 +233,6 @@ pub fn read_spec(text: &str) -> Result<Spec, String> {
     draft.discretization = outputs.discretization.unwrap_or(draft.discretization);
     draft.profile = outputs.profile.unwrap_or(draft.profile);
     draft.probe = input.probe.map(probe).transpose()?;
-    if draft.profile && (draft.atoms.is_empty() || draft.probe.is_some()) {
-        return Err(
-            "outputs.profile: an input without atoms or with a probe runs no SCF; remove profile"
-                .to_owned(),
-        );
-    }
     if let (Some(Probe::Xc { tau: None, .. }), Some(functional)) = (&draft.probe, draft.functional)
         && functional.rung() == Rung::MetaGga
     {

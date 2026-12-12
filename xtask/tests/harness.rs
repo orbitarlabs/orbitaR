@@ -1922,3 +1922,33 @@ fn the_benchmarks_entry_fails_each_trial_of_an_uncontained_claim_and_runs_a_push
     assert!(passed, "{text}");
     assert!(text.contains("12_memory_scaling"), "{text}");
 }
+
+const PROFILED: &str = "printf '{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"profile\": {\"steps\": [%s]}}' $$";
+
+#[test]
+fn a_profile_that_differs_between_runs_stays_out_of_the_rotation() {
+    let (outcome, _) = run_case("harness-profile", CASE, INPUT, PROFILED, honest);
+    assert!(matches!(outcome, Outcome::Pass), "{outcome:?}");
+}
+
+#[test]
+fn a_measure_reads_the_profile_table_and_names_its_switch_when_it_is_missing() {
+    fn steps(evidence: &Evidence) -> Result<Metrics, String> {
+        let output = evidence.output("input")?;
+        let first = output.profile()?["steps"][0]
+            .as_f64()
+            .ok_or("no first step")?;
+        honest(evidence).map(|mut m| {
+            m.insert("error".to_owned(), m["error"] + (first - 1.0).abs());
+            m
+        })
+    }
+    let one_step = PROFILED.replace("%s]}}' $$", "1]}}'");
+    let (profiled, _) = run_case("harness-profile-read", CASE, INPUT, &one_step, steps);
+    assert!(matches!(profiled, Outcome::Pass), "{profiled:?}");
+    let (missing, _) = run_case("harness-profile-missing", CASE, INPUT, GOOD, steps);
+    assert!(
+        matches!(&missing, Outcome::Fail(why) if why.contains("set [outputs] profile = true")),
+        "{missing:?}"
+    );
+}

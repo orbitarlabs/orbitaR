@@ -1,7 +1,7 @@
 use super::crystal::{Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
-use super::profile::{Counts, Preconditioner, Profile, Seconds, StepProfile};
+use super::profile::{Counts, Mark, Preconditioner, Profile, Seconds, StepProfile};
 use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
 use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
@@ -204,7 +204,7 @@ pub(super) fn ground_state(
     let mut profile = Profile {
         coarse_grid,
         fine_grid,
-        setup: Counts::of_transforms([[0; 2]; 2], crystal.transforms()),
+        setup: Counts::between(Mark::default(), crystal.mark()),
         steps: Vec::new(),
         finish: Counts::default(),
         seconds: Seconds {
@@ -341,12 +341,11 @@ impl ScfProblem<'_> {
         let crystal = self.crystal;
         let pool = &self.pool;
         let draft = self.draft;
-        let transforms_before = crystal.transforms();
+        let before = crystal.mark();
         let used_tolerance = tolerance;
         let seconds = &mut profile.seconds;
         let mut counts = Counts {
             potential_builds: 1,
-            density_evaluations: 1,
             ..Counts::default()
         };
         let field = timed(Some(&mut seconds.potential), || {
@@ -422,7 +421,7 @@ impl ScfProblem<'_> {
         let mut record = |counts: Counts, preconditioner| {
             if let Some(free_energy_ha) = free_ha.filter(|_| draft.profile) {
                 let mut counts = counts;
-                counts += Counts::of_transforms(transforms_before, crystal.transforms());
+                counts += Counts::between(before, crystal.mark());
                 profile.steps.push(StepProfile {
                     step,
                     since_solver_entry,
@@ -451,7 +450,7 @@ impl ScfProblem<'_> {
                 )));
             }
             record(counts, None);
-            let finish_from = crystal.transforms();
+            let finish_from = crystal.mark();
             let seconds = &mut profile.seconds;
             let held = |spin: &[Vec<f64>]| -> f64 {
                 (spin.iter().zip(self.weights))
@@ -472,9 +471,10 @@ impl ScfProblem<'_> {
                     .then(|| on(pool.as_ref(), || crystal.stress(&output, &bands, &counted)))
                     .transpose()
             })?;
+            let diagnosis = diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output)));
             profile.finish = Counts {
                 potential_builds: u64::from(draft.forces) + u64::from(draft.stress),
-                ..Counts::of_transforms(finish_from, crystal.transforms())
+                ..Counts::between(finish_from, crystal.mark())
             };
             let ground = Ground {
                 kpoints: crystal.kpoints.clone(),
@@ -493,7 +493,7 @@ impl ScfProblem<'_> {
                 },
                 ldos_fallback_steps,
                 resumed_at_step: None,
-                diagnosis: diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output))),
+                diagnosis,
                 discretization: draft.discretization.then(|| crystal.discretization()),
                 profile: None,
             };
@@ -528,7 +528,6 @@ impl ScfProblem<'_> {
             ldos_mode == LdosMode::On || switch_ldos
         };
         let mut ldos = if added == 0 && eligible {
-            counts.density_evaluations += 1;
             timed(Some(&mut seconds.output_density), || {
                 on(pool.as_ref(), || {
                     crystal.thermal_density(&bands, &eigenvalues[0], occupied.fermi_ha, self.width)

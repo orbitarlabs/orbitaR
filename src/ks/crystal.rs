@@ -3,7 +3,7 @@ use super::density::{Columns, Occupied, Sums};
 use super::diagnosis::{Diagnosis, SphereState};
 pub(super) use super::field::Field;
 use super::mixer::MIXING_DAMPING;
-use super::profile::{BandTasks, Counts, Meter};
+use super::profile::{BandTasks, Counts, Mark, Meter};
 use super::run::Discretization;
 use super::{
     Failure, Hamiltonian, Local, Nonlocal, Weight, ewald_energy_ha, ewald_forces_ha_bohr,
@@ -21,6 +21,7 @@ use crate::xc::Variable;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const LDOS_DAMPING: f64 = 0.5;
@@ -197,6 +198,7 @@ pub(super) struct Crystal<'a> {
     core_kinetic: Option<Vec<f64>>,
     workspaces: Mutex<Vec<Workspace<c64>>>,
     paired_workspaces: Mutex<Vec<Workspace<f64>>>,
+    densities: Option<AtomicU64>,
     pub(super) electrons: f64,
     pub(super) spins: usize,
     pub(super) ewald_ha: f64,
@@ -363,6 +365,7 @@ impl<'a> Crystal<'a> {
             psp_core_ha: 0.0,
             workspaces: Mutex::default(),
             paired_workspaces: Mutex::default(),
+            densities: draft.profile.then(AtomicU64::default),
             electrons: 0.0,
             spins: if draft.moments.is_some() { 2 } else { 1 },
             coarse,
@@ -986,8 +989,11 @@ impl<'a> Crystal<'a> {
         })
     }
 
-    pub(super) fn transforms(&self) -> [[u64; 2]; 2] {
-        [self.coarse.transforms(), self.fine.transforms()]
+    pub(super) fn mark(&self) -> Mark {
+        Mark {
+            transforms: [self.coarse.transforms(), self.fine.transforms()],
+            densities: (self.densities.as_ref()).map_or(0, |n| n.load(Ordering::Relaxed)),
+        }
     }
 
     pub(super) fn grids(&self) -> [[usize; 3]; 2] {
@@ -1261,6 +1267,9 @@ impl<'a> Crystal<'a> {
         bands: &[Vec<Bands>],
         occupations: &[Vec<Vec<f64>>],
     ) -> (Density, f64) {
+        if let Some(densities) = &self.densities {
+            densities.fetch_add(1, Ordering::Relaxed);
+        }
         let draft = self.spec.draft();
         let n = self.coarse.points().len();
         let mut kinetic_ha = Default::default();

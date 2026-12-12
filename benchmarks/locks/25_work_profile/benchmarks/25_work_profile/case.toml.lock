@@ -1,3 +1,3 @@
-sha256 = "9724bdca7721e1b3699b5dd3e6f7b6fef71682aed23261eb7b2fa8fa20d3ea64"
+sha256 = "29a950849410d7b5b948423ad930f06fe4a5dc6fbb01a0cb6c77c900cd04ce8a"
 reviewer = "PENDING"
-reason = "The README line cap rises from 130 to 132: one line for the profile output key, one reserved for the memory_budget_mib line of PR 81. The harness reads the profile table for case 24 and leaves it out of the rotation comparison: its step list follows the SCF path. Case 24 checks the work profile counts against exact identities."
+reason = "New case 25: five work-profile identities, each with a zero tolerance because the counts are exact integers; the fifth reads density_evaluations."

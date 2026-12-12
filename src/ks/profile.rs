@@ -209,11 +209,18 @@ impl Meter {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Mark {
+    pub(super) transforms: [[u64; 2]; 2],
+    pub(super) densities: u64,
+}
+
 impl Counts {
-    pub(super) fn of_transforms(before: [[u64; 2]; 2], now: [[u64; 2]; 2]) -> Self {
+    pub(super) fn between(before: Mark, now: Mark) -> Self {
         Self {
-            coarse_ffts: Transforms::between(before[0], now[0]),
-            fine_ffts: Transforms::between(before[1], now[1]),
+            coarse_ffts: Transforms::between(before.transforms[0], now.transforms[0]),
+            fine_ffts: Transforms::between(before.transforms[1], now.transforms[1]),
+            density_evaluations: now.densities - before.densities,
             ..Self::default()
         }
     }

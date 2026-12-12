@@ -914,7 +914,7 @@ fn the_eigensolver_tolerance_that_follows_the_density_change_costs_at_most_one_s
     }
 }
 
-fn long_gapped_cell(width: f64) -> (Draft, Dataset) {
+pub(super) fn long_gapped_cell(width: f64) -> (Draft, Dataset) {
     let mut draft = synthetic_draft();
     draft.core_electrons = 4.0;
     draft.valence_electrons = 2.0;
