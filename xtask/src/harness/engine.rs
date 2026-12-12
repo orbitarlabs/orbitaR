@@ -71,7 +71,7 @@ enum Transform {
     Discrete,
 }
 
-const FIELDS: [(&str, Transform); 26] = [
+const FIELDS: [(&str, Transform); 25] = [
     ("eigenvalues_ha", Transform::Invariant),
     ("basis_sizes", Transform::Invariant),
     ("ewald_energy_ha", Transform::Invariant),
@@ -95,7 +95,6 @@ const FIELDS: [(&str, Transform); 26] = [
     ("forces_ha_bohr", Transform::Vectors),
     ("stress_ha_bohr3", Transform::Tensor),
     ("scf_steps", Transform::Steps),
-    ("profile", Transform::Steps),
     ("datasets", Transform::Exact("read other files")),
     ("discretization", Transform::Discrete),
 ];
@@ -1054,6 +1053,7 @@ pub(crate) fn deviation(
     let parse = |s: &str| -> Result<serde_json::Map<String, Value>, Failure> {
         match serde_json::from_str(s) {
             Ok(Value::Object(mut map)) => {
+                map.remove("profile");
                 if let Some(steps) = map.remove("ldos_fallback_steps")
                     && !steps
                         .as_array()

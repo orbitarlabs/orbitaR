@@ -63,7 +63,7 @@ fn without(schema: &str, start: &str) -> String {
 fn every_stated_default_equals_leaving_the_key_out() {
     let schema = readme_block("Input schema");
     let found = defaults(&schema);
-    assert_eq!(found.len(), 15, "{found:?}");
+    assert_eq!(found.len(), 16, "{found:?}");
     for (line, key, default) in found {
         let (stated, left_out) = if key == "species" {
             (

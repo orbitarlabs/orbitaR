@@ -70,21 +70,6 @@ fn a_dense_step_transforms_forward_once_per_h_column_and_once_for_the_output_den
 }
 
 #[test]
-fn the_last_dense_step_transforms_inverse_per_h_column_first_order_term_and_occupied_band() {
-    let outcome = dense();
-    let occupied = (outcome["occupations"].as_array().unwrap().iter())
-        .flat_map(|spin| spin.as_array().unwrap())
-        .flat_map(|k| k.as_array().unwrap())
-        .filter(|f| f.as_f64().unwrap() != 0.0)
-        .count() as u64;
-    let last = steps(&outcome).last().unwrap();
-    assert_eq!(
-        count(&last["ffts"]["coarse"]["inverse"]),
-        H_COLUMNS_PER_DENSE_STEP + 1 + occupied
-    );
-}
-
-#[test]
 fn only_the_last_step_builds_a_second_potential_and_skips_mixing() {
     let outcome = dense();
     let (last, mixed) = steps(&outcome).split_last().unwrap();

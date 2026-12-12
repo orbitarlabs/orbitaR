@@ -1,16 +1,16 @@
 use serde_json::Value;
 use xtask::harness::{Evidence, Metrics};
 
+const KPOINTS: u64 = 2;
+const OCCUPIED_BANDS: u64 = KPOINTS * SI2_VALENCE_ELECTRONS / 2;
+const SI2_VALENCE_ELECTRONS: u64 = 2 * 4;
 const DENSITY_SPECTRA_PER_STEP: u64 = 1;
 const FIRST_ORDER_SYNTHESES_PER_STEP: u64 = 1;
+const COARSE_POTENTIAL_TRANSFERS_PER_BUILD: u64 = 1;
 
 pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
     let output = evidence.output("input")?;
     let profile = output.profile()?;
-    let kpoints = output.kpoints_fractional()?.len() as u64;
-    let occupied: u64 = (output.occupations()?.iter().flatten().flatten())
-        .filter(|&&f| f != 0.0)
-        .count() as u64;
     let steps = profile["steps"]
         .as_array()
         .filter(|steps| steps.len() > 1)
@@ -25,7 +25,7 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
                 .ok_or_else(|| format!("profile step {i}: {path:?} must be a count"))
         };
         let h = n(&["h_columns"])?;
-        let starts = if i == 0 { kpoints } else { 0 };
+        let starts = if i == 0 { KPOINTS } else { 0 };
         let builds = if i == last { 2 } else { 1 };
         let identities = [
             (n(&["s_columns"])?, h),
@@ -35,7 +35,9 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
             ),
             (
                 n(&["ffts", "coarse", "inverse"])?,
-                h + occupied + FIRST_ORDER_SYNTHESES_PER_STEP,
+                h + OCCUPIED_BANDS
+                    + FIRST_ORDER_SYNTHESES_PER_STEP
+                    + COARSE_POTENTIAL_TRANSFERS_PER_BUILD * builds,
             ),
             (
                 n(&["rayleigh_ritz", "solves"])?,

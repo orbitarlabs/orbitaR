@@ -1,0 +1,3 @@
+sha256 = "7eafa93e08e15711c0e153a7823d12a359f616d3c89494f8877ea056d8edc5ed"
+reviewer = "PENDING"
+reason = "The README line cap rises from 130 to 132: one line for the profile output key, one reserved for the memory_budget_mib line of PR 81. The harness reads the profile table for case 24 and leaves it out of the rotation comparison, like scf_steps. Case 24 checks the work profile counts against exact identities."

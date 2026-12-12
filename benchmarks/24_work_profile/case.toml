@@ -13,4 +13,4 @@ potential_build_gap_max = 0.0
 
 [why]
 inputs = "A two-atom Si cell at two k-points without time reversal pairs, with fixed occupations, runs the LOBPCG path for several SCF steps with the profile on."
-tolerance = "Each LOBPCG block applies S to the columns it applies H to. Each H column costs one forward and one inverse coarse transform, each step adds one density spectrum, one first-order synthesis and one inverse per occupied band. Each search iteration solves one Rayleigh-Ritz problem, plus one start per k-point at step 1. Each step builds one potential, the last two. The counts meet these identities exactly."
+tolerance = "Each LOBPCG block applies S to the columns it applies H to. Each H column costs one forward and one inverse coarse transform, each step adds one density spectrum, one first-order synthesis, one inverse per occupied band and one per potential carried to the coarse grid. Each search iteration solves one Rayleigh-Ritz problem, plus one start per k-point at step 1. Each step builds one potential, the last two. The counts meet these identities exactly."
