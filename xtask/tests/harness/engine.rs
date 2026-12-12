@@ -700,6 +700,20 @@ fn the_peak_pss_sums_the_processes_that_run_side_by_side_and_counts_shared_pages
 }
 
 #[test]
+fn the_pss_tree_is_walked_only_when_the_rss_sum_reaches_a_new_high() {
+    let mut peak = xtask::harness::PeakPss::default();
+    let mut walks = 0;
+    for (rss, pss) in [(10, 100), (10, 900), (9, 900), (20, 50), (30, 200)] {
+        peak.observe(rss, || {
+            walks += 1;
+            pss
+        });
+    }
+    assert_eq!(walks, 3);
+    assert_eq!(peak.peak(), 200);
+}
+
+#[test]
 fn an_engine_whose_child_holds_its_stderr_briefly_past_its_exit_still_passes() {
     let body = format!("sleep 0.5 &\n{GOOD}");
     let (outcome, _) = run_case("engine-brief", CASE, INPUT, &body, honest);

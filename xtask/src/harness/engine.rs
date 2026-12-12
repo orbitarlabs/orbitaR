@@ -739,12 +739,12 @@ fn watched(
         drop(closing);
         lines
     });
-    let mut pss: u64 = 0;
+    let mut peak = PeakPss::default();
     let mut exited = None;
     while closed.recv_timeout(POLL) == Err(RecvTimeoutError::Timeout) {
         match exited {
             None => {
-                pss = pss.max(linux_process_tree_pss_bytes(child.id()));
+                peak.observe_tree(child.id());
                 exited = child
                     .try_wait4()
                     .map_err(harness)?
@@ -770,7 +770,7 @@ fn watched(
                 break (usage, start.elapsed());
             }
             if start.elapsed() >= timeout {
-                pss = pss.max(linux_process_tree_pss_bytes(child.id()));
+                peak.observe_tree(child.id());
                 let _ = child.kill();
                 timed_out_s = Some(timeout.as_secs());
                 break (child.wait4().map_err(harness)?, start.elapsed());
@@ -786,7 +786,7 @@ fn watched(
             seconds: elapsed.as_secs_f64(),
             status: usage.status.into_raw(),
             peak_rss_bytes: usage.rusage.maxrss,
-            peak_pss_bytes: pss,
+            peak_pss_bytes: peak.peak(),
             timed_out_s,
         });
     }
@@ -800,7 +800,7 @@ fn watched(
         seconds: elapsed.as_secs_f64(),
         status: usage.status.into_raw(),
         peak_rss_bytes: usage.rusage.maxrss,
-        peak_pss_bytes: pss,
+        peak_pss_bytes: peak.peak(),
         timed_out_s,
     })
 }
@@ -852,24 +852,60 @@ fn finish(watch: Watched, stream: Stream, step: StepLine) -> Result<Run, Failure
     })
 }
 
-fn linux_process_tree_pss_bytes(pid: u32) -> u64 {
-    let proc = PathBuf::from(format!("/proc/{pid}"));
-    let own = (fs::read_to_string(proc.join("smaps_rollup")).ok())
+#[derive(Default)]
+pub struct PeakPss {
+    rss_high: u64,
+    pss: u64,
+}
+
+impl PeakPss {
+    pub fn observe(&mut self, rss: u64, pss: impl FnOnce() -> u64) {
+        if rss > self.rss_high {
+            self.rss_high = rss;
+            self.pss = self.pss.max(pss());
+        }
+    }
+
+    #[must_use]
+    pub fn peak(&self) -> u64 {
+        self.pss
+    }
+
+    fn observe_tree(&mut self, pid: u32) {
+        self.observe(linux_process_tree_sum(pid, &linux_rss_pages), || {
+            linux_process_tree_sum(pid, &linux_pss_bytes)
+        });
+    }
+}
+
+fn linux_rss_pages(proc: &Path) -> u64 {
+    (fs::read_to_string(proc.join("statm")).ok())
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn linux_pss_bytes(proc: &Path) -> u64 {
+    (fs::read_to_string(proc.join("smaps_rollup")).ok())
         .and_then(|s| {
             let kib = s.lines().find_map(|l| l.strip_prefix("Pss:"))?;
             kib.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok()
         })
-        .map_or(0, |kib| kib * 1024);
+        .map_or(0, |kib| kib * 1024)
+}
+
+fn linux_process_tree_sum(pid: u32, amount: &dyn Fn(&Path) -> u64) -> u64 {
+    let proc = PathBuf::from(format!("/proc/{pid}"));
     let children = (fs::read_dir(proc.join("task"))
         .into_iter()
         .flatten()
         .flatten())
     .map(|task| fs::read_to_string(task.path().join("children")).unwrap_or_default())
     .collect::<Vec<_>>();
-    own + (children.iter().flat_map(|c| c.split_whitespace()))
-        .filter_map(|c| c.parse().ok())
-        .map(linux_process_tree_pss_bytes)
-        .sum::<u64>()
+    amount(&proc)
+        + (children.iter().flat_map(|c| c.split_whitespace()))
+            .filter_map(|c| c.parse().ok())
+            .map(|child| linux_process_tree_sum(child, amount))
+            .sum::<u64>()
 }
 
 struct OutputCopy<'a> {
