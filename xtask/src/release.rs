@@ -1418,6 +1418,7 @@ fn is_domain(domain: &str) -> bool {
     let digits = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_digit());
     let decimal = digits(labels[0]) && labels.get(1).is_some_and(|l| digits(l));
     domain.contains('.')
+        && labels.iter().all(|l| !l.is_empty())
         && !decimal
         && domain
             .chars()

@@ -476,6 +476,24 @@ fn a_linux_engine_that_names_a_person_or_an_account_fails() {
 }
 
 #[test]
+fn engine_bytes_with_an_empty_domain_label_name_no_one() {
+    let at = '@';
+    for (i, word) in [
+        format!("e{at}.tI"),
+        format!("x{at}a..bc"),
+        format!("y{at}ab."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            engine_holding(&format!("empty-label-{i}"), &word),
+            Vec::<String>::new()
+        );
+    }
+}
+
+#[test]
 fn a_linux_engine_that_holds_a_home_directory_fails() {
     for (i, word) in [
         format!("/{}/someone/.cargo/registry/src/x.rs", "home"),
