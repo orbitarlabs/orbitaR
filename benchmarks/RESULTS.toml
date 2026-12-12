@@ -1445,9 +1445,9 @@ unit = ""
 tier = "pr"
 run = "pr"
 outcome = "pass"
-commit = "4524994e14aeaa8a51a2928a9eebfe411136acf5"
+commit = "724c47648054fbea5f996387d57053ffb10604ee"
 engine_sha256 = "19ac1f2ae3639e5c97d3daa15f2e86a9fa87ff2e72eed2c56ac9a2e916c9783c"
-record_sha256 = "f498af15ab4fb798a8def2bb3d0a71ae72b8cb5d454bb5697f2130ea9c8dea92"
+record_sha256 = "355fdfacf18155d2044a89c3df4bf53c6b03366679f1c47538d3ead10b10f94b"
 
 [[case.metric]]
 name = "outcome_mismatch"
@@ -1460,20 +1460,20 @@ ratio = 0e0
 name = "rss_fraction_of_budget"
 bound = "max"
 limit = 1e0
-measured = 6.0765625e-1
-ratio = 6.0765625e-1
+measured = 8.06046195652174e-1
+ratio = 8.06046195652174e-1
 headline = true
 
 [[case.metric]]
 name = "spilled_bytes"
 bound = "min"
 limit = 1e0
-measured = 4.460978e7
-ratio = 2.2416609093342312e-8
+measured = 1.573558e7
+ratio = 6.355024727401215e-8
 
 [[case.metric]]
 name = "unbudgeted_bytes_over_budget"
 bound = "min"
 limit = 1e0
-measured = 1.024e7
-ratio = 9.765625e-8
+measured = 9.682944e6
+ratio = 1.0327437605752961e-7
