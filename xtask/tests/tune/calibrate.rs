@@ -666,7 +666,7 @@ fn cell_scopes_calibrate_alone_and_names_only_calibration_cells() {
         ..crate::env(false)
     };
     let cell = "benchmarks/1_a/input.toml";
-    for job in ["mixing", "layout"] {
+    for job in ["mixing", "layout", "stop"] {
         let f = xtask::run(&["rivals", job, "--cell", cell], &root, &env);
         assert!(
             has(&f, "rivals: --cell scopes calibrate or reference"),
@@ -901,12 +901,16 @@ const AFM_ENGINE: &str = "s=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)"
 const ENGINE_OUTPUT: &str = "printf '{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"free_energy_ha\": -1.0, \"scf_steps\": 3, \"stress_ha_bohr3\": [[%s, 0, 0], [0, %s, 0], [0, 0, %s]]}' $sig $sig $sig";
 
 fn stop(root: &Tree, codes: &[&str]) -> (Vec<String>, toml::Table) {
+    stop_gated(root, codes, "")
+}
+
+fn stop_gated(root: &Tree, codes: &[&str], gate: &str) -> (Vec<String>, toml::Table) {
     let env = Env {
         rivals: Some(root.join("rivals")),
         ..crate::env(false)
     };
     let body = format!(
-        "{AFM_ENGINE}\n{BUMP}\nsig=$(awk -v p=\"$p\" 'BEGIN {{print -p / 29421.015697}}')\n{ENGINE_OUTPUT}"
+        "{gate}\n{AFM_ENGINE}\n{BUMP}\nsig=$(awk -v p=\"$p\" 'BEGIN {{print -p / 29421.015697}}')\n{ENGINE_OUTPUT}"
     );
     let bin = crate::harness::engine(root, &body);
     let mut args = vec!["rivals", "stop", "--engine", bin.to_str().unwrap()];
@@ -1094,4 +1098,137 @@ fn a_code_whose_printed_energy_is_coarser_than_the_bound_gets_no_stop_but_its_ro
         frozen(&tuned, "orbitar").unwrap()["stop_ha"].is_float(),
         "{tuned}"
     );
+}
+
+const FOUR_SI: &str = "species = [\"Si\", \"Si\", \"Si\", \"Si\"]\npositions_fractional = [[0.0, 0.0, 0.0], [0.25, 0.25, 0.25], [0.5, 0.5, 0.0], [0.75, 0.75, 0.25]]";
+
+fn qe_tree(name: &str, input: &str, pw: &str) -> Tree {
+    rivals_tree(name, input, TUNED, &format!("{AFM_PW}\n{pw}"), ABINIT)
+}
+
+fn qe_row(qe: &toml::Value, stop_ha: f64) -> &toml::Value {
+    (qe["rows"].as_array().unwrap().iter())
+        .find(|r| r["stop_ha"].as_float() == Some(stop_ha))
+        .unwrap_or_else(|| panic!("{stop_ha:e}: {qe}"))
+}
+
+#[test]
+fn energy_change_resolution_and_scatter_each_count_per_atom_and_each_can_fail_a_row() {
+    let input = INPUT.replace(
+        "species = [\"Si\"]\npositions_fractional = [[0.0, 0.0, 0.25]]",
+        FOUR_SI,
+    );
+    let pw = format!(
+        "e=$(awk -v s=\"$s\" 'BEGIN {{printf \"%.8f\", -4 - (s > 5e-4 ? 19e-8 : 0) - (s > 5e-11 && s < 5e-10 ? 10e-8 : 0)}}')\n{PW}\nqe_stress 1"
+    );
+    let root = qe_tree("tune-stop-per-atom", &input, &pw);
+    let (findings, tuned) = stop(&root, &["qe"]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let qe = frozen(&tuned, "qe").unwrap();
+    assert_eq!(qe["stop_ha"].as_float(), Some(1e-4), "{qe}");
+    let loosest = qe_row(qe, 1e-3);
+    for (key, per_atom) in [
+        ("energy_change_ha_per_atom", 19.0 * 0.5e-8 / 4.0),
+        ("energy_resolution_ha_per_atom", 2.0 * 0.25e-8 / 4.0),
+        ("energy_scatter_ha_per_atom", 10.0 * 0.5e-8 / 4.0),
+    ] {
+        let got = loosest[key].as_float().unwrap();
+        assert!((got - per_atom).abs() < 1e-14, "{key}: {loosest}");
+    }
+    assert_eq!(loosest["passes"].as_bool(), Some(false), "{loosest}");
+}
+
+fn coarse_stress(token: &str) -> String {
+    format!(
+        "qe_coarse() {{ awk -v v=\"$1\" -v z=\"{zero}\" 'BEGIN {{print \"total   stress  (Ry/bohr**3)                   (kbar)     P= 0\"; for(i=1;i<=3;i++) {{for(k=1;k<=3;k++) printf \" %s\", (i==k ? v : z); print \"  0 0 0\"}}}}'; }}\n\
+         loose=$(awk -v s=\"$s\" 'BEGIN {{print (s > 5e-4)}}')\ne=-4.00000000\n{PW}\nif [ \"$loose\" = 1 ]; then qe_coarse {bumped}; else qe_coarse {token}; fi",
+        zero = token.replace(|c: char| c.is_ascii_digit() && c != '0', "0"),
+        bumped = bump_last_digit(token),
+    )
+}
+
+fn bump_last_digit(token: &str) -> String {
+    let (head, last) = token.split_at(token.len() - 1);
+    format!("{head}{}", last.parse::<u8>().unwrap() + 1)
+}
+
+#[test]
+fn the_printed_pressure_digits_of_both_runs_count_against_the_pressure_budget() {
+    let root = qe_tree(
+        "tune-stop-pressure-digits",
+        INPUT,
+        &coarse_stress("0.0000680"),
+    );
+    let (findings, tuned) = stop(&root, &["qe"]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let qe = frozen(&tuned, "qe").unwrap();
+    assert_eq!(qe["stop_ha"].as_float(), Some(1e-4), "{qe}");
+    let loosest = qe_row(qe, 1e-3);
+    let half_digit_gpa = 0.5e-7 * 29_421.015_697 / 2.0;
+    let got = loosest["pressure_resolution_gpa"].as_float().unwrap();
+    assert!((got - 2.0 * half_digit_gpa).abs() < 1e-12, "{loosest}");
+}
+
+#[test]
+fn a_code_whose_printed_stress_is_coarser_than_the_budget_gets_no_stop_but_its_rows() {
+    let root = qe_tree(
+        "tune-stop-pressure-floor",
+        INPUT,
+        &coarse_stress("0.000068"),
+    );
+    let (findings, tuned) = stop(&root, &["qe"]);
+    let floor = "benchmarks/1_a/input.toml at 1e-3 Ha: the printed digits alone";
+    assert!(
+        has(&findings, &format!("rivals stop: qe: {floor}")),
+        "{findings:?}"
+    );
+    let qe = frozen(&tuned, "qe").unwrap();
+    assert!(qe.get("stop_ha").is_none(), "{qe}");
+    assert_eq!(qe["rows"].as_array().unwrap().len(), 9, "{qe}");
+}
+
+#[test]
+fn orbitars_stop_runs_at_the_claim_cutoff_not_its_inputs_cutoff() {
+    let root = afm_tree("tune-stop-claim-cutoff", "-4.00000000", "0", TUNED);
+    let gate =
+        "grep -qx 'cutoff_ha = 10.0' input.toml || { echo 'not at the claim cutoff' >&2; exit 3; }";
+    let (findings, tuned) = stop_gated(&root, &["qe"], gate);
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        frozen(&tuned, "orbitar").unwrap()["stop_ha"].as_float(),
+        Some(1e-5),
+        "{tuned}"
+    );
+}
+
+#[test]
+fn a_rivals_stop_names_the_packages_that_its_install_pins() {
+    let root = afm_tree("tune-stop-version", "-4.00000000", "0", TUNED);
+    crate::write(
+        &root,
+        "rivals/qe/conda-meta/qe-7.5-h0.json",
+        "{\"name\": \"qe\", \"version\": \"7.5\", \"build\": \"h0\", \"sha256\": \"ab\"}",
+    );
+    let (findings, tuned) = stop(&root, &["qe"]);
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(
+        frozen(&tuned, "qe").unwrap()["version"].as_str(),
+        Some("qe 7.5 h0 sha256:ab"),
+        "{tuned}"
+    );
+}
+
+#[test]
+fn a_tuned_file_without_an_orbitar_stop_writes_no_orbitar_table() {
+    let root = rivals_tree(
+        "tune-no-orbitar-table",
+        INPUT,
+        TUNED,
+        &pw_from("low=10"),
+        ABINIT,
+    );
+    let (findings, _) = calibrate_qe(&root);
+    assert!(findings.is_empty(), "{findings:?}");
+    let text = std::fs::read_to_string(root.join("benchmarks/TUNED.toml")).unwrap();
+    assert!(!text.contains("[orbitar"), "{text}");
 }

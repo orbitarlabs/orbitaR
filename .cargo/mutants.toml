@@ -33,6 +33,10 @@ exclude_re = [
   "replace == with != in perturb",
   # Any derivation gives distinct seeds; xtask/tests/harness.rs checks that every copy differs.
   "replace \\^ with [|&] in seeds",
+  # A print floor exactly equal to its bound cannot be printed on purpose: half a printed digit times a unit factor
+  # does not land on SHARE times delta or on the pressure budget. xtask/tests/tune/calibrate.rs runs each floor above its
+  # bound and each resolution below it.
+  "^xtask/src/tune/calibrate\\.rs:.*replace > with >= in loosest_stop$",
   # Ranges that touch at one time report "overlap" (`<` is strict); the `<=` mutant reports them apart. Two cold
   # runs that last exactly as long, to the nanosecond, cannot be produced on purpose. xtask/tests/same.rs runs both
   # sides apart and an overlap.

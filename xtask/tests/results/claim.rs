@@ -1323,32 +1323,85 @@ fn a_later_collection_refuses_a_kept_push_row_whose_case_moved_to_claim() {
     assert!(!has(&found, "1_a"), "{found:?}");
 }
 
-#[test]
-fn an_old_record_writes_its_wall_to_exit_ratios_labelled_with_the_nominal_stop() {
-    let ratios = steady([1.25; 5], 1.25);
-    let root = claim_cases("claim-wall", &ratios, Claims::SpeedM4);
-    for c in ratios.iter().filter(|c| c.base.is_none()) {
-        let text = read(&root, &path(c.input));
-        write(
-            &root,
-            &path(c.input),
-            &format!("{text}\n[scf]\nenergy_tolerance_ha = 1e-9\n"),
-        );
+fn ran_on(record: &mut Value, input: &str, text: &str) {
+    let key = json!({
+        "schema": 5, "pilot": false, "repeats": 5, "timeout_s": 1,
+        "protocol": { "measuring_code_sha256": "", "containment": null, "memory_guard_bytes": null },
+        "decks": {}, "identity": { "input_sha256": crate::harness::hex(&Sha256::digest(text.as_bytes())) },
+        "frozen": { "ranks": 1, "threads": 8 }, "fitted": { "ranks": 1, "threads": 8 },
+        "layout_policy": null, "cutoff_ha": 10.0, "mixing": [], "thread_env": {}, "mpiexec": [],
+        "invocation_sha256": "", "runtime": {}, "datasets": {}, "stop_floor_ha": null,
+        "density_ratio": 8.0, "volume_scale": 0.94, "package": null, "node": null, "declared_host": null,
+    });
+    for code in ["qe", "abinit"] {
+        speed_block(record, code, input)["reuse_key"] = key.clone();
+    }
+}
+
+fn wall_label(name: &str, after_run: Option<&str>, held_out_stop: bool) -> String {
+    let cells = &steady([1.25; 5], 1.25);
+    let root = claim_cases(name, cells, Claims::SpeedM4);
+    let stop = |ha: &str| format!("\n[scf]\nenergy_tolerance_ha = {ha}\n");
+    let declared: Vec<(&str, String)> = (cells.iter())
+        .filter(|c| c.base.is_none())
+        .enumerate()
+        .map(|(i, c)| {
+            let text = read(&root, &path(c.input));
+            (c.input, format!("{text}{}{}", "\n".repeat(i), stop("1e-9")))
+        })
+        .collect();
+    for (input, text) in &declared {
+        write(&root, &path(input), text);
     }
     let head = commit(&root, "head");
-    let record = claim_record(&root, &head, &ratios);
+    let mut record = measured_record(&head, cells);
+    for (input, text) in &declared {
+        ran_on(&mut record, input, text);
+    }
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut())
+        .filter(|b| held_out_stop && b["input"] == "held-out-b")
+    {
+        b["timed_stop_ha"] = json!(1e-9);
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+    }
+    let record = summed(&root, record);
+    if let Some(ha) = after_run {
+        for (input, text) in &declared {
+            write(&root, &path(input), &text.replace(&stop("1e-9"), &stop(ha)));
+        }
+        commit(&root, "relocked inputs");
+    }
     assert!(record["versus"][0].get("g_wall").is_none(), "{record}");
     assert_eq!(collected(&root, &record), Vec::<String>::new());
     let results = read(&root, "benchmarks/RESULTS.toml");
     for line in [
         "\ng_wall = ",
-        "\ng_wall_stop = \"nominal 1e-9 Ha stop for every code\"",
         "\nwall_s_rival = ",
         "\nwall_s_orbitar = ",
         "\nwall_ratio = ",
     ] {
         assert!(results.contains(line), "{line}: {results}");
     }
+    let label = results.split_once("\ng_wall_stop = ").expect(&results).1;
+    label.lines().next().unwrap().to_owned()
+}
+
+#[test]
+fn an_old_record_labels_its_wall_to_exit_ratios_with_the_stop_that_its_own_input_hashes_prove() {
+    let label = wall_label("claim-wall", None, true);
+    assert_eq!(label, "\"nominal 1e-9 Ha stop for every code\"");
+}
+
+#[test]
+fn an_input_relocked_after_an_old_record_ran_leaves_its_wall_label_without_a_number() {
+    let label = wall_label("claim-wall-relocked", Some("1e-8"), true);
+    assert_eq!(label, "\"nominal stop for every code\"");
+}
+
+#[test]
+fn a_held_out_block_of_an_old_record_leaves_its_wall_label_without_a_number() {
+    let label = wall_label("claim-wall-held", None, false);
+    assert_eq!(label, "\"nominal stop for every code\"");
 }
 
 #[test]
@@ -1367,4 +1420,25 @@ fn a_current_record_must_carry_the_wall_fields_that_its_samples_give() {
         .unwrap()
         .remove("g_wall");
     assert!(!collected(&root, &stripped).is_empty());
+}
+
+#[test]
+fn a_record_whose_codes_ran_at_different_stops_names_each_stop_in_its_wall_label() {
+    let ratios = steady([1.25; 5], 1.25);
+    let root = claim_cases("claim-wall-stops", &ratios, Claims::SpeedM4);
+    let head = commit(&root, "head");
+    let mut measured = measured_record(&head, &ratios);
+    measured["schema"] = json!(6);
+    for b in measured["speed"].as_array_mut().unwrap() {
+        let ha = if b["code"] == "qe" { 1e-8 } else { 1e-9 };
+        b["timed_stop_ha"] = json!(ha);
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+    }
+    let record = summed(&root, measured);
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    let each = "g_wall_stop = \"1e-9 Ha from the input's scf.energy_tolerance_ha; \
+                1e-8 Ha from the input's scf.energy_tolerance_ha\"";
+    let one = "g_wall_stop = \"nominal 1e-9 Ha stop for every code\"";
+    assert!(results.contains(each) && results.contains(one), "{results}");
 }

@@ -824,6 +824,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         let (mut pairs, mut t_ratios, mut pss_ratios) = (Vec::new(), Vec::new(), Vec::new());
         let (mut t_runs, mut wall_ratios) = (Vec::new(), Vec::new());
         let mut stops = BTreeSet::new();
+        let mut unproven = false;
         for (r, b) in (records.iter().enumerate()).filter(|(_, b)| b.code == Code::Rival(code)) {
             let Some(o) = (0..records.len()).find(|&o| {
                 records[o].code == Code::Orbitar
@@ -843,8 +844,9 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             let (t, m) = (t_delta[0] / t_delta[1], peak_pss[0] / peak_pss[1]);
             let wall = [walls(r), walls(o)];
             for b in [timed[r], timed[o]] {
-                if let (Some(ha), Some(source)) = (b.timed_stop_ha, &b.timed_stop_source) {
-                    stops.insert((source.clone(), ha.to_bits()));
+                match (b.timed_stop_ha, &b.timed_stop_source) {
+                    (Some(ha), Some(source)) => _ = stops.insert((source.clone(), ha.to_bits())),
+                    _ => unproven = true,
                 }
             }
             wall_ratios.push(wall[0] / wall[1]);
@@ -917,7 +919,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             "g": finite(g),
             "g_ci": [finite(low), finite(high)],
             "g_wall": finite(g_wall),
-            "wall_stop": wall_stop(&stops),
+            "wall_stop": wall_stop(&stops, unproven),
             "g_min": G_MIN,
             "milestone": milestone,
             "g_point_min": milestone.g_point_min(),
@@ -988,15 +990,17 @@ pub(crate) fn delta_ha(atoms: usize) -> f64 {
     DELTA_HA_PER_ATOM * atoms as f64
 }
 
-fn wall_stop(stops: &BTreeSet<(String, u64)>) -> String {
+fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
     let ha = |bits: &u64| f64::from_bits(*bits);
+    let nominal = stops.iter().all(|(source, _)| source == INPUT_STOP);
     match &stops.iter().collect::<Vec<_>>()[..] {
-        [(source, bits)] if source == INPUT_STOP => {
+        [(_, bits)] if nominal && !unproven => {
             format!("nominal {:e} Ha stop for every code", ha(bits))
         }
-        [] => format!("nominal: each code at {INPUT_STOP}"),
+        all if nominal && (unproven || all.is_empty()) => "nominal stop for every code".to_owned(),
         all => (all.iter())
             .map(|(source, bits)| format!("{:e} Ha from {source}", ha(bits)))
+            .chain(unproven.then(|| "a stop the record cannot prove".to_owned()))
             .collect::<Vec<_>>()
             .join("; "),
     }

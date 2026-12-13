@@ -2788,9 +2788,20 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
                 .map_err(|e| format!("a speed block does not parse: {e}"))?,
         );
     }
+    let ran: BTreeSet<(String, String)> = (blocks.iter())
+        .filter_map(|b| {
+            let identity = &b.reuse_key.as_ref()?.identity;
+            Some((
+                b.input.clone(),
+                identity["input_sha256"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
     for b in blocks.iter_mut().filter(|b| b.timed_stop_ha.is_none()) {
-        let stem = b.input.strip_prefix(rival::HELD_OUT).unwrap_or(&b.input);
-        let stop = (declared.iter().find(|(name, _)| name == stem))
+        let stop = (declared.iter())
+            .find(|(name, text)| {
+                *name == b.input && ran.contains(&(b.input.clone(), reuse::sha256(text.as_bytes())))
+            })
             .and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok())
             .and_then(|t| t.get("scf")?.get("energy_tolerance_ha")?.as_float());
         b.timed_stop_source = stop.map(|_| speed::INPUT_STOP.to_owned());

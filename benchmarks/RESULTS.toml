@@ -357,7 +357,7 @@ g = 6.261066296754771e0
 g_ci = [6.081469315043664e0, 6.568400350934832e0]
 r = 2.1648641490551963e0
 g_wall = 2.820774936485708e0
-g_wall_stop = "nominal 1e-9 Ha stop for every code"
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -469,7 +469,7 @@ g = 4.797280766505352e0
 g_ci = [4.67554642609339e0, 5.023215490080121e0]
 r = 1.537739018420305e0
 g_wall = 2.533215474036198e0
-g_wall_stop = "nominal 1e-9 Ha stop for every code"
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -663,7 +663,7 @@ g = 2.527477121491316e0
 g_ci = [2.458770739490344e0, 2.590879173159568e0]
 r = 1.4400113999922917e0
 g_wall = 8.235749292173585e-1
-g_wall_stop = "nominal 1e-9 Ha stop for every code"
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -762,7 +762,7 @@ g = 3.7480967348118996e0
 g_ci = [3.644325325293752e0, 3.8249169437263535e0]
 r = 1.1020458783101064e0
 g_wall = 1.3865490107175396e0
-g_wall_stop = "nominal 1e-9 Ha stop for every code"
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
