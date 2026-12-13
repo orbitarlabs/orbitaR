@@ -311,3 +311,10 @@ fn two_atoms_on_one_site_or_its_image_are_refused() {
     draft.atoms[1].1 = [0.6, 0.2, 0.3];
     assert!(Spec::try_from(draft).is_ok());
 }
+
+#[test]
+fn a_profile_without_atoms_is_refused_by_name() {
+    let mut draft = cube();
+    draft.profile = true;
+    assert!(error(draft).starts_with("outputs.profile: "));
+}

@@ -6,14 +6,18 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub fn run_file(path: &str, on_step: impl FnMut(usize, f64)) -> Result<String, Failure> {
+    let reading = Instant::now();
     let text = read(Path::new(path)).map_err(Failure::Invalid)?;
+    let input_seconds = reading.elapsed();
     let mut spec = super::read_spec(&text).map_err(Failure::Invalid)?;
     let parent = Path::new(path).parent().unwrap_or(Path::new(""));
     spec.resolve_checkpoint(parent);
     let directory = parent.join(&spec.draft().dataset_directory);
     let mut datasets = DatasetFiles::at(&spec, &directory);
+    datasets.reading += input_seconds;
     let probed = match paw_probe(&spec, |z| datasets.read(z))? {
         Some(probed) => Some(probed),
         None => probe(&spec)?,
@@ -29,6 +33,7 @@ pub struct DatasetFiles<'a> {
     directory: PathBuf,
     read: BTreeMap<&'static str, serde_json::Value>,
     family: Option<Family>,
+    reading: Duration,
 }
 
 impl<'a> DatasetFiles<'a> {
@@ -38,10 +43,18 @@ impl<'a> DatasetFiles<'a> {
             directory: directory.to_owned(),
             read: BTreeMap::new(),
             family: None,
+            reading: Duration::ZERO,
         }
     }
 
     pub fn read(&mut self, z: u8) -> Result<Dataset, Failure> {
+        let reading = Instant::now();
+        let dataset = self.read_untimed(z);
+        self.reading += reading.elapsed();
+        dataset
+    }
+
+    fn read_untimed(&mut self, z: u8) -> Result<Dataset, Failure> {
         let element = symbol(z);
         let (key, relative, pinned) = match self.spec.draft().dataset_files.get(&z) {
             Some(path) => ("datasets.files", path.clone(), None),
@@ -91,7 +104,11 @@ impl<'a> DatasetFiles<'a> {
     }
 
     pub fn json(&self, outcome: &Outcome) -> String {
-        self.named(super::outcome::fields(outcome).to_string())
+        let mut fields = super::outcome::fields(outcome);
+        if let Some(seconds) = (fields.get_mut("profile")).and_then(|p| p.get_mut("seconds")) {
+            seconds["io"] = json!(self.reading.as_secs_f64());
+        }
+        self.named(fields.to_string())
     }
 
     fn named(&self, line: String) -> String {

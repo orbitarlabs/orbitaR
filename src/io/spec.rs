@@ -121,6 +121,7 @@ struct OutputKeys {
     stress: Option<bool>,
     step_energies: Option<bool>,
     discretization: Option<bool>,
+    profile: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -230,6 +231,7 @@ pub fn read_spec(text: &str) -> Result<Spec, String> {
     draft.stress = outputs.stress.unwrap_or(draft.stress);
     draft.step_energies = outputs.step_energies.unwrap_or(draft.step_energies);
     draft.discretization = outputs.discretization.unwrap_or(draft.discretization);
+    draft.profile = outputs.profile.unwrap_or(draft.profile);
     draft.probe = input.probe.map(probe).transpose()?;
     if let (Some(Probe::Xc { tau: None, .. }), Some(functional)) = (&draft.probe, draft.functional)
         && functional.rung() == Rung::MetaGga

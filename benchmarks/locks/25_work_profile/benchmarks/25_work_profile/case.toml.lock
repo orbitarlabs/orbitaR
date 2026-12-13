@@ -1,0 +1,3 @@
+sha256 = "29a950849410d7b5b948423ad930f06fe4a5dc6fbb01a0cb6c77c900cd04ce8a"
+reviewer = "fable-review-83-cd492f8"
+reason = "New case 25: five work-profile identities, each with a zero tolerance because the counts are exact integers; the fifth reads density_evaluations."

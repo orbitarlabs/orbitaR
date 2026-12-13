@@ -85,6 +85,7 @@ pub struct Draft {
     pub stress: bool,
     pub step_energies: bool,
     pub discretization: bool,
+    pub profile: bool,
     pub probe: Option<Probe>,
     pub checkpoint: Option<Checkpoint>,
     pub threads: Option<NonZeroUsize>,
@@ -114,6 +115,7 @@ impl Draft {
             stress: false,
             step_energies: false,
             discretization: false,
+            profile: false,
             probe: None,
             checkpoint: None,
             threads: None,
@@ -149,6 +151,10 @@ impl TryFrom<Draft> for Spec {
                 "checkpoint: requires an SCF calculation",
             )?;
         }
+        rule(
+            !draft.profile || !draft.atoms.is_empty(),
+            "outputs.profile: an input without atoms runs no SCF; remove profile",
+        )?;
         let sites: Vec<[f64; 3]> = draft.atoms.iter().map(|&(_, at)| at).collect();
         rule(
             distinct(&sites),

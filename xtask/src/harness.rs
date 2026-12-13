@@ -419,6 +419,17 @@ impl Output<'_> {
         &self.value[key]
     }
 
+    pub fn profile(&self) -> Result<&Value, String> {
+        let profile = self.field("profile");
+        match profile.is_object() {
+            true => Ok(profile),
+            false => Err(format!(
+                "{}: output field profile is missing; set [outputs] profile = true",
+                self.name
+            )),
+        }
+    }
+
     pub fn basis_sizes(&self) -> Result<Vec<usize>, String> {
         let error = || "output field basis_sizes must be [k] counts".to_owned();
         self.field("basis_sizes")

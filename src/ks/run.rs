@@ -1,4 +1,5 @@
 use super::diagnosis::Diagnosis;
+use super::profile::Profile;
 use super::scf::{Energies, Warm, ground_state};
 use crate::model::{KPoints, Mixer, Spec};
 use crate::paw::Dataset;
@@ -20,6 +21,7 @@ pub struct Outcome {
     resumed_at_step: Option<usize>,
     ldos_fallback_steps: Vec<usize>,
     discretization: Option<Discretization>,
+    profile: Option<Profile>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +74,10 @@ impl Outcome {
 
     pub fn discretization(&self) -> Option<&Discretization> {
         self.discretization.as_ref()
+    }
+
+    pub fn profile(&self) -> Option<&Profile> {
+        self.profile.as_ref()
     }
 }
 
@@ -187,6 +193,7 @@ fn solve(
         resumed_at_step: ground.resumed_at_step,
         ldos_fallback_steps: ground.ldos_fallback_steps,
         discretization: ground.discretization,
+        profile: ground.profile,
     };
     Ok((outcome, Some(next), ground.diagnosis))
 }
@@ -215,5 +222,6 @@ fn empty_lattice(spec: &Spec, bands: usize) -> Result<Outcome, Failure> {
         resumed_at_step: None,
         ldos_fallback_steps: Vec::new(),
         discretization: None,
+        profile: None,
     })
 }

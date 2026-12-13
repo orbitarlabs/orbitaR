@@ -117,8 +117,9 @@ forces = true                              # default false; adds forces_ha_bohr
 stress = true                              # default false; stress_ha_bohr3 at fixed plane waves; ε: a → (1 + ε) a
 step_energies = true                       # default false; each SCF step on stderr: scf_step <n> free_energy_ha <F>
 discretization = true                      # default false; adds discretization
+profile = true                             # default false; adds profile: per-step operation counts and phase seconds
 [parallel]
-threads = 4                                # left out: every core; at least 1; no output depends on it
+threads = 4                                # left out: every core; at least 1; only profile seconds depend on it
 ```
 
 </details>

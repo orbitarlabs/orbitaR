@@ -4,6 +4,7 @@ mod grid;
 mod parallel;
 mod poisson;
 mod ritz;
+mod work;
 mod xc;
 
 pub use basis::{Basis, Pairs};
@@ -19,6 +20,7 @@ pub use parallel::{
 pub use poisson::{Hartree, hartree};
 pub use ritz::{ritz_start, ritz_start_paired};
 pub use rustfft::num_complex::Complex64;
+pub use work::{Ritz, Work, timed};
 pub use xc::{
     GridGap, GridPoint, Kinetic, Spins, Xc, exchange_correlation, grid_defect, grid_energy,
     grid_gap, grid_points,

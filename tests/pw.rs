@@ -4,6 +4,7 @@ mod grid;
 mod parallel;
 mod poisson;
 mod ritz;
+mod work;
 mod xc;
 
 use orbitar::pw::{MatRef, Scalar, c64};

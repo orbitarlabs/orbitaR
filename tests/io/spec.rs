@@ -63,7 +63,7 @@ fn without(schema: &str, start: &str) -> String {
 fn every_stated_default_equals_leaving_the_key_out() {
     let schema = readme_block("Input schema");
     let found = defaults(&schema);
-    assert_eq!(found.len(), 15, "{found:?}");
+    assert_eq!(found.len(), 16, "{found:?}");
     for (line, key, default) in found {
         let (stated, left_out) = if key == "species" {
             (
@@ -493,4 +493,12 @@ fn a_tuning_input_with_a_two_number_lattice_row_or_no_basis_is_one_that_the_engi
         ["mixer/.toml", "mixer/no_basis.toml", "mixer/short_row.toml"],
         "{refused:?}"
     );
+}
+
+#[test]
+fn the_profile_output_is_off_unless_asked_for() {
+    let silicon = with_atoms(EMPTY_CUBE, ONE_SI);
+    let profiled = format!("{silicon}\n[outputs]\nprofile = true\n");
+    assert!(!draft(&silicon).unwrap().profile);
+    assert!(draft(&profiled).unwrap().profile);
 }

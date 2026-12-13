@@ -1053,6 +1053,7 @@ pub(crate) fn deviation(
     let parse = |s: &str| -> Result<serde_json::Map<String, Value>, Failure> {
         match serde_json::from_str(s) {
             Ok(Value::Object(mut map)) => {
+                map.remove("profile");
                 if let Some(steps) = map.remove("ldos_fallback_steps")
                     && !steps
                         .as_array()

@@ -142,6 +142,7 @@ fn outputs_budget_threads_and_save_interval_are_independent_of_the_key() {
         OUTPUTS.to_owned() + "forces = true\n",
         OUTPUTS.to_owned() + "stress = true\n",
         OUTPUTS.to_owned() + "discretization = true\n",
+        OUTPUTS.to_owned() + "profile = true\n",
         "\n[outputs]\nstep_energies = false\n".to_owned(),
         OUTPUTS.to_owned() + "[parallel]\nthreads = 4\n",
     ] {
@@ -160,6 +161,11 @@ fn outputs_budget_threads_and_save_interval_are_independent_of_the_key() {
         assert_eq!(
             steps.first(),
             (!extra.contains("step_energies = false")).then_some(&3)
+        );
+        let first_profiled = value.pointer("/profile/steps/0/step");
+        assert_eq!(
+            first_profiled.and_then(Value::as_u64),
+            extra.contains("profile = true").then_some(3)
         );
     }
 }

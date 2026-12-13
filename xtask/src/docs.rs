@@ -19,7 +19,7 @@ const PROSE: [(&str, usize); 5] = [
     ("AGENTS.md", 22),
     ("CONTRIBUTING.md", 59),
     ("container/README.md", 73),
-    ("README.md", 130),
+    ("README.md", 131),
     ("SECURITY.md", 4),
 ];
 const LOCAL: &str = "CLAUDE.local.md";

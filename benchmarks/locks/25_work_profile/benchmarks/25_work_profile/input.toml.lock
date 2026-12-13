@@ -1,0 +1,3 @@
+sha256 = "7eafa93e08e15711c0e153a7823d12a359f616d3c89494f8877ea056d8edc5ed"
+reviewer = "fable-review-83-cd492f8"
+reason = "New case 25 input: a two-atom Si cell at two k-points without time reversal pairs, fixed occupations, the LOBPCG path and the work profile on."

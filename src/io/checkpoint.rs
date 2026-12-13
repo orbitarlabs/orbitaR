@@ -56,6 +56,7 @@ fn key(draft: &Draft, datasets: &[Dataset]) -> io::Result<Hash> {
     settings.stress = false;
     settings.step_energies = false;
     settings.discretization = false;
+    settings.profile = false;
     settings.dataset_directory.clear();
     settings.dataset_files.clear();
     let mut seal = Sealed {
