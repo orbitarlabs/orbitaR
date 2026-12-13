@@ -1,9 +1,13 @@
-use crate::{synthetic_3d_draft, synthetic_draft, synthetic_meta_draft};
+use crate::{
+    synthetic_3d_draft, synthetic_draft, synthetic_draft_on, synthetic_meta_draft,
+    with_core_kinetic,
+};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::{Failure, Outcome, run};
 use orbitar::model::{Cell, Draft, KPoints, Smearing, Solver, Spec};
-use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft};
+use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft, RadialGrid};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(super) fn input(positions: &[[f64; 3]], extra: &str) -> String {
@@ -1280,4 +1284,131 @@ fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     assert!(cold.ldos_fallback_steps().is_empty());
     let json: serde_json::Value = serde_json::from_str(&to_json(&cold)).unwrap();
     assert!(json.get("ldos_fallback_steps").is_none());
+}
+
+const FIVE_KPOINTS: &str = "list = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.25, 0.0, 0.0], [0.0, 0.25, 0.5], [0.1, 0.2, 0.3]]";
+
+const THREE_KPOINTS: &str = "list = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.1, 0.2, 0.3]]";
+
+const APART: [[f64; 3]; 2] = [[0.1, 0.2, 0.3], [0.62, 0.55, 0.83]];
+
+const CROWD: [[f64; 3]; 5] = [
+    [0.1, 0.2, 0.3],
+    [0.62, 0.55, 0.83],
+    [0.35, 0.85, 0.55],
+    [0.8, 0.1, 0.45],
+    [0.45, 0.4, 0.05],
+];
+
+const OPPOSED_MOMENTS: &str = "\n[spin]\nmoments = [1.5, -1.0, 1.0, -0.5, 0.5]\n";
+
+const ALIGNED_MOMENTS: &str = "\n[spin]\nmoments = [1.0, 1.0]\n";
+
+const LOOSE_STOP: &str = "\n[scf]\nenergy_tolerance_ha = 1e-5\n";
+
+const R2SCAN: &str = "\n[xc]\nfunctional = \"r2scan\"\n";
+
+const FORCES_AND_STRESS: &str = "\n[outputs]\nforces = true\nstress = true\n";
+
+fn coarse_meta(z: u8) -> Result<Dataset, Failure> {
+    assert_eq!(z, 6, "only carbon is asked for");
+    let grid = RadialGrid::logarithmic(1e-3, 0.03, 334).unwrap();
+    Ok(Dataset::try_from(with_core_kinetic(synthetic_draft_on(grid))).unwrap())
+}
+
+fn first_difference(a: &Value, b: &Value, path: &str) -> Option<String> {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+            keys.into_iter()
+                .find_map(|key| match (a.get(key), b.get(key)) {
+                    (Some(a), Some(b)) => first_difference(a, b, &format!("{path}/{key}")),
+                    _ => Some(format!("{path}/{key}")),
+                })
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => (a.iter().zip(b).enumerate())
+            .find_map(|(i, (a, b))| first_difference(a, b, &format!("{path}/{i}"))),
+        _ => (a != b).then(|| path.to_owned()),
+    }
+}
+
+fn outcome_at(
+    threads: usize,
+    atoms: &[[f64; 3]],
+    kpoints: &str,
+    extra: &str,
+    datasets: Datasets,
+) -> String {
+    let text = input(
+        atoms,
+        &format!("{extra}\n[parallel]\nthreads = {threads}\n"),
+    )
+    .replace("list = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]]", kpoints);
+    to_json(&run(&read_spec(&text).unwrap(), datasets, |_, _| {}).unwrap())
+}
+
+fn the_outcome_is_the_same_at_every_thread_count(
+    atoms: &[[f64; 3]],
+    kpoints: &str,
+    extra: &str,
+    datasets: Datasets,
+) {
+    let every = std::thread::available_parallelism().unwrap().get();
+    let one = outcome_at(1, atoms, kpoints, extra, datasets);
+    let parsed = |json: &str| -> Value { serde_json::from_str(json).unwrap() };
+    let count = kpoints.matches("], [").count() + 1;
+    assert_eq!(
+        parsed(&one)["kpoints_fractional"].as_array().map(Vec::len),
+        Some(count)
+    );
+    for threads in [3, every] {
+        let other = outcome_at(threads, atoms, kpoints, extra, datasets);
+        assert!(
+            other == one,
+            "{extra:?}: 1 and {threads} threads differ first at {:?}",
+            first_difference(&parsed(&one), &parsed(&other), "")
+        );
+    }
+}
+
+#[test]
+fn the_first_difference_names_its_json_path() {
+    let one = json!({"forces_ha_bohr": [[0.0, 1.0, 2.0]], "steps": 3});
+    let other = json!({"forces_ha_bohr": [[0.0, 1.5, 2.0]], "steps": 3});
+    assert_eq!(
+        first_difference(&one, &other, ""),
+        Some("/forces_ha_bohr/0/1".to_owned())
+    );
+    assert_eq!(first_difference(&one, &one, ""), None);
+}
+
+#[test]
+fn a_pbe_spin_cell_of_ten_occupied_bands_has_the_same_outcome_forces_and_stress_at_every_thread_count()
+ {
+    the_outcome_is_the_same_at_every_thread_count(
+        &CROWD,
+        THREE_KPOINTS,
+        &format!("{OPPOSED_MOMENTS}{FORCES_AND_STRESS}"),
+        synthetic,
+    );
+}
+
+#[test]
+fn an_r2scan_cell_has_the_same_outcome_forces_and_stress_at_every_thread_count() {
+    the_outcome_is_the_same_at_every_thread_count(
+        &APART,
+        FIVE_KPOINTS,
+        &format!("{R2SCAN}{FORCES_AND_STRESS}"),
+        coarse_meta,
+    );
+}
+
+#[test]
+fn an_r2scan_spin_cell_has_the_same_outcome_at_every_thread_count() {
+    the_outcome_is_the_same_at_every_thread_count(
+        &APART,
+        THREE_KPOINTS,
+        &format!("{R2SCAN}{ALIGNED_MOMENTS}{LOOSE_STOP}"),
+        coarse_meta,
+    );
 }

@@ -1,3 +1,3 @@
-sha256 = "4ec43d1c8b1972150d405106822d0549f17b5595779c0564f0365583e3641ac1"
+sha256 = "01ec0afcc553f39057f7ef3ff32d42913c69ea866106e43055c283fb5ee2458e"
 reviewer = "PENDING"
-reason = "Name gemm-common cache.rs:566 beside gemm.rs:352 as the source of the one inner pass for the 256-row blocks in the block_rows exclusions' reason."
+reason = "Name gemm-common cache.rs:566 beside gemm.rs:352 as the source of the one inner pass past 64 × 64 in the block_rows exclusions' reason."
