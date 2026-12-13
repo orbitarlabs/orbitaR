@@ -1,3 +1,3 @@
 sha256 = "d75eeed1ae94538cb1c5ef6afc6cf9fd924b128ed036f97a6d27d43fd57a365e"
-reviewer = "PENDING"
+reviewer = "fable-review-84-eb06824"
 reason = "tests: results declares the integrity module, whose tests seed one edit per record rule and check that collect, render and science refuse it, or keep a failing record"
