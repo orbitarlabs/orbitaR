@@ -113,8 +113,9 @@ exclude_re = [
   "replace \\* with (/|\\+) in calibrate$",
   # block_rows: a smaller guard product, or the other block size, only splits a product less often or in other row
   # blocks, each on the whole product's kernel (src/pw/parallel.rs NANO) and in one inner pass: accumulate's inner
-  # sizes are projector counts, below the 512 where faer's kernels split the inner sum (gemm-common 0.19.0 gemm.rs:352,
-  # private-gemm-x86 0.1.22 lib.rs:1272); or, at n = 1 or k = 1, where `*` to `+`
+  # sizes are projector counts, below the 512 where faer's kernels split the inner sum (gemm-common 0.19.0 gemm.rs:352
+  # up to 64 × 64 and cache.rs:566 `.max(512).min(k)` past 64 × 64, private-gemm-x86 0.1.22 lib.rs:1272); or, at
+  # n = 1 or k = 1, where `*` to `+`
   # grows the guard, every row block and the whole take faer's vector kernel (tests/pw/parallel.rs (700, 9, 1),
   # (513, 1, 9), (600, 1, 1000)).
   "replace \\* with [+/] in block_rows$",

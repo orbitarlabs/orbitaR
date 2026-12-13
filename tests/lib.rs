@@ -100,7 +100,10 @@ fn synthetic_draft() -> DatasetDraft {
 }
 
 fn synthetic_meta_draft() -> DatasetDraft {
-    let mut d = synthetic_draft();
+    with_core_kinetic(synthetic_draft())
+}
+
+fn with_core_kinetic(mut d: DatasetDraft) -> DatasetDraft {
     let r = d.grid.radii().to_vec();
     let c = 0.3 * (3.0 * std::f64::consts::PI.powi(2)).powf(2.0 / 3.0);
     let above = |n: &[f64], alpha: f64| -> Vec<f64> {
@@ -155,18 +158,7 @@ fn synthetic_3d_draft() -> DatasetDraft {
     d.core_electrons = 18.0;
     d.valence_electrons = 8.0;
     d.core_density.iter_mut().for_each(|n| *n *= 9.0);
-    let c = 0.3 * (3.0 * std::f64::consts::PI.powi(2)).powf(2.0 / 3.0);
-    let above = |n: &[f64], alpha: f64| -> Vec<f64> {
-        (n.iter().zip(&r))
-            .map(|(n, x)| c * n.max(0.0).powf(5.0 / 3.0) + alpha * alpha * x * x * n)
-            .collect()
-    };
-    let (ae, pseudo) = (
-        above(&d.core_density, 4.0),
-        above(&d.pseudo_core_density, 1.0),
-    );
-    d.core_kinetic = Some(CoreKinetic::checked(&d.grid, ae, pseudo).unwrap());
-    d
+    with_core_kinetic(d)
 }
 
 fn synthetic_silicon() -> DatasetDraft {
