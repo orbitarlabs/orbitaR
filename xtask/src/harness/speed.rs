@@ -463,6 +463,13 @@ pub(crate) fn memory(records: &[&BlockRecord], logs: Logs) -> Metrics {
     Metrics::from([(RSS_EXPONENT.to_owned(), exponent)])
 }
 
+pub(crate) fn abinit_block<'a>(
+    records: impl IntoIterator<Item = &'a BlockRecord>,
+    input: &str,
+) -> Option<&'a BlockRecord> {
+    (records.into_iter()).find(|r| r.code == Code::Rival(Rival::Abinit) && r.input == input)
+}
+
 pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
     let at = format!(
         "{} {} at {} threads",

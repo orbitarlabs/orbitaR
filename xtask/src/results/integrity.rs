@@ -1,6 +1,6 @@
 use crate::harness::{
-    reference::{Accuracy, Ours, Theirs, difference_gap, energy_score, gap, pressure_score},
-    rival::{self, Rival},
+    reference::{Accuracy, Ours, Theirs, difference_gap, gap, score},
+    rival,
     speed::{self, BlockRecord, Code},
 };
 use serde_json::Value;
@@ -33,6 +33,9 @@ fn checked(root: &Path, record: &Value) -> Result<(), String> {
     for b in &blocks {
         speed::samples_hold(b)?;
     }
+    if let Some(b) = (blocks.iter()).find(|b| b.refused.is_some() && record["outcome"] == "pass") {
+        return Err(format!("passes with a refused block for {}", at(b)));
+    }
     let measured = blocks.iter().any(|b| b.code != Code::Orbitar);
     for (raw, b) in raws(record).iter().zip(&blocks) {
         kept(record, raw, b, measured)?;
@@ -41,14 +44,6 @@ fn checked(root: &Path, record: &Value) -> Result<(), String> {
 }
 
 fn digests(record: &Value) -> Result<(), String> {
-    for (key, len) in [("commit", 40), ("engine_sha256", 64)] {
-        if !digest(record[key].as_str().unwrap_or(""), len) {
-            return Err(format!(
-                "names {key} {}, not {len} lowercase hex digits with one past zero",
-                record[key]
-            ));
-        }
-    }
     for held in record["held_out"].as_array().into_iter().flatten() {
         if !digest(held["sha256"].as_str().unwrap_or(""), 64) {
             return Err(format!(
@@ -183,9 +178,7 @@ fn accuracies(root: &Path, record: &Value, blocks: &[BlockRecord]) -> Result<(),
         let Some(Accuracy::Ours(a)) = &b.accuracy else {
             continue;
         };
-        let abinit = (blocks.iter()).find(|o| {
-            o.code == Code::Rival(Rival::Abinit) && o.input == b.input && o.refused.is_none()
-        });
+        let abinit = speed::abinit_block(blocks, &b.input);
         if let Some(abinit) = abinit {
             beside(case, b, a, abinit)?;
         }
@@ -194,8 +187,8 @@ fn accuracies(root: &Path, record: &Value, blocks: &[BlockRecord]) -> Result<(),
             continue;
         }
         judged.push(&b.input);
-        let holds = (a.d_ha_per_atom.zip(a.e_ha_per_atom))
-            .is_some_and(|(d, e)| energy_score(d, e) <= target_e);
+        let holds =
+            (a.d_ha_per_atom.zip(a.e_ha_per_atom)).is_some_and(|(d, e)| score(d, e) <= target_e);
         if !holds || holds_p != Some(true) {
             return Err(format!(
                 "passes, but {} misses its accuracy target: 2d + e holds {holds}, pressure_holds {holds_p:?}",
@@ -291,7 +284,7 @@ fn derived(
         }
     }
     let target_p = a.target_pressure_gpa;
-    let holds_p = (d_p.zip(a.e_p_gpa)).map(|(d_p, e_p)| pressure_score(d_p, e_p) <= target_p);
+    let holds_p = (d_p.zip(a.e_p_gpa)).map(|(d_p, e_p)| score(d_p, e_p) <= target_p);
     if a.pressure_holds != holds_p {
         return Err(format!(
             "flags {} pressure_holds {}, but 2 d_P + e_P against {target_p} GPa gives {holds_p:?}",

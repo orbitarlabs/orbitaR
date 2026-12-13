@@ -986,9 +986,8 @@ fn accuracies(
             }));
             continue;
         }
-        let theirs = (blocks.iter().zip(timed.iter()))
-            .find(|(o, _)| o.input == b.input && o.rival.as_ref().is_some_and(|r| r.code == abinit))
-            .and_then(|(_, t)| t.record.e_ref_ha);
+        let theirs =
+            speed::abinit_block(timed.iter().map(|t| &t.record), b.input).and_then(|t| t.e_ref_ha);
         let atoms = b.atoms as f64;
         let ours_e1 = timed[i].record.e_ref_ha;
         let d_e1 = (theirs.zip(ours_e1)).map(|(a, o)| reference::gap(o, a) / atoms);
@@ -1029,8 +1028,7 @@ fn accuracies(
             .as_ref()
             .ok()
             .map(|&(o, a, _)| reference::gap(o, a));
-        let holds_p =
-            (d_p.zip(e_p)).map(|(d_p, e_p)| reference::pressure_score(d_p, e_p) <= target_p);
+        let holds_p = (d_p.zip(e_p)).map(|(d_p, e_p)| reference::score(d_p, e_p) <= target_p);
         timed[i].record.accuracy = Some(reference::Accuracy::Ours(Box::new(reference::Ours {
             d_ha_per_atom: d,
             d_e1_ha_per_atom: d_e1,
@@ -1066,7 +1064,7 @@ fn accuracies(
             continue;
         }
         match (d, e) {
-            (Some(d), Some(e)) if reference::energy_score(d, e) <= target => {}
+            (Some(d), Some(e)) if reference::score(d, e) <= target => {}
             (Some(d), Some(e)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2d + e = 2 · {d:e} + {e:e} Ha per atom is past the target {target:e}",
                 b.input
@@ -1077,7 +1075,7 @@ fn accuracies(
             )),
         }
         match measured.as_ref().map(|&(o, a, e_p)| (reference::gap(o, a), e_p)) {
-            Ok((d_p, e_p)) if reference::pressure_score(d_p, e_p) <= target_p => {}
+            Ok((d_p, e_p)) if reference::score(d_p, e_p) <= target_p => {}
             Ok((d_p, e_p)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · {d_p:e} + {e_p:e} GPa is past the target {target_p:e}",
                 b.input

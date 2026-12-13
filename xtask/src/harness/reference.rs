@@ -135,11 +135,7 @@ impl Stop {
     }
 }
 
-pub(crate) fn energy_score(live_gap: f64, cutoff_residual: f64) -> f64 {
-    2.0 * live_gap + cutoff_residual
-}
-
-pub(crate) fn pressure_score(live_gap: f64, cutoff_residual: f64) -> f64 {
+pub(crate) fn score(live_gap: f64, cutoff_residual: f64) -> f64 {
     2.0 * live_gap + cutoff_residual
 }
 
@@ -267,7 +263,7 @@ pub(crate) fn stops(initial: f64, floor: f64) -> impl Iterator<Item = f64> {
 pub(crate) fn pressure_budget(bound: f64) -> f64 {
     let live_reference_count = 1.0;
     let cutoff_reference_count = 2.0;
-    bound * REFERENCE_DRIFT_SHARE / pressure_score(live_reference_count, cutoff_reference_count)
+    bound * REFERENCE_DRIFT_SHARE / score(live_reference_count, cutoff_reference_count)
 }
 
 pub(crate) fn stress_decks(stop: f64) -> [String; 2] {

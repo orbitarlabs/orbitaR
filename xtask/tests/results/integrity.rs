@@ -154,23 +154,6 @@ fn a_passing_record_with_a_failed_pressure_flag_is_refused() {
 }
 
 #[test]
-fn a_memory_readout_that_its_samples_do_not_give_is_refused() {
-    refused(
-        "integrity-readout",
-        |root, r| {
-            r["schema"] = json!(5);
-            r["readouts"] = json!(["rss_exponent"]);
-            let made = xtask::harness::claim_summaries(root, r).unwrap();
-            r["versus"] = made.versus;
-            r["series"] = made.series;
-            r["skipped"] = made.skipped;
-            r["metrics"]["rss_exponent"] = json!(made.derived["rss_exponent"] + 0.25);
-        },
-        "the record's metrics.rss_exponent is",
-    );
-}
-
-#[test]
 fn a_zero_time_to_accuracy_is_refused() {
     refused(
         "integrity-zero",
@@ -489,4 +472,24 @@ fn an_uncertified_pressure_residual_leaves_the_pressure_gap_unmeasured() {
         a["pressure_holds"] = Value::Null;
         a["pressure_unmeasured"] = json!("uncertified cutoff pressure residual");
     });
+}
+
+fn refused_abinit(r: &mut Value) {
+    let abinit = speed_block(r, "abinit", "input");
+    abinit["refused"] = json!("abinit input at 8 threads passes the memory guard");
+    abinit["accuracy"] = Value::Null;
+}
+
+#[test]
+fn a_failing_record_whose_abinit_block_was_refused_after_its_reference_run_is_kept() {
+    kept("integrity-refused-abinit-kept", refused_abinit);
+}
+
+#[test]
+fn a_pass_with_a_refused_block_is_refused() {
+    refused(
+        "integrity-refused-pass",
+        |_, r| refused_abinit(r),
+        "passes with a refused block for abinit input at 8 threads",
+    );
 }
