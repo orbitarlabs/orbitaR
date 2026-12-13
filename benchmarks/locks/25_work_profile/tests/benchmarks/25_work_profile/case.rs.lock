@@ -1,3 +1,3 @@
 sha256 = "b552c6dbfea788c48f06d0d18d595f8f94089abdc65b767b53a71020cb2cd007"
-reviewer = "PENDING"
+reviewer = "fable-review-83-cd492f8"
 reason = "New case 25 measure: derives each step's S columns, coarse transforms, Rayleigh-Ritz solves and density evaluations from H columns, 8 occupied bands and 2 k-points, and reports the largest gap."

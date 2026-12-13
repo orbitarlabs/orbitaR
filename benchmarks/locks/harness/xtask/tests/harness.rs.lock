@@ -1,3 +1,3 @@
 sha256 = "caa539549e8a60a323367d097722c8cfb1e6dc5c70d3b8088d3785773cd40652"
-reviewer = "PENDING"
+reviewer = "fable-review-83-cd492f8"
 reason = "Two tests: a profile that differs between runs stays out of the rotation, and Output::profile reads the table or names its switch when it is missing."
