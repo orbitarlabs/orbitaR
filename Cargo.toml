@@ -14,7 +14,7 @@ faer = { version = "=0.24.4", default-features = false, features = ["std", "lina
 gauss-quad = "=0.3.2"
 hyperjet = "=1.15.0"
 libm = "=0.2.16"
-mimalloc = { version = "=0.1.52", default-features = false }
+mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
 moyo = "=0.21.0"
 rayon = "=1.12.0"
 roxmltree = "=0.21.2"

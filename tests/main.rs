@@ -206,6 +206,58 @@ fn version_prints_the_cargo_version_and_the_build_commit() {
     assert_eq!(stdout, format!("orbitar {version} (commit {commit})\n"));
 }
 
+const WIDE_EMPTY_LATTICE: &str = "schema = 1\n\n[structure]\n\
+    cell_bohr = [[0.0, 5.13, 5.13], [5.13, 0.0, 5.13], [5.13, 5.13, 0.0]]\n\n\
+    [basis]\ncutoff_ha = 120.0\n\n[kpoints]\nmesh = [4, 4, 4]\nsymmetry = false\n\n\
+    [bands]\ncount = 64\n";
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "transparent huge pages and /proc/<pid>/smaps_rollup exist only on Linux"
+)]
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the test reads the huge pages of a running engine, the cargo build or the wheel's"
+)]
+fn the_engine_maps_no_transparent_huge_pages() {
+    let engine = std::env::var_os("ORBITAR_PYTHON").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_BIN_EXE_orbitar")),
+        |python| std::path::Path::new(&python).with_file_name("orbitar"),
+    );
+    let root =
+        crate::io::run::directory("huge-pages", &[("input.toml", WIDE_EMPTY_LATTICE.into())]);
+    let field = |rollup: &str, name: &str| -> u64 {
+        (rollup.lines())
+            .find_map(|line| line.strip_prefix(name))
+            .and_then(|rest| rest.trim().trim_end_matches(" kB").parse().ok())
+            .unwrap_or(0)
+    };
+    let mut grown = false;
+    for _ in 0..5 {
+        let mut child = std::process::Command::new(&engine)
+            .args(["run", root.join("input.toml").to_str().unwrap()])
+            .env_remove("MIMALLOC_ALLOW_THP")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let rollup = format!("/proc/{}/smaps_rollup", child.id());
+        while child.try_wait().unwrap().is_none() {
+            let Ok(text) = std::fs::read_to_string(&rollup) else {
+                continue;
+            };
+            assert_eq!(field(&text, "AnonHugePages:"), 0, "{text}");
+            grown |= field(&text, "Rss:") >= 8 << 10;
+        }
+        if grown {
+            return;
+        }
+    }
+    panic!("{} never grew past 8 MiB while it ran", engine.display());
+}
+
 #[test]
 fn anything_but_run_and_one_path_is_a_usage_error() {
     for args in [
