@@ -30,6 +30,10 @@ const PAW_MESH_SPIN_FIELDS: u128 = 9;
 const BAND_WORDS_PER_COLUMN: u128 = 4;
 const BAND_VECTORS: u128 = 5;
 const WAVEFUNCTION_GENERATIONS: u128 = 2;
+#[cfg(target_os = "macos")]
+const RECLAIM_LAG_BYTES_PER_THREAD: u128 = 8 << 20;
+#[cfg(not(target_os = "macos"))]
+const RECLAIM_LAG_BYTES_PER_THREAD: u128 = 17 << 19;
 const WORD: u128 = size_of::<f64>() as u128;
 const COMPLEX: u128 = size_of::<crate::pw::c64>() as u128;
 const BASIS_ROW_BYTES: u128 =
@@ -289,6 +293,7 @@ impl Crystal<'_> {
         let products = (s.threads + 1) * gemm_common::cache::CACHE_INFO[1].cache_bytes as u128;
         let steady = tally.reserved - budget.held_blocks
             + products
+            + s.threads * RECLAIM_LAG_BYTES_PER_THREAD
             + tally.geometry
             + self.persistent_bytes()
             + WORD * s.spins * (1 + s.tau) * s.coarse
