@@ -108,7 +108,7 @@ max_iterations = 100                       # default 100
 # options: "linear" | "pulay" | "broyden"
 mixer = "pulay"                            # default "pulay"; the others exit 3
 # smearing needs bands.count; k-point blocks past the plan spill beside the input; too small: exit 2 with the minimum
-memory_budget_mib = 12000                  # left out: all in memory; else the peak process RSS in MiB that the plan stays under
+memory_budget_mib = 12000                  # left out: all in memory; else peak RSS in MiB that the plan stays under
 
 [checkpoint]                               # left out: no checkpoints; an SCF calculation only
 directory = "ckpt"                         # required here; rerun the input to resume from a matching checkpoint
