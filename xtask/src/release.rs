@@ -1321,7 +1321,7 @@ fn readme_tests(root: &Path, python: PathBuf, env: &Env) -> Findings {
         "unit",
         "--",
         "main::the_readme_ase",
-        "main::the_engine_maps_no_transparent_huge_pages",
+        "main::the_engine_never_advises_transparent_huge_pages",
     ];
     crate::cargo(env, root, &test, &vars)
 }

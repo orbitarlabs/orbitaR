@@ -214,28 +214,33 @@ const WIDE_EMPTY_LATTICE: &str = "schema = 1\n\n[structure]\n\
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "transparent huge pages and /proc/<pid>/smaps_rollup exist only on Linux"
+    ignore = "madvise(MADV_HUGEPAGE) and the VmFlags of /proc/<pid>/smaps exist only on Linux"
 )]
 #[expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "the test reads the huge pages of a running engine, the cargo build or the wheel's"
+    reason = "the test reads the mappings of a running engine, the cargo build or the wheel's"
 )]
-fn the_engine_maps_no_transparent_huge_pages() {
+fn the_engine_never_advises_transparent_huge_pages() {
     let engine = std::env::var_os("ORBITAR_PYTHON").map_or_else(
         || std::path::PathBuf::from(env!("CARGO_BIN_EXE_orbitar")),
         |python| std::path::Path::new(&python).with_file_name("orbitar"),
     );
     let root =
         crate::io::run::directory("huge-pages", &[("input.toml", WIDE_EMPTY_LATTICE.into())]);
-    let field = |rollup: &str, name: &str| -> u64 {
-        (rollup.lines())
-            .find_map(|line| line.strip_prefix(name))
-            .and_then(|rest| rest.trim().trim_end_matches(" kB").parse().ok())
-            .unwrap_or(0)
+    let advised = |smaps: &str| {
+        (smaps.lines())
+            .filter_map(|line| line.strip_prefix("VmFlags:"))
+            .filter(|flags| flags.split_whitespace().any(|flag| flag == "hg"))
+            .count()
     };
-    let mut grown = false;
+    let anonymous_kib = |smaps: &str| -> u64 {
+        (smaps.lines())
+            .filter_map(|line| line.strip_prefix("Anonymous:"))
+            .filter_map(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok())
+            .sum()
+    };
     for _ in 0..5 {
         let mut child = std::process::Command::new(&engine)
             .args(["run", root.join("input.toml").to_str().unwrap()])
@@ -243,19 +248,32 @@ fn the_engine_maps_no_transparent_huge_pages() {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let rollup = format!("/proc/{}/smaps_rollup", child.id());
-        while child.try_wait().unwrap().is_none() {
-            let Ok(text) = std::fs::read_to_string(&rollup) else {
+        let smaps = format!("/proc/{}/smaps", child.id());
+        let mut grown = false;
+        let mut offending = None;
+        while offending.is_none() && child.try_wait().unwrap().is_none() {
+            let Ok(text) = std::fs::read_to_string(&smaps) else {
                 continue;
             };
-            assert_eq!(field(&text, "AnonHugePages:"), 0, "{text}");
-            grown |= field(&text, "Rss:") >= 8 << 10;
+            grown |= anonymous_kib(&text) >= 4 << 10;
+            offending = (advised(&text) > 0).then_some(text);
+        }
+        if let Some(text) = offending {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!(
+                "{} advised huge pages on a mapping:\n{text}",
+                engine.display()
+            );
         }
         if grown {
             return;
         }
     }
-    panic!("{} never grew past 8 MiB while it ran", engine.display());
+    panic!(
+        "{} never held 4 MiB of anonymous memory while it ran",
+        engine.display()
+    );
 }
 
 #[test]
