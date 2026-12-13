@@ -1,3 +1,4 @@
+use super::crystal::memory::Budget;
 use super::crystal::{Crystal, Density, Field, Start};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
@@ -113,42 +114,76 @@ struct ScfProblem<'a> {
     stops: (f64, f64, f64),
 }
 
+fn starting_bands(draft: &Draft, electrons: f64) -> usize {
+    match draft.bands {
+        Some(n) => n,
+        None if !smeared(draft) => (electrons / 2.0).ceil() as usize,
+        None => {
+            let net_spin_moment: f64 = draft.moments.iter().flatten().sum();
+            (electrons.ceil() as usize).div_ceil(2)
+                + draft.atoms.len().div_ceil(ATOMS_PER_BAND)
+                + (net_spin_moment.abs() / MOMENT_PER_EXTRA_BAND).ceil() as usize
+        }
+    }
+}
+
+fn smeared(draft: &Draft) -> bool {
+    draft.smearing.unwrap_or(Smearing::Fixed) != Smearing::Fixed
+}
+
 pub(super) fn ground_state(
     spec: &Spec,
     datasets: &[Dataset],
     warm: Option<&mut Warm>,
+    baseline: &mut Option<u128>,
     diagnose: bool,
     on_step: impl FnMut(usize, f64),
 ) -> Result<(Ground, Warm), Failure> {
-    if spec.draft().memory_budget_mib.is_some() {
-        ground_with::<Budgeted>(spec, datasets, warm, diagnose, on_step)
-    } else {
-        ground_with::<Memory>(spec, datasets, warm, diagnose, on_step)
+    let draft = spec.draft();
+    let Some(mib) = draft.memory_budget_mib else {
+        return ground_with::<Memory>(spec, datasets, warm, ((), baseline), diagnose, on_step);
+    };
+    let electrons = (draft.atoms.iter())
+        .map(|&(z, _)| {
+            (datasets.iter())
+                .find(|d| d.draft().z == f64::from(z))
+                .map_or(0.0, |d| d.draft().valence_electrons)
+        })
+        .sum();
+    let bands = starting_bands(draft, electrons);
+    if draft.bands.is_none() && smeared(draft) {
+        return Err(Failure::Invalid(format!(
+            "scf.memory_budget_mib with smeared occupations requires bands.count: without it the band \
+             count grows during the SCF; this input starts at bands.count = {bands}"
+        )));
     }
+    let held = warm.as_ref().map_or((0, 0), |w| w.held_bytes());
+    let budget = Budget::new(
+        mib,
+        bands + EXTRA_BANDS_AT_REPORTED_EDGE,
+        draft.solver,
+        held,
+    );
+    ground_with::<Budgeted>(spec, datasets, warm, (budget, baseline), diagnose, on_step)
 }
 
 fn ground_with<S: Shelf>(
     spec: &Spec,
     datasets: &[Dataset],
     warm: Option<&mut Warm>,
+    (mut budget, baseline): (S::Budget, &mut Option<u128>),
     diagnose: bool,
     mut on_step: impl FnMut(usize, f64),
 ) -> Result<(Ground, Warm), Failure> {
     let draft = spec.draft();
     let pool = pool(spec.threads()).map_err(Failure::Unsupported)?;
-    let crystal = on(pool.as_ref(), || Crystal::assembled(spec, datasets))?;
+    let crystal = on(pool.as_ref(), || {
+        Crystal::assembled(spec, datasets, S::tally(&mut budget), baseline)
+    })?;
+    let shelf = S::open(&crystal, budget)?;
     let smearing = draft.smearing.unwrap_or(Smearing::Fixed);
     let smeared = smearing != Smearing::Fixed;
-    let reported = match draft.bands {
-        Some(n) => n,
-        None if !smeared => (crystal.electrons / 2.0).ceil() as usize,
-        None => {
-            let net_spin_moment: f64 = draft.moments.iter().flatten().sum();
-            (crystal.electrons.ceil() as usize).div_ceil(2)
-                + draft.atoms.len().div_ceil(ATOMS_PER_BAND)
-                + (net_spin_moment.abs() / MOMENT_PER_EXTRA_BAND).ceil() as usize
-        }
-    };
+    let reported = starting_bands(draft, crystal.electrons);
     let (thinnest, fewest) = (crystal.points.iter().map(|p| p.fft.len()).enumerate())
         .min_by_key(|&(_, n)| n)
         .unwrap_or((0, 0));
@@ -163,16 +198,21 @@ fn ground_with<S: Shelf>(
         atoms: draft.atoms.iter().map(|&(z, _)| (z, [0.0; 3])).collect(),
         ..draft.clone()
     };
-    let warm = warm.filter(|w| w.settings == settings && w.kpoints == crystal.kpoints);
+    let warm = match warm {
+        Some(w) if w.settings == settings && w.kpoints == crystal.kpoints => Some(w),
+        Some(w) if S::BUDGETED => {
+            w.solution.vectors = WarmBlocks::Memory(Vec::new());
+            None
+        }
+        _ => None,
+    };
     let mut store = draft
         .checkpoint
         .as_ref()
-        .map(|setting| setting.open(draft, datasets))
+        .map(|setting| setting.open(spec.run_directory(), draft, datasets))
         .transpose()?;
     let cold = warm.is_none();
-    let first_reported = warm.as_ref().map_or(reported, |w| w.solution.reported);
-    let first_shelf = S::for_geometry(&crystal, first_reported + EXTRA_BANDS_AT_REPORTED_EDGE)?;
-    let (fresh, mixing) = Iteration::fresh(&crystal, reported, warm, &free, &first_shelf)?;
+    let (fresh, mixing) = Iteration::fresh(&crystal, reported, warm, &free, &shelf)?;
     let valence = (crystal.electrons / 2.0) as usize;
     let can_use_ldos = cold
         && smearing == Smearing::FermiDirac
@@ -205,7 +245,6 @@ fn ground_with<S: Shelf>(
     let mut restore_error = None;
     let restored = store.as_ref().and_then(|store| {
         let mut input = store.load(S::BUDGETED)?;
-        let mut destination = None;
         Iteration::restored(
             &mut input,
             &crystal,
@@ -213,13 +252,9 @@ fn ground_with<S: Shelf>(
             &free,
             &problem.mixing,
             |i, v| {
-                let result = (|| {
-                    if destination.is_none() {
-                        destination = Some(first_shelf.with_columns(&crystal, v.ncols())?);
-                    }
-                    destination.as_ref().unwrap().hold(i, v).map_err(failure)
-                })();
-                result.map_err(|e| restore_error = Some(e)).ok()
+                (shelf.hold(i, v).map_err(failure))
+                    .map_err(|e| restore_error = Some(e))
+                    .ok()
             },
         )
     });
@@ -233,7 +268,7 @@ fn ground_with<S: Shelf>(
         if it.state.step >= draft.max_iterations {
             return Err(it.state.unconverged(problem.stops));
         }
-        match problem.advance::<S>(it, diagnose, &mut on_step, &first_shelf)? {
+        match problem.advance::<S>(it, diagnose, &mut on_step, &shelf)? {
             Advance::Continue(next) => {
                 if let Some(store) = store.as_mut().filter(|s| s.due()) {
                     store.save(|out| next.write(out)).map_err(io_error)?;
@@ -254,6 +289,15 @@ fn ground_with<S: Shelf>(
         solution,
     };
     Ok((ground, next))
+}
+
+impl Warm {
+    fn held_bytes(&self) -> (u128, u128) {
+        (
+            self.free.heap_bytes() + self.solution.output.heap_bytes(),
+            self.solution.vectors.resident_bytes(),
+        )
+    }
 }
 
 enum Advance<B> {
@@ -343,7 +387,7 @@ impl ScfProblem<'_> {
         it: Iteration<Start<S::Block>>,
         diagnose: bool,
         on_step: &mut impl FnMut(usize, f64),
-        initial: &S,
+        shelf: &S,
     ) -> Result<Advance<S::Block>, Failure> {
         let Iteration { guesses, state } = it;
         let State {
@@ -365,8 +409,7 @@ impl ScfProblem<'_> {
         let field = on(pool.as_ref(), || {
             crystal.field(&input, &crystal.fine(&input))
         });
-        let shelf = initial.with_columns(crystal, reported + EXTRA_BANDS_AT_REPORTED_EDGE)?;
-        let bands = crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance, &shelf)?;
+        let bands = crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance, shelf)?;
         let eigenvalues: Vec<Vec<Vec<f64>>> = (bands.iter())
             .map(|spin| {
                 (spin.iter())
@@ -529,9 +572,6 @@ impl ScfProblem<'_> {
                 EIGENSOLVER_TOLERANCE_BOUNDS[1],
             );
         }
-        let wider = (added != 0)
-            .then(|| initial.with_columns(crystal, grown + EXTRA_BANDS_AT_REPORTED_EDGE))
-            .transpose()?;
         let mut indices = 0..;
         let guesses = bands
             .into_iter()
@@ -539,9 +579,9 @@ impl ScfProblem<'_> {
                 spin.into_iter()
                     .zip(seeds.by_ref())
                     .zip(&mut indices)
-                    .map(|((b, seed), i)| match &wider {
-                        None => Ok(b.vectors),
-                        Some(shelf) => shelf.hold(i, b.vectors.unpack()?.widened(added, seed)),
+                    .map(|((b, seed), i)| match added {
+                        0 => Ok(b.vectors),
+                        _ => shelf.hold(i, b.vectors.unpack()?.widened(added, seed)),
                     })
                     .collect::<std::io::Result<Vec<_>>>()
             })

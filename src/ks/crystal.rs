@@ -18,7 +18,7 @@ use crate::pw::{
     kinetic_strain, lowest, per_point, pool_threads, random, ritz_start, ritz_start_paired,
 };
 use crate::xc::Variable;
-use memory::{budget_error, grid_reserve};
+use memory::{Tally, kpoint_bytes};
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -189,7 +189,7 @@ pub(super) struct Bands<B = Vectors> {
 }
 
 pub(super) struct Crystal<'a> {
-    spec: &'a Spec,
+    pub(super) spec: &'a Spec,
     coarse: Grid,
     fine: Grid,
     kinds: Vec<Kind>,
@@ -213,22 +213,17 @@ pub(super) struct Crystal<'a> {
 }
 
 impl<'a> Crystal<'a> {
-    pub(super) fn assembled(spec: &'a Spec, datasets: &[Dataset]) -> Result<Self, Failure> {
+    pub(super) fn assembled(
+        spec: &'a Spec,
+        datasets: &[Dataset],
+        mut tally: Option<&mut Tally>,
+        baseline: &mut Option<u128>,
+    ) -> Result<Self, Failure> {
         let draft = spec.draft();
         let (cell, cutoff, density_cutoff) =
             (&draft.cell, draft.cutoff_ha, spec.density_cutoff_ha());
         let coarse = Grid::coarse(cell, cutoff);
         let fine = Grid::fine(density_cutoff, &coarse);
-        let budget = draft
-            .memory_budget_mib
-            .map(|mib| memory::resident_bytes().map(|baseline| (baseline, (mib as u128) << 20)))
-            .transpose()?;
-        if let Some((baseline, limit)) = budget {
-            let grids = baseline + grid_reserve(spec, &coarse, &fine);
-            if grids > limit {
-                return Err(budget_error(grids, "grids"));
-            }
-        }
         let largest_l = (datasets.iter())
             .flat_map(|d| d.draft().channels.iter().map(|c| c.l))
             .max()
@@ -248,6 +243,12 @@ impl<'a> Crystal<'a> {
                 species,
             }
         });
+        if let Some(tally) = tally.as_deref_mut() {
+            tally.reserve(match *baseline {
+                Some(bytes) => bytes,
+                None => *baseline.insert(memory::resident_bytes()?),
+            });
+        }
         let atoms: Vec<Atom> = per_point(draft.atoms.len(), |atom| {
             let (z, position) = draft.atoms[atom];
             let kind = (datasets.iter())
@@ -372,23 +373,21 @@ impl<'a> Crystal<'a> {
                 projectors,
             }
         };
-        let points = if let Some((_, limit)) = budget {
-            let mut bytes = memory::resident_bytes()?
-                + grid_reserve(spec, &coarse, &fine)
-                + (kpoints.points().len() + draft.kpoints.points().len()) as u128
-                    * memory::KPOINT_METADATA_BYTES;
-            (0..kpoints.points().len())
-                .map(|i| {
+        let points = match tally {
+            Some(tally) => {
+                tally.reserve(kpoint_bytes(spec, kpoints.points().len()));
+                let mut points = Vec::new();
+                for i in 0..kpoints.points().len() {
                     let point = build_point(i);
-                    bytes += point.geometry_bytes();
-                    if bytes > limit {
-                        return Err(budget_error(bytes, "k-point geometry"));
+                    if tally.admit(&point) {
+                        points.push(point);
+                    } else {
+                        points = Vec::new();
                     }
-                    Ok(point)
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            per_point(kpoints.points().len(), build_point)
+                }
+                points
+            }
+            None => per_point(kpoints.points().len(), build_point),
         };
         let mut crystal = Self {
             spec,

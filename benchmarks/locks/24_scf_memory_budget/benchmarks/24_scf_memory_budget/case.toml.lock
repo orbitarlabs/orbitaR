@@ -1,3 +1,3 @@
-sha256 = "90928bde58cdb651da347f3b724ec70c3f522a7b9f9e85e2475540a563d7adab"
+sha256 = "e9baf1c60cc68f9944e40afea77d11631fe8f87d88aa34888d8ff8e919bb7223"
 reviewer = "PENDING"
-reason = "Require exact output equality, nonempty scratch and a measured peak on each side of the budget."
+reason = "case 24 drops the calibration deck that nothing reads"

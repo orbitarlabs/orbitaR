@@ -87,6 +87,7 @@ pub fn run(
 #[derive(Default)]
 pub struct Session {
     warm: Option<Warm>,
+    baseline: Option<u128>,
 }
 
 impl Session {
@@ -97,7 +98,14 @@ impl Session {
         on_step: impl FnMut(usize, f64),
     ) -> Result<Outcome, Failure> {
         let mut warm = self.warm.take();
-        let (outcome, next, _) = solve(spec, dataset, warm.as_mut(), false, on_step)?;
+        let (outcome, next, _) = solve(
+            spec,
+            dataset,
+            warm.as_mut(),
+            &mut self.baseline,
+            false,
+            on_step,
+        )?;
         self.warm = next;
         Ok(outcome)
     }
@@ -108,7 +116,7 @@ pub fn run_diagnosed(
     dataset: impl FnMut(u8) -> Result<Dataset, Failure>,
     on_step: impl FnMut(usize, f64),
 ) -> Result<(Outcome, Option<Diagnosis>), Failure> {
-    let (outcome, _, diagnosis) = solve(spec, dataset, None, true, on_step)?;
+    let (outcome, _, diagnosis) = solve(spec, dataset, None, &mut None, true, on_step)?;
     Ok((outcome, diagnosis))
 }
 
@@ -133,6 +141,7 @@ fn solve(
     spec: &Spec,
     mut dataset: impl FnMut(u8) -> Result<Dataset, Failure>,
     warm: Option<&mut Warm>,
+    baseline: &mut Option<u128>,
     diagnose: bool,
     on_step: impl FnMut(usize, f64),
 ) -> Result<(Outcome, Option<Warm>, Option<Diagnosis>), Failure> {
@@ -179,7 +188,7 @@ fn solve(
             )));
         }
     }
-    let (ground, next) = ground_state(spec, &datasets, warm, diagnose, on_step)?;
+    let (ground, next) = ground_state(spec, &datasets, warm, baseline, diagnose, on_step)?;
     let outcome = Outcome {
         kpoints: ground.kpoints,
         basis_sizes: ground.basis_sizes,

@@ -11,6 +11,7 @@ exclude = ["datasets/*/"]
 [dependencies]
 compensated-summation = "=0.3.1"
 faer = { version = "=0.24.4", default-features = false, features = ["std", "linalg"] }
+gemm-common = { version = "=0.19.0", default-features = false }
 gauss-quad = "=0.3.2"
 hyperjet = "=1.15.0"
 libm = "=0.2.16"
@@ -24,6 +25,9 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 sha2 = "=0.11.1"
 toml = "=1.1.8"
+
+[dev-dependencies]
+peak_alloc = "=0.3.0"
 
 [[test]]
 name = "unit"

@@ -1,5 +1,8 @@
 use super::Failure;
-use super::crystal::{Crystal, Vectors, memory::Plan};
+use super::crystal::{
+    Crystal, Vectors,
+    memory::{Budget, Plan, Tally},
+};
 use super::snapshot::{Reader, Writer};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -7,6 +10,7 @@ use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub(crate) trait ScratchIo: Read + Write + Seek + Send {
+    fn report_plan(&self, resident: usize, blocks: usize, pooled_solves: bool);
     fn report_size(&self);
 }
 
@@ -39,10 +43,11 @@ pub(super) enum WarmBlocks {
 
 pub(super) trait Shelf: Sized + Sync {
     type Block: Block;
+    type Budget: Send;
     const BUDGETED: bool;
+    fn tally(budget: &mut Self::Budget) -> Option<&mut Tally>;
+    fn open(crystal: &Crystal<'_>, budget: Self::Budget) -> Result<Self, Failure>;
     fn pooled_solves(&self) -> bool;
-    fn for_geometry(crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure>;
-    fn with_columns(&self, crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure>;
     fn hold(&self, index: usize, vectors: Vectors) -> io::Result<Self::Block>;
     fn finish(blocks: Vec<Vec<Self::Block>>) -> WarmBlocks;
 }
@@ -51,15 +56,16 @@ pub(super) struct Memory;
 
 impl Shelf for Memory {
     type Block = Vectors;
+    type Budget = ();
     const BUDGETED: bool = false;
+    fn tally((): &mut ()) -> Option<&mut Tally> {
+        None
+    }
+    fn open(_: &Crystal<'_>, (): ()) -> Result<Self, Failure> {
+        Ok(Self)
+    }
     fn pooled_solves(&self) -> bool {
         true
-    }
-    fn for_geometry(_: &Crystal<'_>, _: usize) -> Result<Self, Failure> {
-        Ok(Self)
-    }
-    fn with_columns(&self, _: &Crystal<'_>, _: usize) -> Result<Self, Failure> {
-        Ok(Self)
     }
     fn hold(&self, _: usize, vectors: Vectors) -> io::Result<Vectors> {
         Ok(vectors)
@@ -90,8 +96,6 @@ impl Drop for Scratch {
 type File = Arc<Mutex<Scratch>>;
 
 pub(super) struct Budgeted {
-    columns: usize,
-    baseline: u128,
     plan: Plan,
     file: File,
 }
@@ -153,22 +157,22 @@ impl Block for Stored {
 
 impl Shelf for Budgeted {
     type Block = Stored;
+    type Budget = Budget;
     const BUDGETED: bool = true;
-    fn pooled_solves(&self) -> bool {
-        self.plan.pooled_solves
+    fn tally(budget: &mut Budget) -> Option<&mut Tally> {
+        Some(budget.tally())
     }
-    fn for_geometry(crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure> {
-        let baseline = super::crystal::memory::resident_bytes()?;
-        let (plan, directory) = crystal.memory_plan(columns, baseline)?;
+    fn open(crystal: &Crystal<'_>, budget: Budget) -> Result<Self, Failure> {
+        let plan = crystal.memory_plan(&budget)?;
+        let directory = crystal.spec.run_directory();
         let io = directory.scratch().map_err(|e| {
             Failure::Invalid(format!(
                 "scf.memory_budget_mib: scratch directory {}: {e}",
                 directory.display()
             ))
         })?;
+        io.report_plan(plan.resident, plan.blocks, plan.pooled_solves);
         Ok(Self {
-            columns,
-            baseline,
             plan,
             file: Arc::new(Mutex::new(Scratch {
                 io: Box::new(io),
@@ -177,18 +181,8 @@ impl Shelf for Budgeted {
         })
     }
 
-    fn with_columns(&self, crystal: &Crystal<'_>, columns: usize) -> Result<Self, Failure> {
-        let plan = if columns == self.columns {
-            self.plan
-        } else {
-            crystal.memory_plan(columns, self.baseline)?.0
-        };
-        Ok(Self {
-            columns,
-            baseline: self.baseline,
-            plan,
-            file: self.file.clone(),
-        })
+    fn pooled_solves(&self) -> bool {
+        self.plan.pooled_solves
     }
 
     fn hold(&self, index: usize, vectors: Vectors) -> io::Result<Stored> {
@@ -221,6 +215,22 @@ impl Shelf for Budgeted {
 }
 
 impl WarmBlocks {
+    pub(super) fn resident_bytes(&self) -> u128 {
+        let bytes = |v: &Vectors| match v {
+            Vectors::Complex(x) => (x.nrows() * x.ncols() * size_of::<crate::pw::c64>()) as u128,
+            Vectors::Real(x) => (x.nrows() * x.ncols() * size_of::<f64>()) as u128,
+        };
+        match self {
+            Self::Memory(blocks) => blocks.iter().flatten().map(bytes).sum(),
+            Self::Budgeted(blocks) => (blocks.iter().flatten())
+                .map(|b| match b {
+                    Stored::Memory(v) => bytes(v),
+                    Stored::Disk(_) => 0,
+                })
+                .sum(),
+        }
+    }
+
     pub(super) fn transfer<S: Shelf>(&mut self, shelf: &S) -> io::Result<Vec<Vec<S::Block>>> {
         fn transfer<B: Block, S: Shelf>(
             blocks: Vec<Vec<B>>,

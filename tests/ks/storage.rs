@@ -5,7 +5,7 @@ use orbitar::model::KPoints;
 use serde_json::Value;
 use std::path::Path;
 
-const THREAD_BUDGETS: [(usize, usize); 2] = [(1, 35), (4, 36)];
+const THREAD_BUDGETS: [(usize, usize); 2] = [(1, 4), (4, 4)];
 const SAVE: &str = "max_iterations = 1\n[checkpoint]\ndirectory = \"save\"\nevery_seconds = 0\n";
 const RESUME: &str = "[checkpoint]\ndirectory = \"save\"\n";
 type Trace = Vec<(usize, u64)>;
@@ -59,8 +59,7 @@ fn replay(
     let gamma = points.iter().position(|k| *k == [0.0; 3]).unwrap();
     points.remove(gamma);
     points.insert(points.len() - 1, [0.0; 3]);
-    let initial = mib.map(budget_above_rss);
-    let mut limit = initial;
+    let mut limit = mib.map(|_| 1);
     loop {
         let budget = limit
             .map(|n| format!("memory_budget_mib = {n}\n"))
@@ -79,13 +78,13 @@ fn replay(
             trace.push((i, e.to_bits()));
             observe(i);
         });
-        if let (Some(first), Some(current), Err(Failure::Invalid(reason))) =
-            (initial, limit, &outcome)
+        if let (Some(extra), Some(current), Err(Failure::Invalid(reason))) = (mib, limit, &outcome)
             && trace.is_empty()
-            && reason.starts_with("scf.memory_budget_mib: geometry and workspace")
-            && current < first + 16
+            && let Some((_, need)) = reason.split_once("geometry and workspace require at least ")
         {
-            limit = Some(current + 1);
+            let need: usize = need.split_once(" MiB").unwrap().0.parse().unwrap();
+            assert!(current < need + extra + 16, "{reason}");
+            limit = Some((need + extra).max(current + 1));
             continue;
         }
         return (outcome, trace);
@@ -238,40 +237,48 @@ fn mixed_real_and_complex_spills_are_read_as_iterative_starts() {
 }
 
 #[test]
-fn changing_the_budget_preserves_warm_geometry_starts() {
+fn one_budget_holds_a_session_of_geometries_with_their_warm_starts() {
     if !isolated() {
         return;
     }
     use super::scf::{ONE, input, synthetic};
     use orbitar::io::{read_spec, to_json};
     use orbitar::ks::Session;
+    use orbitar::model::Spec;
     let root = fixture("wavefunction-session");
-    let options = "[parallel]\nthreads = 1\n[outputs]\nstep_energies = true\n";
-    let mut reference = Session::default();
-    let mut budgeted = Session::default();
-    for (shift, mib) in [
-        (0.0, Some(64)),
-        (0.03, None),
-        (0.08, Some(48)),
-        (0.1, Some(96)),
-    ] {
+    let options = "[bands]\ncount = 6\n[parallel]\nthreads = 1\n[outputs]\nstep_energies = true\n";
+    let geometry = |shift: f64, mib: Option<usize>| {
         let mut positions = ONE;
         positions[0][0] += shift;
-        let spec = read_spec(&input(&positions, options)).unwrap();
-        let mut draft = spec.draft().clone();
-        draft.memory_budget_mib = mib.map(budget_above_rss);
-        let mut limited = orbitar::model::Spec::try_from(draft).unwrap();
-        limited.resolve_directory(&root);
-        let solve = |session: &mut Session, spec: &orbitar::model::Spec| {
-            let mut trace = Vec::new();
-            let result = session
-                .run(spec, synthetic, |i, energy| {
-                    trace.push((i, energy.to_bits()))
-                })
-                .unwrap();
-            (to_json(&result), trace)
-        };
-        assert_eq!(solve(&mut budgeted, &limited), solve(&mut reference, &spec));
+        let mut draft = read_spec(&input(&positions, options))
+            .unwrap()
+            .draft()
+            .clone();
+        draft.memory_budget_mib = mib;
+        let mut spec = Spec::try_from(draft).unwrap();
+        spec.set_run_directory(&root);
+        spec
+    };
+    let solve = |session: &mut Session, spec: &Spec| {
+        let mut trace = Vec::new();
+        let result = session.run(spec, synthetic, |i, energy| {
+            trace.push((i, energy.to_bits()))
+        });
+        result.map(|outcome| (to_json(&outcome), trace))
+    };
+    let Err(Failure::Invalid(reason)) = solve(&mut Session::default(), &geometry(0.0, Some(1)))
+    else {
+        panic!("one MiB holds no geometry");
+    };
+    let (_, need) = reason.split_once("require at least ").unwrap();
+    let budget = need.split_once(" MiB").unwrap().0.parse::<usize>().unwrap() + 16;
+    let mut reference = Session::default();
+    let mut budgeted = Session::default();
+    for shift in [0.0, 0.03, 0.08, 0.1] {
+        assert_eq!(
+            solve(&mut budgeted, &geometry(shift, Some(budget))).unwrap(),
+            solve(&mut reference, &geometry(shift, None)).unwrap()
+        );
     }
 }
 

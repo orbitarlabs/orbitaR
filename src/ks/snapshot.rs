@@ -9,7 +9,12 @@ use std::io::{self, Read, Write};
 
 pub(crate) trait OpenCheckpoint {
     type Files: CheckpointFiles;
-    fn open(&self, draft: &Draft, datasets: &[Dataset]) -> Result<Self::Files, Failure>;
+    fn open(
+        &self,
+        run: &std::path::Path,
+        draft: &Draft,
+        datasets: &[Dataset],
+    ) -> Result<Self::Files, Failure>;
 }
 
 pub(crate) trait CheckpointFiles {

@@ -11,7 +11,7 @@ pub fn run_file(path: &str, on_step: impl FnMut(usize, f64)) -> Result<String, F
     let text = read(Path::new(path)).map_err(Failure::Invalid)?;
     let mut spec = super::read_spec(&text).map_err(Failure::Invalid)?;
     let parent = Path::new(path).parent().unwrap_or(Path::new(""));
-    spec.resolve_directory(parent);
+    spec.set_run_directory(parent);
     let directory = parent.join(&spec.draft().dataset_directory);
     let mut datasets = DatasetFiles::at(&spec, &directory);
     let probed = match paw_probe(&spec, |z| datasets.read(z))? {

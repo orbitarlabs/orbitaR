@@ -107,7 +107,8 @@ energy_tolerance_ha = 1e-9                 # default 1e-9; stop: ‖Δñ‖_L2, 
 max_iterations = 100                       # default 100
 # options: "linear" | "pulay" | "broyden"
 mixer = "pulay"                            # default "pulay"; the others exit 3
-memory_budget_mib = 12000                  # left out: no RAM cap. Excess wavefunctions spill to a file beside the input
+# smearing needs bands.count; k-point blocks past the plan spill beside the input; too small: exit 2 with the minimum
+memory_budget_mib = 12000                  # left out: all in memory; else the MiB that the whole process plans in
 
 [checkpoint]                               # left out: no checkpoints; an SCF calculation only
 directory = "ckpt"                         # required here; rerun the input to resume from a matching checkpoint

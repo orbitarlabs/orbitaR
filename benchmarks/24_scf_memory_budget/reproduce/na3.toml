@@ -11,6 +11,8 @@ mesh=[22,22,22]
 [occupations]
 smearing="gaussian"
 width_ha=0.00225
+[bands]
+count=16
 [parallel]
 threads=4
 [outputs]

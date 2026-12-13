@@ -358,6 +358,15 @@ pub struct Sphere {
 }
 
 impl Sphere {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.points.capacity() * size_of::<usize>()
+            + self.offsets.capacity() * size_of::<[f64; 3]>()
+            + self.values.capacity() * size_of::<Vec<f64>>()
+            + (self.values.iter())
+                .map(|v| v.capacity() * size_of::<f64>())
+                .sum::<usize>()
+    }
+
     pub fn add_compensation(&self, rho: &Mat<f64>, density: &mut [f64]) {
         let weights = moments_of(&self.species, rho);
         for (&index, values) in self.points.iter().zip(&self.values) {

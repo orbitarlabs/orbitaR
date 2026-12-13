@@ -1,3 +1,5 @@
+mod budget;
+
 use crate::{EMPTY_CUBE, EMPTY_CUBE_OUTCOME, ONE_SI, readme_block, readme_section, with_atoms};
 use serde_json::Value;
 use std::io::Write;

@@ -126,7 +126,7 @@ impl Draft {
 #[derive(Clone, Debug)]
 pub struct Spec {
     draft: Draft,
-    pub(crate) run_directory: std::path::PathBuf,
+    run_directory: std::path::PathBuf,
 }
 
 impl TryFrom<Draft> for Spec {
@@ -335,13 +335,12 @@ fn positive(x: f64) -> bool {
 }
 
 impl Spec {
-    pub fn resolve_directory(&mut self, parent: &std::path::Path) {
-        if self.draft.memory_budget_mib.is_some() {
-            self.run_directory = parent.to_owned();
-        }
-        if let Some(setting) = &mut self.draft.checkpoint {
-            setting.directory = parent.join(&setting.directory);
-        }
+    pub fn set_run_directory(&mut self, directory: &std::path::Path) {
+        directory.clone_into(&mut self.run_directory);
+    }
+
+    pub fn run_directory(&self) -> &std::path::Path {
+        &self.run_directory
     }
 
     pub fn draft(&self) -> &Draft {

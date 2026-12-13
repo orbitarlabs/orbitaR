@@ -1,3 +1,3 @@
-sha256 = "dc143fbbe00c6b86bdbc88199d2798a8512835c53b8c88b6fbebe39b13b5b0de"
+sha256 = "5581df65bfd7010b448a3452b8024f778f862f757c6e92962571d03cd09ba4a7"
 reviewer = "PENDING"
-reason = "Pin the public Na3 two-step 1024-k timing and RSS reproduction."
+reason = "the budgeted Na3 deck names bands.count, which a budget with smearing requires"

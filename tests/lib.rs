@@ -11,6 +11,9 @@ mod xc;
 use orbitar::model::Functional;
 use orbitar::paw::{Channel, CoreKinetic, DatasetDraft, RadialGrid, Shape};
 
+#[global_allocator]
+static HEAP: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
 const ONE_SI: &str = "species = [\"Si\"]\npositions_fractional = [[0.0, 0.0, 0.0]]";
 
 #[expect(

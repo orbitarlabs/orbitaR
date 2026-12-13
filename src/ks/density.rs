@@ -12,6 +12,15 @@ pub(super) struct Density {
 }
 
 impl Density {
+    pub(super) fn heap_bytes(&self) -> u128 {
+        let fields =
+            |f: &[Vec<c64>]| (f.iter().map(Vec::len).sum::<usize>() * size_of::<c64>()) as u128;
+        let onsite = (self.onsite.iter().flatten())
+            .map(|m| (m.nrows() * m.ncols() * size_of::<f64>()) as u128)
+            .sum::<u128>();
+        fields(&self.smooth) + onsite + self.kinetic.as_deref().map_or(0, fields)
+    }
+
     pub(super) fn moved(&self, from: &Density, to: &Density) -> Density {
         let fields = |s: &[Vec<c64>], f: &[Vec<c64>], t: &[Vec<c64>]| {
             (s.iter().zip(f).zip(t))

@@ -379,3 +379,27 @@ fn an_unrepresentable_next_step_or_seed_leaves_the_last_save_intact() {
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "run from a directory relative to the test's working directory"
+)]
+fn setting_a_relative_run_directory_again_keeps_the_checkpoint_beside_the_input() {
+    let run = PathBuf::from("target").join(format!("orbitar-run-directory-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).unwrap();
+    let mut spec = read_spec(&deck(&settings(2, 0))).unwrap();
+    for _ in 0..2 {
+        spec.set_run_directory(&run);
+    }
+    let result = orbitar::ks::run(
+        &spec,
+        |_| Ok(synthetic_draft().try_into().unwrap()),
+        |_, _| {},
+    );
+    assert!(matches!(result, Err(Failure::Unconverged(_))));
+    assert!(run.join("ckpt/scf.save").is_file());
+    assert!(!run.join(&run).exists());
+    std::fs::remove_dir_all(&run).unwrap();
+}

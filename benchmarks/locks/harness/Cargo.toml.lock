@@ -1,3 +1,3 @@
-sha256 = "fe02c34e7aff62973c5b331ff90a430437c85c162ae340f7d3a474447c94b6c6"
+sha256 = "f37827008e10e4795a97e34d86bc520e9e09663576e775ac345bf36cac83a9bf"
 reviewer = "PENDING"
-reason = "Read the budgeted process resident baseline through memory-stats."
+reason = "peak_alloc counts live heap for the plan bound test; gemm-common names the per-thread L2 slab that the plan reserves"

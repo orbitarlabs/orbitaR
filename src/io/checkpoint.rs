@@ -127,13 +127,14 @@ pub(crate) struct Store {
 
 impl OpenCheckpoint for Checkpoint {
     type Files = Store;
-    fn open(&self, draft: &Draft, datasets: &[Dataset]) -> Result<Store, Failure> {
+    fn open(&self, run: &Path, draft: &Draft, datasets: &[Dataset]) -> Result<Store, Failure> {
+        let directory = run.join(&self.directory);
         key(draft, datasets)
-            .and_then(|key| Store::at(&self.directory, key, self.every_seconds))
+            .and_then(|key| Store::at(&directory, key, self.every_seconds))
             .map_err(|error| {
                 Failure::Invalid(format!(
                     "checkpoint.directory: {}: {error}",
-                    self.directory.display()
+                    directory.display()
                 ))
             })
     }
@@ -270,6 +271,14 @@ impl CheckpointFiles for Store {
     reason = "the file owner measures the final extent of its scratch file"
 )]
 impl crate::ks::ScratchIo for std::fs::File {
+    fn report_plan(&self, resident: usize, blocks: usize, pooled_solves: bool) {
+        let solves = if pooled_solves { "pooled" } else { "serial" };
+        let _ = writeln!(
+            io::stderr().lock(),
+            "scf_memory_plan {resident} of {blocks} k-point blocks resident, {solves} solves"
+        );
+    }
+
     fn report_size(&self) {
         if let Ok(metadata) = self.metadata() {
             let _ = writeln!(io::stderr().lock(), "scf_scratch_bytes {}", metadata.len());
@@ -325,7 +334,10 @@ impl crate::ks::OpenScratch for Path {
         }
         #[cfg(unix)]
         if std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) != 0 {
-            return Err(io::Error::other("scratch file still has a directory entry"));
+            return Err(io::Error::other(
+                "the unlinked scratch file still has a directory entry, as on NFS, which keeps \
+                 open files under a hidden name; run the input from a local directory",
+            ));
         }
         Ok(file)
     }
