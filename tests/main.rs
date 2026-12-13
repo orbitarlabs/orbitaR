@@ -206,6 +206,76 @@ fn version_prints_the_cargo_version_and_the_build_commit() {
     assert_eq!(stdout, format!("orbitar {version} (commit {commit})\n"));
 }
 
+const WIDE_EMPTY_LATTICE: &str = "schema = 1\n\n[structure]\n\
+    cell_bohr = [[0.0, 5.13, 5.13], [5.13, 0.0, 5.13], [5.13, 5.13, 0.0]]\n\n\
+    [basis]\ncutoff_ha = 120.0\n\n[kpoints]\nmesh = [4, 4, 4]\nsymmetry = false\n\n\
+    [bands]\ncount = 64\n";
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "madvise(MADV_HUGEPAGE) and the VmFlags of /proc/<pid>/smaps exist only on Linux"
+)]
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the test reads the mappings of a running engine, the cargo build or the wheel's"
+)]
+fn the_engine_never_advises_transparent_huge_pages() {
+    let engine = std::env::var_os("ORBITAR_PYTHON").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_BIN_EXE_orbitar")),
+        |python| std::path::Path::new(&python).with_file_name("orbitar"),
+    );
+    let root =
+        crate::io::run::directory("huge-pages", &[("input.toml", WIDE_EMPTY_LATTICE.into())]);
+    let advised = |smaps: &str| {
+        (smaps.lines())
+            .filter_map(|line| line.strip_prefix("VmFlags:"))
+            .filter(|flags| flags.split_whitespace().any(|flag| flag == "hg"))
+            .count()
+    };
+    let anonymous_kib = |smaps: &str| -> u64 {
+        (smaps.lines())
+            .filter_map(|line| line.strip_prefix("Anonymous:"))
+            .filter_map(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok())
+            .sum()
+    };
+    for _ in 0..5 {
+        let mut child = std::process::Command::new(&engine)
+            .args(["run", root.join("input.toml").to_str().unwrap()])
+            .env_remove("MIMALLOC_ALLOW_THP")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let smaps = format!("/proc/{}/smaps", child.id());
+        let mut grown = false;
+        let mut offending = None;
+        while offending.is_none() && child.try_wait().unwrap().is_none() {
+            let Ok(text) = std::fs::read_to_string(&smaps) else {
+                continue;
+            };
+            grown |= anonymous_kib(&text) >= 4 << 10;
+            offending = (advised(&text) > 0).then_some(text);
+        }
+        if let Some(text) = offending {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!(
+                "{} advised huge pages on a mapping:\n{text}",
+                engine.display()
+            );
+        }
+        if grown {
+            return;
+        }
+    }
+    panic!(
+        "{} never held 4 MiB of anonymous memory while it ran",
+        engine.display()
+    );
+}
+
 #[test]
 fn anything_but_run_and_one_path_is_a_usage_error() {
     for args in [

@@ -1,3 +1,3 @@
-sha256 = "d921479a707c13be01679c60d9ab6b9c1fdb8795323080a318f16eee1d45230c"
-reviewer = "claude-sonnet-deps-dab12a0"
-reason = "serde_json 1.0.157 clears RUSTSEC-2026-0649 and 0650; no other change"
+sha256 = "0d5ab5e529905190d4b1d639d00ddce2d1b51dd81f10c06986228f38437e7ed3"
+reviewer = "fable-review-89-28dbe61"
+reason = "mimalloc builds with no_thp, so it never advises transparent huge pages"
