@@ -92,7 +92,6 @@ fn kept(record: &Value, raw: &Value, b: &BlockRecord, measured: bool) -> Result<
         (None, _) if measured => {
             return Err(format!("holds no accuracy block for {}", at(b)));
         }
-        (None, _) => return Ok(()),
         (Some(Accuracy::Ours(_)), true) => {
             return Err(format!(
                 "holds orbitaR's kind of accuracy block for {}",

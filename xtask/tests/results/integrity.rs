@@ -441,3 +441,52 @@ fn render_draws_a_record_whose_commit_a_shallow_clone_lacks() {
     let science = s11(&root);
     assert!(has(&science, "which is no ancestor of HEAD"), "{science:?}");
 }
+
+#[test]
+fn a_block_holds_the_accuracy_kind_of_its_own_code() {
+    refused(
+        "integrity-kind-rival",
+        |_, r| {
+            let ours = speed_block(r, "orbitar", "b")["accuracy"].clone();
+            speed_block(r, "qe", "b")["accuracy"] = ours;
+        },
+        "holds orbitaR's kind of accuracy block for qe b at 8 threads",
+    );
+    refused(
+        "integrity-kind-orbitar",
+        |_, r| {
+            let theirs = speed_block(r, "abinit", "input")["accuracy"].clone();
+            speed_block(r, "orbitar", "input")["accuracy"] = theirs;
+        },
+        "holds a rival's kind of accuracy block for orbitar input at 8 threads",
+    );
+}
+
+#[test]
+fn a_pass_whose_energy_difference_misses_its_target_is_refused() {
+    refused(
+        "integrity-energy-target",
+        |_, r| {
+            let e = json!(3e-5);
+            let abinit = speed_block(r, "abinit", "input");
+            abinit["reuse_key"]["identity"]["calibration"][0][1] = e.clone();
+            abinit["accuracy"]["e_ha_per_atom"] = e.clone();
+            speed_block(r, "orbitar", "input")["accuracy"]["e_ha_per_atom"] = e;
+        },
+        "passes, but orbitar input at 8 threads misses its accuracy target: 2d + e holds false, pressure_holds Some(true)",
+    );
+}
+
+#[test]
+fn an_uncertified_pressure_residual_leaves_the_pressure_gap_unmeasured() {
+    kept("integrity-uncertified-kept", |r| {
+        let abinit = speed_block(r, "abinit", "input");
+        abinit["reuse_key"]["identity"]["calibration"][0][2] = Value::Null;
+        abinit["accuracy"]["e_p_gpa"] = Value::Null;
+        let a = &mut speed_block(r, "orbitar", "input")["accuracy"];
+        a["e_p_gpa"] = Value::Null;
+        a["d_p_gpa"] = Value::Null;
+        a["pressure_holds"] = Value::Null;
+        a["pressure_unmeasured"] = json!("uncertified cutoff pressure residual");
+    });
+}
