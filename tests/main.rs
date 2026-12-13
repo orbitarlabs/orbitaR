@@ -207,6 +207,26 @@ fn version_prints_the_cargo_version_and_the_build_commit() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_types,
+    reason = "the test reads the options that the allocator of the built CLI starts with"
+)]
+fn the_allocator_starts_without_huge_pages_or_eager_arena_commit() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_orbitar"))
+        .arg("--version")
+        .env("MIMALLOC_VERBOSE", "1")
+        .env_remove("MIMALLOC_ALLOW_THP")
+        .env_remove("MIMALLOC_ARENA_EAGER_COMMIT")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    for option in ["option 'allow_thp': 0 ", "option 'arena_eager_commit': 0 "] {
+        assert!(stderr.contains(option), "{option} not in {stderr}");
+    }
+}
+
+#[test]
 fn anything_but_run_and_one_path_is_a_usage_error() {
     for args in [
         &[][..],
