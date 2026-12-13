@@ -1068,7 +1068,7 @@ fn r_below_one_against_a_rival_fails_the_claim_by_its_name() {
 }
 
 #[test]
-fn r_reads_no_pair_whose_runs_last_less_than_twenty_pss_polls() {
+fn r_reads_no_pair_whose_runs_last_less_than_twenty_rss_polls() {
     let (outcome, record) = versus_with("speed-versus-short", "sleep 0.3", 20, 80);
     assert!(
         matches!(&outcome, Outcome::Fail(why) if why.contains("R against qe is unmeasured: no pair whose runs all last 20 RSS polls (1 s)")),

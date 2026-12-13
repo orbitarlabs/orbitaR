@@ -1,3 +1,3 @@
 sha256 = "91dba787b7aa1c62a9db0548d808526c37e733d7d9c9ff1044076acd1d72c950"
 reviewer = "PENDING"
-reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, from X0b; X0c acceptance pending on the node"
+reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, chosen from X0b (done); X0c acceptance pending on the node"
