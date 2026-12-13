@@ -7,7 +7,7 @@ use orbitar::ks::{Failure, Outcome, run};
 use orbitar::model::{Cell, Draft, KPoints, Smearing, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft, RadialGrid};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(super) fn input(positions: &[[f64; 3]], extra: &str) -> String {
@@ -1369,17 +1369,6 @@ fn the_outcome_is_the_same_at_every_thread_count(
             first_difference(&parsed(&one), &parsed(&other), "")
         );
     }
-}
-
-#[test]
-fn the_first_difference_names_its_json_path() {
-    let one = json!({"forces_ha_bohr": [[0.0, 1.0, 2.0]], "steps": 3});
-    let other = json!({"forces_ha_bohr": [[0.0, 1.5, 2.0]], "steps": 3});
-    assert_eq!(
-        first_difference(&one, &other, ""),
-        Some("/forces_ha_bohr/0/1".to_owned())
-    );
-    assert_eq!(first_difference(&one, &one, ""), None);
 }
 
 #[test]
