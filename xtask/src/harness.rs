@@ -623,6 +623,7 @@ pub(crate) struct Block<'a> {
     input: &'a str,
     rival: Option<rival::Job>,
     stop_ha: Option<f64>,
+    exit_checked: bool,
     index: usize,
     threads: Option<NonZeroUsize>,
     table: toml::Table,
@@ -667,6 +668,7 @@ impl<'a> Block<'a> {
             input,
             rival: None,
             stop_ha,
+            exit_checked: false,
             index,
             threads,
             table,
@@ -1518,11 +1520,7 @@ impl Session {
             (Some(_), [_, ..]) => {
                 let loaded = (self.rivals.as_deref())
                     .ok_or_else(|| "the case times rivals, but ORBITAR_RIVALS is unset".to_owned())
-                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix))
-                    .and_then(|rivals| {
-                        rivals.tuned.timed_stops(case.rivals())?;
-                        Ok(rivals)
-                    });
+                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix));
                 match loaded {
                     Ok(mut rivals) => {
                         rivals.evidence_dir = self.records.join("rival-evidence");
@@ -1536,15 +1534,24 @@ impl Session {
             }
             _ => None,
         };
+        let stops = match (rivals.as_ref().map(|r| r.tuned.timed_stops(case.rivals()))).transpose()
+        {
+            Ok(stops) => stops.flatten(),
+            Err(e) => return vec![trace.failed("rivals", engine::Failure::Harness(e))],
+        };
         let mut blocks: Vec<Block> = Vec::new();
         for &threads in &sweep {
             for (i, (name, _)) in inputs.iter().enumerate() {
                 let data = (&files[i][..], atoms[i]);
-                let ours = match Block::claimed(name, i, threads, &tables[i], rivals.as_ref(), data)
-                {
-                    Ok(block) => block,
-                    Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
-                };
+                let mut ours =
+                    match Block::claimed(name, i, threads, &tables[i], rivals.as_ref(), data) {
+                        Ok(block) => block,
+                        Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
+                    };
+                if let Some(stops) = &stops {
+                    ours.stop_ha = Some(stops.orbitar);
+                    ours.exit_checked = true;
+                }
                 for (&code, rivals) in case.rivals().iter().zip(std::iter::repeat(&rivals)) {
                     let Some(rivals) = rivals else { break };
                     if let Some(reason) = rivals.settings.skips(code, &paths.keyed(name)) {
@@ -1560,7 +1567,12 @@ impl Session {
                         continue;
                     }
                     match ours.rival(code, rivals) {
-                        Ok(block) => blocks.push(block),
+                        Ok(mut block) => {
+                            if let Some(stops) = &stops {
+                                block.stop_ha = stops.rivals.get(&code).copied();
+                            }
+                            blocks.push(block)
+                        }
                         Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                     }
                 }
@@ -1583,8 +1595,11 @@ impl Session {
                     RefCell::default();
                 let pairs = RefCell::new(BTreeMap::new());
                 let refused_pairs = RefCell::new(BTreeMap::<_, Vec<Value>>::new());
+                let check_pressures: RefCell<BTreeMap<(speed::Code, usize), f64>> =
+                    RefCell::default();
                 let stressed = |b: &Block| match (&b.rival, &rivals) {
                     (_, None) => false,
+                    (_, Some(_)) if b.exit_checked => true,
                     (None, Some(_)) => true,
                     (Some(job), Some(rivals)) => {
                         job.code == rival::Rival::Abinit && borrows(&paths, b, rivals)
@@ -1592,14 +1607,19 @@ impl Session {
                 };
                 let measure_run = |b: &Block, stop: f64, pass: speed::Pass| {
                     let stress = pass == speed::Pass::Reference && stressed(b);
+                    let printed = b.exit_checked && pass != speed::Pass::Reference;
                     let at = (b.code(), b.index);
                     let ran = match (&b.rival, &rivals) {
                         (Some(job), Some(rivals)) => {
+                            let mode = match printed && pass == speed::Pass::Timed {
+                                true => rival::Mode::TimedStress,
+                                false => rival::Mode::Energy,
+                            };
                             let ran = rivals.run(
                                 job,
                                 b.datasets,
                                 stop,
-                                rival::Mode::Energy,
+                                mode,
                                 rival::Clocks::Loss,
                                 timeout,
                             )?;
@@ -1629,12 +1649,17 @@ impl Session {
                             ran.run
                         }
                         _ => {
-                            let input = if stress {
+                            let input = if stress || printed {
                                 b.stressed(stop)?
                             } else {
                                 b.stopped(stop)?
                             };
                             let ran = engine::once(&self.bin, &input, b.datasets, timeout)?;
+                            if printed && pass == speed::Pass::Check {
+                                let checked =
+                                    pressure_gpa(&ran.stdout).map_err(engine::Failure::Engine)?;
+                                check_pressures.borrow_mut().insert(at, checked);
+                            }
                             if stress {
                                 pressures.borrow_mut().insert(
                                     at,
@@ -1755,6 +1780,52 @@ impl Session {
                 let found =
                     lookup.map_or_else(|| blocks.iter().map(|_| None).collect(), |l| l.found);
                 let split = reuse::split(std::mem::take(&mut blocks), found);
+                let budget_gpa = (rivals.as_ref()).map_or(0.0, |r| {
+                    reference::pressure_budget(r.settings.target.pressure_gpa)
+                });
+                let exit = |b: &Block, run: &engine::Run| -> Result<speed::Exit, String> {
+                    let at = (b.code(), b.index);
+                    let energy_ha = (run.steps.last()).ok_or("no SCF step line")?.free_energy_ha;
+                    let (energy_resolution_ha, pressure_gpa, pressure_resolution_gpa, reference) =
+                        match &b.rival {
+                            Some(job) => {
+                                let resolution = reference::printed_energy(job.code, &run.stdout)
+                                    .ok_or("no printed total energy")?
+                                    .1;
+                                let (p, p_resolution) =
+                                    reference::printed_pressure(job.code, &run.stdout)
+                                        .ok_or("no printed stress tensor")?;
+                                let pairs = pairs.borrow();
+                                let pair =
+                                    pairs.get(&at).ok_or("no certified pressure reference")?;
+                                (resolution, p, p_resolution, pair.pressure_reference())
+                            }
+                            None => {
+                                let p_ref = (pressures.borrow().get(&at).cloned())
+                                    .ok_or("no pressure reference")??;
+                                let p_check = (check_pressures.borrow().get(&at).copied())
+                                    .ok_or("no pressure at the check stop")?;
+                                let reference = reference::PressureReference {
+                                    pressure_gpa: p_ref,
+                                    resolution_gpa: 0.0,
+                                    scatter_gpa: (p_check - p_ref).abs(),
+                                };
+                                (0.0, pressure_gpa(&run.stdout)?, 0.0, reference)
+                            }
+                        };
+                    Ok(speed::Exit {
+                        energy_ha,
+                        energy_resolution_ha,
+                        pressure_gpa,
+                        pressure_resolution_gpa,
+                        reference,
+                        budget_gpa,
+                    })
+                };
+                let checks = speed::Checks {
+                    guard,
+                    exit: stops.is_some().then_some(&exit as speed::ExitCheck),
+                };
                 let ran = guarded.and_then(|()| {
                     speed::time(
                         &run,
@@ -1763,7 +1834,7 @@ impl Session {
                         repeats,
                         self.seed,
                         gate.as_ref(),
-                        guard,
+                        checks,
                     )
                 });
                 let ran = ran.map(|(timed, fatal)| {

@@ -2629,7 +2629,11 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
     assert_ne!(samples[0]["output_dir"], samples[1]["output_dir"]);
 }
 
-fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
+const FROZEN_STOP_HA: f64 = 1e-5;
+const STRESSED_PW: &str = "if grep -q 'tstress = .true.' pw.in; then qe_stress ${p:-1}; fi";
+const STRESSED_ABINIT: &str = "if grep -q 'optstress 1' run.abi; then abinit_stress ${p:-1}; fi";
+
+fn frozen(codes: &[&str]) -> String {
     let stop = |code: &&str| {
         let criterion = match *code {
             "orbitar" => "energy_tolerance_ha",
@@ -2637,11 +2641,73 @@ fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
             _ => "tolvrs",
         };
         format!(
-            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = 1e-5\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
+            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = {FROZEN_STOP_HA:e}\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
         )
     };
-    let tuned = format!("{TUNED}{}", codes.iter().map(stop).collect::<String>());
-    let root = rivals_tree(name, INPUT, &tuned, PW, ABINIT);
+    format!("{TUNED}{}", codes.iter().map(stop).collect::<String>())
+}
+
+fn calibrated(name: &str, (pw, abinit, body): (&str, &str, &str)) -> (Outcome, Value) {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{pw}\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{abinit}\n{ABINIT}\n{STRESSED_ABINIT}");
+    let root = rivals_tree(name, INPUT, &tuned, &pw, &abinit);
+    claim_by(&root, true, body)
+}
+
+fn lost<'a>(record: &'a Value, code: &str) -> Vec<&'a str> {
+    (blocks(record, code).into_iter())
+        .flat_map(|b| b["losses"].as_array().unwrap())
+        .map(|l| l.as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_calibrated_claim_checks_each_timed_runs_exit_energy_and_pressure_against_its_cells_references()
+{
+    let (outcome, record) = calibrated("rival-exit-pass", ("", "", "step -2"));
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    for code in ["orbitar", "qe", "abinit"] {
+        for b in blocks(&record, code) {
+            assert_eq!(b["timed_stop_ha"], json!(FROZEN_STOP_HA), "{b}");
+            assert_eq!(b["timed_stop_source"], "TUNED.toml timed_stop", "{b}");
+            let rows = b["exit_checks"].as_array().unwrap();
+            let runs = b["t_delta_s"].as_array().unwrap().len();
+            assert_eq!(rows.len(), runs + 1, "{code}: {b}");
+            assert!(rows.iter().all(|r| r["passes"] == true), "{code}: {b}");
+        }
+        assert!(lost(&record, code).is_empty(), "{code}: {record}");
+    }
+}
+
+#[test]
+fn a_rival_run_whose_exit_pressure_misses_its_reference_is_a_loss() {
+    let pw = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in); p=$(awk -v s=\"$s\" 'BEGIN {print (s > 5e-6 ? 1.1 : 1)}')";
+    let (_, record) = calibrated("rival-exit-pressure", (pw, "", "step -2"));
+    let losses = lost(&record, "qe");
+    assert!(!losses.is_empty(), "{record}");
+    assert!(
+        losses.iter().all(|l| l.starts_with("exit check: ")),
+        "{losses:?}"
+    );
+    assert!(lost(&record, "abinit").is_empty(), "{record}");
+}
+
+#[test]
+fn an_orbitar_run_whose_exit_energy_misses_its_reference_is_a_loss_not_a_crash() {
+    let body = "if grep -qx 'energy_tolerance_ha = 0.00001' input.toml; then step -2.0000001; else step -2; fi";
+    let (_, record) = calibrated("rival-exit-energy", ("", "", body));
+    let losses = lost(&record, "orbitar");
+    assert!(!losses.is_empty(), "{:?}", blocks(&record, "orbitar"));
+    assert!(
+        losses.iter().all(|l| l.starts_with("exit check: ")),
+        "{losses:?}"
+    );
+    assert!(lost(&record, "qe").is_empty(), "{record}");
+}
+
+fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
+    let root = rivals_tree(name, INPUT, &frozen(codes), PW, ABINIT);
     claim(&root, true).0
 }
 
@@ -2655,10 +2721,19 @@ fn a_claim_refuses_a_timed_stop_frozen_for_some_codes_but_not_all() {
 }
 
 #[test]
-fn a_claim_refuses_frozen_timed_stops_until_an_exit_check_proves_them_per_cell() {
-    let outcome = frozen_stops("rival-stop-all", &["orbitar", "qe", "abinit"]);
-    assert!(
-        matches!(&outcome, Outcome::Fail(f) if f.contains("freezes timed stops, but no per-cell exit check proves them")),
-        "{outcome:?}"
-    );
+fn orbitars_pressure_scatter_between_its_reference_and_check_runs_counts_against_every_exit() {
+    let body = "t=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)\n\
+                sig=$(awk -v t=\"$t\" 'BEGIN {print (t < 1e-9) ? -0.003 / 29421.015697 : 0}')\nstep -2";
+    let (_, record) = calibrated("rival-exit-scatter", ("", "", body));
+    let rows: Vec<&Value> = (blocks(&record, "orbitar").into_iter())
+        .flat_map(|b| b["exit_checks"].as_array().unwrap())
+        .collect();
+    assert!(!rows.is_empty(), "{record}");
+    for r in rows {
+        let scatter = r["pressure_scatter_gpa"].as_f64().unwrap();
+        assert!(
+            (scatter - 0.003).abs() < 1e-6 && r["passes"] == false,
+            "{r}"
+        );
+    }
 }

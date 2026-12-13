@@ -398,7 +398,7 @@ impl Tuned {
         self.codes.entry(code).or_default()
     }
 
-    pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<(), String> {
+    pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
         let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
         let held: Vec<(&str, Option<f64>)> =
             std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
@@ -414,7 +414,7 @@ impl Tuned {
             .map(|(n, _)| *n)
             .collect();
         if frozen.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         if frozen.len() < held.len() {
             let missing: Vec<&str> = held
@@ -429,11 +429,19 @@ impl Tuned {
                 missing.join(", ")
             ));
         }
-        Err(format!(
-            "{TUNED} freezes timed stops, but no per-cell exit check proves them on the claim cells yet; a claim \
-             runs every code at its input's scf.energy_tolerance_ha until it does"
-        ))
+        let at = |name: &str| held.iter().find(|(n, _)| *n == name).and_then(|(_, s)| *s);
+        Ok(Some(Stops {
+            orbitar: at("orbitar").unwrap_or_default(),
+            rivals: (codes.iter())
+                .map(|&c| (c, at(c.adapter().name()).unwrap_or_default()))
+                .collect(),
+        }))
     }
+}
+
+pub(crate) struct Stops {
+    pub(crate) orbitar: f64,
+    pub(crate) rivals: BTreeMap<Rival, f64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

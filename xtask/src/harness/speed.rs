@@ -18,6 +18,64 @@ pub(crate) const DELTA_HA_PER_ATOM: f64 = 1e-4 / 27.211_386_245_988;
 pub(crate) const TIGHTER: f64 = 10.0;
 pub(crate) const SHARE: f64 = 1e-2;
 pub(crate) const INPUT_STOP: &str = "the input's scf.energy_tolerance_ha";
+pub(crate) const TUNED_STOP: &str = "TUNED.toml timed_stop";
+
+pub(crate) struct Exit {
+    pub(crate) energy_ha: f64,
+    pub(crate) energy_resolution_ha: f64,
+    pub(crate) pressure_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) reference: super::reference::PressureReference,
+    pub(crate) budget_gpa: f64,
+}
+
+pub(crate) type ExitCheck<'a> = &'a dyn Fn(&Block, &Run) -> Result<Exit, String>;
+
+pub(crate) struct Checks<'a> {
+    pub(crate) guard: Option<f64>,
+    pub(crate) exit: Option<ExitCheck<'a>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ExitRow {
+    pub(crate) energy_change_ha_per_atom: f64,
+    pub(crate) energy_resolution_ha_per_atom: f64,
+    pub(crate) energy_scatter_ha_per_atom: f64,
+    pub(crate) energy_bound_ha_per_atom: f64,
+    pub(crate) pressure_change_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) pressure_scatter_gpa: f64,
+    pub(crate) pressure_bound_gpa: f64,
+    pub(crate) passes: bool,
+}
+
+fn exit_row(at: &Exit, (e_ref, shift): (f64, f64), atoms: usize) -> ExitRow {
+    let n = atoms as f64;
+    let reference = at.reference;
+    let energy_change_ha_per_atom = (at.energy_ha - e_ref).abs() / n;
+    let energy_resolution_ha_per_atom = at.energy_resolution_ha / n;
+    let energy_scatter_ha_per_atom = shift.abs() / n;
+    let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM;
+    let pressure_change_gpa = (at.pressure_gpa - reference.pressure_gpa).abs();
+    let pressure_resolution_gpa = at.pressure_resolution_gpa + reference.resolution_gpa;
+    let pressure_bound_gpa = at.budget_gpa;
+    ExitRow {
+        energy_change_ha_per_atom,
+        energy_resolution_ha_per_atom,
+        energy_scatter_ha_per_atom,
+        energy_bound_ha_per_atom,
+        pressure_change_gpa,
+        pressure_resolution_gpa,
+        pressure_scatter_gpa: reference.scatter_gpa,
+        pressure_bound_gpa,
+        passes: energy_change_ha_per_atom
+            + energy_resolution_ha_per_atom
+            + energy_scatter_ha_per_atom
+            <= energy_bound_ha_per_atom
+            && pressure_change_gpa + pressure_resolution_gpa + reference.scatter_gpa
+                <= pressure_bound_gpa,
+    }
+}
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&Block, f64, Pass) -> Result<Run, Failure>;
 
@@ -73,6 +131,8 @@ pub(crate) struct BlockRecord {
     pub(crate) timed_stop_ha: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timed_stop_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) exit_checks: Vec<ExitRow>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -130,8 +190,9 @@ pub(crate) fn time(
     repeats: usize,
     seed: u64,
     gate: Option<&Gate>,
-    guard: Option<f64>,
+    checks: Checks,
 ) -> Result<(Vec<Timed>, Option<Failure>), Failure> {
+    let Checks { guard, exit } = checks;
     for b in blocks {
         timed_stop(b)?;
         reference_stop(b)?;
@@ -302,6 +363,33 @@ pub(crate) fn time(
         during.borrow_mut()[i].push(gate.after(&at, speed, start)?);
         out
     };
+    let exits: RefCell<Vec<Vec<ExitRow>>> =
+        RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
+    let judged = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
+        let out = judged(i)?;
+        let (Some(exit), Ok((_, run))) = (exit, &out) else {
+            return Ok(out);
+        };
+        let b = &blocks[i];
+        let reference = references.get(&key(b)).and_then(|r| r.as_ref().ok());
+        let row = (reference.ok_or("no E_ref".to_owned()))
+            .and_then(|&(e_ref, shift, _)| Ok(exit_row(&exit(b, run)?, (e_ref, shift), b.atoms)));
+        let verdict = match &row {
+            Ok(row) if row.passes => Ok(()),
+            Ok(row) => Err(format!("exit check: {row:?}")),
+            Err(e) => Err(format!("exit check: {e}")),
+        };
+        if let Ok(row) = row {
+            exits.borrow_mut()[i].push(row);
+        }
+        match verdict {
+            Ok(()) => Ok(out),
+            Err(loss) => {
+                println!("speed: {}: lost: {loss}", b.at());
+                Ok(Err(loss))
+            }
+        }
+    };
     let mut warmups = vec![Value::Null; blocks.len()];
     for i in shuffled(seed, 0, blocks.len())
         .into_iter()
@@ -383,9 +471,10 @@ pub(crate) fn time(
         .zip(warmups)
         .zip(losses)
         .zip(load.into_inner())
-        .zip(during.into_inner()))
+        .zip(during.into_inner())
+        .zip(exits.into_inner()))
     .map(
-        |(((((((_, b), runs), t), warmup), losses), load), during)| {
+        |((((((((_, b), runs), t), warmup), losses), load), during), exit_checks)| {
             let refusal =
                 (refused.get(&key(b)).cloned()).or_else(|| over.borrow().get(&owned(b)).cloned());
             let noisy = refusal.is_none() && noisy(&t, losses.len(), repeats);
@@ -408,7 +497,14 @@ pub(crate) fn time(
                 e_ref_steps,
                 wall_s: runs.iter().map(|r| r.seconds).collect(),
                 timed_stop_ha: b.stop_ha,
-                timed_stop_source: b.stop_ha.map(|_| INPUT_STOP.to_owned()),
+                timed_stop_source: (b.stop_ha).map(|_| {
+                    match b.exit_checked {
+                        true => TUNED_STOP,
+                        false => INPUT_STOP,
+                    }
+                    .to_owned()
+                }),
+                exit_checks,
                 timing: timing(&t, &rss, &pss),
                 peak_rss_bytes: rss,
                 peak_pss_bytes: pss,

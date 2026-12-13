@@ -131,8 +131,12 @@ pub(crate) fn key(
             .input_text(job, b.datasets, stop, mode)
             .map(|text| sha256(text.as_bytes()))
     };
+    let timed_mode = match b.exit_checked {
+        true => rival::Mode::TimedStress,
+        false => rival::Mode::Energy,
+    };
     let mut decks = BTreeMap::from([
-        ("timed".to_owned(), deck(job, timed, rival::Mode::Energy)?),
+        ("timed".to_owned(), deck(job, timed, timed_mode)?),
         (
             "reference".to_owned(),
             deck(job, reference, rival::Mode::Energy)?,
