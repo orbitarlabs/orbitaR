@@ -12,7 +12,7 @@ use std::{
     time::SystemTime,
 };
 
-pub(crate) const SCHEMA: u64 = 5;
+pub(crate) const SCHEMA: u64 = 6;
 
 pub(crate) fn judge(tolerance: &BTreeMap<String, f64>, metrics: &Metrics) -> Vec<String> {
     let mut failures = Vec::new();
@@ -789,7 +789,7 @@ pub fn readout(dir: &Path, id: &str) -> Findings {
         .is_none()
     {
         return vec![format!(
-            "readout: {at}: schema {}, not 4 or {SCHEMA}: another harness wrote it",
+            "readout: {at}: schema {}, not 4 to {SCHEMA}: another harness wrote it",
             record["schema"]
         )];
     }

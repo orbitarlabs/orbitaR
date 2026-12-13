@@ -2629,39 +2629,31 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
     assert_ne!(samples[0]["output_dir"], samples[1]["output_dir"]);
 }
 
-#[test]
-fn timed_runs_stop_at_each_codes_frozen_stop() {
-    let log = std::env::temp_dir().join(format!("xtask-timed-stop-{}.log", std::process::id()));
-    let stop = |code: &str, ha: f64| {
+fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
+    let stop = |code: &&str| {
         format!(
-            "\n[{code}.timed_stop]\nstop_ha = {ha:e}\nrule = \"r\"\nmargin = 2.0\nreference_stop_ha = 1e-11\nrows = []\n"
+            "\n[{code}.timed_stop]\nstop_ha = 1e-5\nrule = \"r\"\nreference_stop_ha = 1e-11\ncells = []\nrows = []\n"
         )
     };
-    let tuned = format!(
-        "{TUNED}{}{}{}",
-        stop("orbitar", 1e-5),
-        stop("qe", 1e-6),
-        stop("abinit", 1e-7)
+    let tuned = format!("{TUNED}{}", codes.iter().map(stop).collect::<String>());
+    let root = rivals_tree(name, INPUT, &tuned, PW, ABINIT);
+    claim(&root, true).0
+}
+
+#[test]
+fn a_claim_refuses_a_timed_stop_frozen_for_some_codes_but_not_all() {
+    let outcome = frozen_stops("rival-stop-partial", &["orbitar"]);
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains("benchmarks/TUNED.toml freezes a timed stop for orbitar but not for qe, abinit")),
+        "{outcome:?}"
     );
-    let note = |line: &str| format!("{line} >> '{}'", log.display());
-    let pw = format!(
-        "{}\n{PW}",
-        note("awk '/conv_thr/ {print \"qe\", $3 / 2}' pw.in")
+}
+
+#[test]
+fn a_claim_refuses_frozen_timed_stops_until_an_exit_check_proves_them_per_cell() {
+    let outcome = frozen_stops("rival-stop-all", &["orbitar", "qe", "abinit"]);
+    assert!(
+        matches!(&outcome, Outcome::Fail(f) if f.contains("freezes timed stops, but no per-cell exit check proves them")),
+        "{outcome:?}"
     );
-    let abinit = format!(
-        "{}\n{ABINIT}",
-        note("awk '/^toldfe/ {print \"abinit\", $2}' run.abi")
-    );
-    let root = rivals_tree("rival-timed-stop", INPUT, &tuned, &pw, &abinit);
-    let body = format!(
-        "{}\nstep -2",
-        note("sed -n 's/^energy_tolerance_ha = /orbitar /p' input.toml")
-    );
-    let (outcome, record) = claim_by(&root, true, &body);
-    let stops = std::fs::read_to_string(&log).unwrap();
-    let _ = std::fs::remove_file(&log);
-    assert!(passed(&outcome), "{outcome:?}: {record}");
-    for want in ["orbitar 0.00001", "qe 1e-06", "abinit 1e-7"] {
-        assert!(stops.lines().any(|l| l == want), "{want}: {stops}");
-    }
 }

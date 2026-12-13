@@ -632,6 +632,21 @@ pub(crate) struct Block<'a> {
 }
 
 impl<'a> Block<'a> {
+    pub(crate) fn claimed(
+        input: &'a str,
+        index: usize,
+        threads: Option<NonZeroUsize>,
+        table: &toml::Table,
+        rivals: Option<&rival::Rivals>,
+        (datasets, atoms): (&'a [(String, Vec<u8>)], usize),
+    ) -> Result<Self, String> {
+        let table = match rivals {
+            Some(r) => at_abinit_cutoff(table, &r.claim_cutoff())?.0,
+            None => table.clone(),
+        };
+        Block::new(input, index, threads, table, datasets, atoms)
+    }
+
     fn new(
         input: &'a str,
         index: usize,
@@ -681,7 +696,7 @@ impl<'a> Block<'a> {
         self.input_at(stop_ha, true)
     }
 
-    fn input_at(&self, stop_ha: f64, stress: bool) -> Result<String, engine::Failure> {
+    pub(crate) fn input_at(&self, stop_ha: f64, stress: bool) -> Result<String, engine::Failure> {
         let mut table = self.table.clone();
         engine::set(&mut table, "scf", "energy_tolerance_ha", stop_ha.into())
             .map_err(engine::Failure::Harness)?;
@@ -695,10 +710,8 @@ impl<'a> Block<'a> {
     fn rival(&self, code: rival::Rival, rivals: &rival::Rivals) -> Result<Block<'a>, String> {
         let p = self.threads.map_or(1, NonZeroUsize::get);
         let cell = rival::Cell::parse(&self.table)?;
-        let frozen = rivals.tuned.of(code).timed_stop.as_ref();
         Ok(Block {
             rival: Some(rivals.job(code, cell, p, self.datasets)?),
-            stop_ha: frozen.map(|t| t.stop_ha).or(self.stop_ha),
             table: self.table.clone(),
             text: String::new(),
             ..*self
@@ -765,7 +778,7 @@ impl<'a> Block<'a> {
     }
 }
 
-pub(crate) fn at_abinit_cutoff(
+fn at_abinit_cutoff(
     table: &toml::Table,
     cutoffs: &rival::ClaimCutoff,
 ) -> Result<(toml::Table, (f64, f64)), String> {
@@ -1504,7 +1517,11 @@ impl Session {
             (Some(_), [_, ..]) => {
                 let loaded = (self.rivals.as_deref())
                     .ok_or_else(|| "the case times rivals, but ORBITAR_RIVALS is unset".to_owned())
-                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix));
+                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix))
+                    .and_then(|rivals| {
+                        rivals.tuned.timed_stops(case.rivals())?;
+                        Ok(rivals)
+                    });
                 match loaded {
                     Ok(mut rivals) => {
                         rivals.evidence_dir = self.records.join("rival-evidence");
@@ -1521,22 +1538,12 @@ impl Session {
         let mut blocks: Vec<Block> = Vec::new();
         for &threads in &sweep {
             for (i, (name, _)) in inputs.iter().enumerate() {
-                let table = match rivals.as_ref().map_or(Ok(tables[i].clone()), |r| {
-                    at_abinit_cutoff(&tables[i], &r.claim_cutoff()).map(|(table, _)| table)
-                }) {
-                    Ok(table) => table,
-                    Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
-                };
-                let mut ours = match Block::new(name, i, threads, table, &files[i], atoms[i]) {
+                let data = (&files[i][..], atoms[i]);
+                let ours = match Block::claimed(name, i, threads, &tables[i], rivals.as_ref(), data)
+                {
                     Ok(block) => block,
                     Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                 };
-                if let Some(frozen) = rivals
-                    .as_ref()
-                    .and_then(|r| r.tuned.orbitar.timed_stop.as_ref())
-                {
-                    ours.stop_ha = Some(frozen.stop_ha);
-                }
                 for (&code, rivals) in case.rivals().iter().zip(std::iter::repeat(&rivals)) {
                     let Some(rivals) = rivals else { break };
                     if let Some(reason) = rivals.settings.skips(code, &paths.keyed(name)) {
@@ -2450,11 +2457,7 @@ impl Job {
     }
 }
 
-pub(crate) fn at_threads(
-    table: &mut toml::Table,
-    p: NonZeroUsize,
-    steps: bool,
-) -> Result<(), String> {
+fn at_threads(table: &mut toml::Table, p: NonZeroUsize, steps: bool) -> Result<(), String> {
     engine::set(table, "parallel", "threads", (p.get() as i64).into())?;
     if steps {
         engine::set(table, "outputs", "step_energies", true.into())?;
@@ -2650,14 +2653,17 @@ pub struct Summaries {
 }
 
 pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
-    let mut made = claim_summaries(root, record)?;
+    let made = claim_summaries(root, record)?;
     if (record["schema"].as_u64()).and_then(speed::Logs::of_schema) != Some(speed::Logs::Pinned) {
         return Err(format!(
             "its schema {} sums up its speed blocks with the platform's logarithms, so no replay can check its readouts to the last bit; run the claim again",
             record["schema"]
         ));
     }
-    let versus = before_wall_to_exit(&record["versus"], &made.versus);
+    let versus = match record["schema"].as_u64() {
+        Some(schema) if schema < record::SCHEMA => before_wall_to_exit(&made.versus),
+        _ => made.versus.clone(),
+    };
     for (key, want) in [
         ("versus", &versus),
         ("skipped", &made.skipped),
@@ -2667,7 +2673,6 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
             return Err(differs(key, &record[key], want));
         }
     }
-    made.versus = versus;
     for (name, value) in &made.derived {
         let (got, want) = (&record["metrics"][name], json!(value));
         if !same_text(got, &want) {
@@ -2685,14 +2690,12 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     Ok(made)
 }
 
-fn before_wall_to_exit(recorded: &Value, made: &Value) -> Value {
+fn before_wall_to_exit(made: &Value) -> Value {
     let mut made = made.clone();
-    let entries = recorded.as_array().into_iter().flatten();
-    if entries.clone().any(|v| v.get("g_wall").is_some()) {
-        return made;
-    }
     for v in made.as_array_mut().into_iter().flatten() {
-        let _ = v.as_object_mut().map(|v| v.remove("g_wall"));
+        for key in ["g_wall", "wall_stop"] {
+            let _ = v.as_object_mut().map(|v| v.remove(key));
+        }
         for p in v["pairs"].as_array_mut().into_iter().flatten() {
             for key in ["medians_wall_s", "wall_ratio"] {
                 let _ = p.as_object_mut().map(|p| p.remove(key));
@@ -2784,6 +2787,14 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
             serde_json::from_value(b.clone())
                 .map_err(|e| format!("a speed block does not parse: {e}"))?,
         );
+    }
+    for b in blocks.iter_mut().filter(|b| b.timed_stop_ha.is_none()) {
+        let stem = b.input.strip_prefix(rival::HELD_OUT).unwrap_or(&b.input);
+        let stop = (declared.iter().find(|(name, _)| name == stem))
+            .and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok())
+            .and_then(|t| t.get("scf")?.get("energy_tolerance_ha")?.as_float());
+        b.timed_stop_source = stop.map(|_| speed::INPUT_STOP.to_owned());
+        b.timed_stop_ha = stop;
     }
     let mut wanted = BTreeSet::new();
     let mut skipped = Vec::new();

@@ -304,7 +304,19 @@ pub(super) fn unmeasured(record: &mut Value, input: &str) {
 }
 
 pub(super) fn summed(root: &Path, mut record: Value) -> Value {
-    let made = xtask::harness::claim_summaries(root, &record).unwrap();
+    let mut made = xtask::harness::claim_summaries(root, &record).unwrap();
+    if record["schema"].as_u64() < Some(6) {
+        for v in made.versus.as_array_mut().unwrap() {
+            let v = v.as_object_mut().unwrap();
+            v.remove("g_wall");
+            v.remove("wall_stop");
+            for p in v["pairs"].as_array_mut().unwrap() {
+                let p = p.as_object_mut().unwrap();
+                p.remove("medians_wall_s");
+                p.remove("wall_ratio");
+            }
+        }
+    }
     record["versus"] = made.versus;
     if !made.series.is_null() {
         record["series"] = made.series;
@@ -1013,11 +1025,11 @@ fn a_schema_5_claim_summary_made_on_one_platform_collects_bit_for_bit_on_another
         record[key] = frozen[key].clone();
     }
     assert_eq!(collected(&root, &record), Vec::<String>::new());
-    record["schema"] = json!(6);
+    record["schema"] = json!(7);
     let refused = xtask::harness::claim_summaries(&root, &record).err();
     assert_eq!(
         refused.as_deref(),
-        Some("the record's schema 6 has no summary arithmetic")
+        Some("the record's schema 7 has no summary arithmetic")
     );
 }
 
@@ -1309,4 +1321,50 @@ fn a_later_collection_refuses_a_kept_push_row_whose_case_moved_to_claim() {
     let found = node_collect(&root);
     assert!(has(&found, KEPT_PUSH_REFUSED), "{found:?}");
     assert!(!has(&found, "1_a"), "{found:?}");
+}
+
+#[test]
+fn an_old_record_writes_its_wall_to_exit_ratios_labelled_with_the_nominal_stop() {
+    let ratios = steady([1.25; 5], 1.25);
+    let root = claim_cases("claim-wall", &ratios, Claims::SpeedM4);
+    for c in ratios.iter().filter(|c| c.base.is_none()) {
+        let text = read(&root, &path(c.input));
+        write(
+            &root,
+            &path(c.input),
+            &format!("{text}\n[scf]\nenergy_tolerance_ha = 1e-9\n"),
+        );
+    }
+    let head = commit(&root, "head");
+    let record = claim_record(&root, &head, &ratios);
+    assert!(record["versus"][0].get("g_wall").is_none(), "{record}");
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    for line in [
+        "\ng_wall = ",
+        "\ng_wall_stop = \"nominal 1e-9 Ha stop for every code\"",
+        "\nwall_s_rival = ",
+        "\nwall_s_orbitar = ",
+        "\nwall_ratio = ",
+    ] {
+        assert!(results.contains(line), "{line}: {results}");
+    }
+}
+
+#[test]
+fn a_current_record_must_carry_the_wall_fields_that_its_samples_give() {
+    let ratios = steady([1.25; 5], 1.25);
+    let root = claim_cases("claim-wall-current", &ratios, Claims::SpeedM4);
+    let head = commit(&root, "head");
+    let mut measured = measured_record(&head, &ratios);
+    measured["schema"] = json!(6);
+    let record = summed(&root, measured);
+    assert!(record["versus"][0]["g_wall"].is_number(), "{record}");
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let mut stripped = record.clone();
+    stripped["versus"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("g_wall");
+    assert!(!collected(&root, &stripped).is_empty());
 }

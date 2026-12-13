@@ -32,6 +32,8 @@ pub(super) struct Versus {
     pub(super) g_ci: [f64; 2],
     #[serde(default)]
     pub(super) g_wall: Option<f64>,
+    #[serde(default, rename = "g_wall_stop")]
+    pub(super) wall_stop: Option<String>,
     pub(super) r: f64,
     #[serde(rename = "pair")]
     pub(super) pairs: Vec<Pair>,
@@ -182,6 +184,7 @@ pub(super) fn read(root: &Path, id: &str, case: &Case, record: &Value) -> Result
             g: number(&v["g"]),
             g_ci: [number(&v["g_ci"][0]), number(&v["g_ci"][1])],
             g_wall: read_finite(&v["g_wall"]),
+            wall_stop: v["wall_stop"].as_str().map(str::to_owned),
             r: number(&v["r"]),
             pairs: (v["pairs"].as_array().into_iter().flatten())
                 .map(|p| Pair {
@@ -245,6 +248,9 @@ pub(super) fn write(out: &mut String, claim: &Claim) {
         );
         if let Some(g_wall) = v.g_wall {
             let _ = writeln!(out, "g_wall = {}", num(g_wall));
+        }
+        if let Some(stop) = &v.wall_stop {
+            let _ = writeln!(out, "g_wall_stop = {}", quoted(stop));
         }
         for p in &v.pairs {
             let _ = write!(

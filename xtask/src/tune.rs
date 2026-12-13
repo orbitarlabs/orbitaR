@@ -99,14 +99,7 @@ pub(crate) fn run(
     let (mut findings, mut tuned_any) = (Vec::new(), false);
     let (paths, tune): (&[String], Tune) = match job {
         Job::Stop => {
-            let settings = &rivals.settings;
-            let paths: Vec<String> = (settings.calibration_cells.iter())
-                .chain(&settings.layout_cells)
-                .chain(&settings.mixing_cells)
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
+            let paths: Vec<String> = tuning_set(&rivals).into_iter().collect();
             let cells = match cells(root, &paths) {
                 Ok(cells) => cells,
                 Err(e) => return vec![format!("rivals: {e}")],
@@ -174,16 +167,20 @@ pub(crate) fn run(
     written(root, rivals, tuned_any, findings)
 }
 
+fn tuning_set(rivals: &Rivals) -> std::collections::BTreeSet<String> {
+    let settings = &rivals.settings;
+    (settings.calibration_cells.iter())
+        .chain(&settings.layout_cells)
+        .chain(&settings.mixing_cells)
+        .cloned()
+        .collect()
+}
+
 fn written(root: &Path, mut rivals: Rivals, tuned_any: bool, mut findings: Findings) -> Findings {
     if !tuned_any {
         return findings;
     }
-    let settings = &rivals.settings;
-    rivals.tuned.tuning_set = (settings.calibration_cells.iter())
-        .chain(&settings.layout_cells)
-        .chain(&settings.mixing_cells)
-        .cloned()
-        .collect();
+    rivals.tuned.tuning_set = tuning_set(&rivals);
     let text = match toml::to_string(&rivals.tuned) {
         Ok(text) => format!(
             "# Written by `cargo xtask rivals` on the node; frozen before any timed run.\n{text}"

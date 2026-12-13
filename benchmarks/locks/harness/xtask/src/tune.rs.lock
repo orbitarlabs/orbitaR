@@ -1,3 +1,3 @@
-sha256 = "ffab2a841c0a1329bd164e7a08d4267d375357c813393d0746fbe5f6211698e6"
+sha256 = "3466277a249ede5e21634fe0b7cfb4e9366b5430f218c11ae61b7868b833ffbc"
 reviewer = "PENDING"
-reason = "The stop job calibrates each code's timed SCF stop, orbitaR's too, by one procedure and one 2x margin on the tuning set: energy and pressure against a 100x tighter run of the same code. TUNED.toml keeps every row. Timed runs read the frozen stop. Records gain wall-to-exit medians, their ratio and G on wall beside T(delta), not judged."
+reason = "The stop job calibrates each code's timed SCF stop, orbitaR's too, by one rule on the tuning set: every decade down to the code's floor, energy and pressure against its deepest run plus the scatter of its two deepest runs. TUNED.toml keeps every row, its hashes and the build; a failed calibration keeps its rows and loses its stop. Claims refuse frozen stops until a per-cell exit check exists. Records (schema 6) gain each block's timed stop and wall-to-exit medians, ratio and G on wall, not judged."
