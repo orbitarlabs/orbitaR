@@ -858,7 +858,7 @@ fn finish(watch: Watched, stream: Stream, step: StepLine) -> Result<Run, Failure
 
 pub const PSS_WALK_PERIOD: Duration = Duration::from_secs(5);
 
-pub const PSS_HIGH_SPACING: Duration = Duration::from_secs(1);
+pub const PSS_HIGH_SPACING: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub struct PeakPss {

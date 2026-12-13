@@ -713,16 +713,16 @@ fn observed(samples: &[(u64, u64, Option<u64>)]) -> (xtask::harness::PeakPss, us
 }
 
 #[test]
-fn the_pss_tree_is_walked_at_a_new_rss_sum_high_a_second_apart_and_once_per_walk_period() {
+fn the_pss_tree_is_walked_at_a_new_rss_sum_high_a_quarter_second_apart_and_once_per_walk_period() {
     assert_eq!(xtask::harness::PSS_WALK_PERIOD, Duration::from_secs(5));
-    assert_eq!(xtask::harness::PSS_HIGH_SPACING, Duration::from_secs(1));
+    assert_eq!(xtask::harness::PSS_HIGH_SPACING, Duration::from_millis(250));
     let (peak, walks) = observed(&[
         (10, 0, Some(100)),
         (10, 1000, Some(900)),
         (9, 2000, Some(900)),
         (20, 3000, Some(50)),
-        (30, 3500, Some(999)),
-        (30, 4000, Some(200)),
+        (30, 3200, Some(999)),
+        (30, 3250, Some(200)),
         (40, 5000, Some(10)),
         (40, 9999, Some(900)),
         (40, 10000, Some(300)),
