@@ -856,7 +856,9 @@ fn finish(watch: Watched, stream: Stream, step: StepLine) -> Result<Run, Failure
     })
 }
 
-pub const PSS_WALK_PERIOD: Duration = Duration::from_millis(500);
+pub const PSS_WALK_PERIOD: Duration = Duration::from_secs(5);
+
+pub const PSS_HIGH_SPACING: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct PeakPss {
@@ -869,8 +871,9 @@ pub struct PeakPss {
 impl PeakPss {
     pub fn observe(&mut self, rss_sum: u64, at: Duration, pss: impl FnOnce() -> Option<u64>) {
         self.rss_sum_peak = self.rss_sum_peak.max(rss_sum);
-        let due = self.walked_at.is_none_or(|w| at >= w + PSS_WALK_PERIOD);
-        if !(due || rss_sum > self.rss_sum_high) {
+        let since = |gap: Duration| self.walked_at.is_none_or(|w| at >= w + gap);
+        let high = rss_sum > self.rss_sum_high && since(PSS_HIGH_SPACING);
+        if !(since(PSS_WALK_PERIOD) || high) {
             return;
         }
         if let Some(pss) = pss() {
@@ -891,11 +894,49 @@ impl PeakPss {
     }
 
     fn observe_tree(&mut self, pid: u32, at: Duration) {
-        if let Some(rss_sum) = linux_process_tree_sum(pid, &linux_rss_bytes) {
-            self.observe(rss_sum, at, || {
-                linux_process_tree_sum(pid, &linux_pss_bytes)
-            });
+        let tree = ProcessTree::new(Path::new("/proc"), pid);
+        if let Some(rss_sum) = tree.rss_sum() {
+            self.observe(rss_sum, at, || tree.pss_sum());
         }
+    }
+}
+
+pub struct ProcessTree<'a> {
+    proc: &'a Path,
+    pid: u32,
+}
+
+impl<'a> ProcessTree<'a> {
+    #[must_use]
+    pub fn new(proc: &'a Path, pid: u32) -> Self {
+        Self { proc, pid }
+    }
+
+    #[must_use]
+    pub fn rss_sum(&self) -> Option<u64> {
+        self.sum(self.pid, &rss_bytes)
+    }
+
+    #[must_use]
+    pub fn pss_sum(&self) -> Option<u64> {
+        self.sum(self.pid, &pss_bytes)
+    }
+
+    fn sum(&self, pid: u32, amount: &dyn Fn(&Path) -> Option<u64>) -> Option<u64> {
+        let process = self.proc.join(pid.to_string());
+        let children = (fs::read_dir(process.join("task"))
+            .into_iter()
+            .flatten()
+            .flatten())
+        .map(|task| fs::read_to_string(task.path().join("children")).unwrap_or_default())
+        .collect::<Vec<_>>();
+        let mut sum = amount(&process)?;
+        for child in
+            (children.iter().flat_map(|c| c.split_whitespace())).filter_map(|c| c.parse().ok())
+        {
+            sum += self.sum(child, amount)?;
+        }
+        Some(sum)
     }
 }
 
@@ -904,38 +945,22 @@ fn kib_line(text: &str, field: &str) -> Option<u64> {
     Some(kib.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok()? * 1024)
 }
 
-fn gone_or_zombie(proc: &Path) -> bool {
-    fs::read_to_string(proc.join("status")).map_or(true, |status| {
+fn gone_or_zombie(process: &Path) -> bool {
+    fs::read_to_string(process.join("status")).map_or(true, |status| {
         (status.lines()).any(|l| l.starts_with("State:") && l.contains("(zombie)"))
     })
 }
 
-fn linux_rss_bytes(proc: &Path) -> Option<u64> {
-    (fs::read_to_string(proc.join("status")).ok())
+fn rss_bytes(process: &Path) -> Option<u64> {
+    (fs::read_to_string(process.join("status")).ok())
         .and_then(|status| kib_line(&status, "VmRSS:"))
-        .or_else(|| gone_or_zombie(proc).then_some(0))
+        .or_else(|| gone_or_zombie(process).then_some(0))
 }
 
-fn linux_pss_bytes(proc: &Path) -> Option<u64> {
-    (fs::read_to_string(proc.join("smaps_rollup")).ok())
+fn pss_bytes(process: &Path) -> Option<u64> {
+    (fs::read_to_string(process.join("smaps_rollup")).ok())
         .and_then(|rollup| kib_line(&rollup, "Pss:"))
-        .or_else(|| gone_or_zombie(proc).then_some(0))
-}
-
-fn linux_process_tree_sum(pid: u32, amount: &dyn Fn(&Path) -> Option<u64>) -> Option<u64> {
-    let proc = PathBuf::from(format!("/proc/{pid}"));
-    let children = (fs::read_dir(proc.join("task"))
-        .into_iter()
-        .flatten()
-        .flatten())
-    .map(|task| fs::read_to_string(task.path().join("children")).unwrap_or_default())
-    .collect::<Vec<_>>();
-    let mut sum = amount(&proc)?;
-    for child in (children.iter().flat_map(|c| c.split_whitespace())).filter_map(|c| c.parse().ok())
-    {
-        sum += linux_process_tree_sum(child, amount)?;
-    }
-    Some(sum)
+        .or_else(|| gone_or_zombie(process).then_some(0))
 }
 
 struct OutputCopy<'a> {

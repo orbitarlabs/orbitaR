@@ -12,7 +12,9 @@ pub(crate) mod speed;
 
 pub use crate::case::Tier;
 pub use datasets::agree;
-pub use engine::{PSS_WALK_PERIOD, PeakPss, SHIM, end_group, polled, shim};
+pub use engine::{
+    PSS_HIGH_SPACING, PSS_WALK_PERIOD, PeakPss, ProcessTree, SHIM, end_group, polled, shim,
+};
 pub use rival::{Rival, clocks_agree};
 
 use crate::case::{Case, Claim, Status};
