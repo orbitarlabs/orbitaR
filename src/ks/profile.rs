@@ -213,6 +213,7 @@ impl Meter {
 pub(super) struct Mark {
     pub(super) transforms: [[u64; 2]; 2],
     pub(super) densities: u64,
+    pub(super) potentials: u64,
 }
 
 impl Counts {
@@ -221,6 +222,7 @@ impl Counts {
             coarse_ffts: Transforms::between(before.transforms[0], now.transforms[0]),
             fine_ffts: Transforms::between(before.transforms[1], now.transforms[1]),
             density_evaluations: now.densities - before.densities,
+            potential_builds: now.potentials - before.potentials,
             ..Self::default()
         }
     }

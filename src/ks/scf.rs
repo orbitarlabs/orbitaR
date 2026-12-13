@@ -344,10 +344,7 @@ impl ScfProblem<'_> {
         let before = crystal.mark();
         let used_tolerance = tolerance;
         let seconds = &mut profile.seconds;
-        let mut counts = Counts {
-            potential_builds: 1,
-            ..Counts::default()
-        };
+        let mut counts = Counts::default();
         let field = timed(Some(&mut seconds.potential), || {
             on(pool.as_ref(), || {
                 crystal.field(&input, &crystal.fine(&input))
@@ -402,7 +399,6 @@ impl ScfProblem<'_> {
             smearing_ha: occupied.smearing_ha,
         };
         let energies = done.then(|| {
-            counts.potential_builds += 1;
             let produced = timed(Some(&mut seconds.potential), || {
                 on(pool.as_ref(), || {
                     crystal.field(&output, &crystal.fine(&output))
@@ -472,10 +468,7 @@ impl ScfProblem<'_> {
                     .transpose()
             })?;
             let diagnosis = diagnose.then(|| on(pool.as_ref(), || crystal.diagnosis(&output)));
-            profile.finish = Counts {
-                potential_builds: u64::from(draft.forces) + u64::from(draft.stress),
-                ..Counts::between(finish_from, crystal.mark())
-            };
+            profile.finish = Counts::between(finish_from, crystal.mark());
             let ground = Ground {
                 kpoints: crystal.kpoints.clone(),
                 basis_sizes: crystal.points.iter().map(|p| p.fft.len()).collect(),

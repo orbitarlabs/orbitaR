@@ -89,6 +89,23 @@ fn a_dense_solve_times_its_eigensolve() {
 }
 
 #[test]
+fn a_lobpcg_run_times_setup_and_each_band_task() {
+    let outcome = json("", "");
+    let seconds = &outcome["profile"]["seconds"];
+    assert!(number(&seconds["setup"]) > 0.0);
+    for task in [
+        "local_h",
+        "nonlocal_h_s",
+        "gram",
+        "orthonormalization",
+        "rotation",
+        "residual_preconditioner",
+    ] {
+        assert!(number(&seconds["band_tasks"][task]) > 0.0, "{task}");
+    }
+}
+
+#[test]
 fn a_lobpcg_step_applies_s_to_as_many_columns_as_h() {
     let outcome = json("", "");
     for step in steps(&outcome) {
@@ -285,7 +302,7 @@ fn the_first_lobpcg_step_adds_one_start_rayleigh_ritz_solve_per_kpoint() {
 }
 
 #[test]
-fn an_ldos_step_evaluates_the_output_and_the_thermal_density() {
+fn an_ldos_step_with_thermal_weight_near_the_fermi_level_evaluates_a_second_density() {
     let (mut draft, dataset) = super::scf::long_gapped_cell(0.001);
     draft.cell =
         orbitar::model::Cell::try_from([[6.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 32.0]])

@@ -199,6 +199,7 @@ pub(super) struct Crystal<'a> {
     workspaces: Mutex<Vec<Workspace<c64>>>,
     paired_workspaces: Mutex<Vec<Workspace<f64>>>,
     densities: Option<AtomicU64>,
+    potentials: Option<AtomicU64>,
     pub(super) electrons: f64,
     pub(super) spins: usize,
     pub(super) ewald_ha: f64,
@@ -366,6 +367,7 @@ impl<'a> Crystal<'a> {
             workspaces: Mutex::default(),
             paired_workspaces: Mutex::default(),
             densities: draft.profile.then(AtomicU64::default),
+            potentials: draft.profile.then(AtomicU64::default),
             electrons: 0.0,
             spins: if draft.moments.is_some() { 2 } else { 1 },
             coarse,
@@ -501,6 +503,7 @@ impl<'a> Crystal<'a> {
     }
 
     pub(super) fn field(&self, density: &Density, fine: &Fine) -> Field {
+        tick(&self.potentials);
         let Fine {
             total,
             hartree: h,
@@ -992,7 +995,8 @@ impl<'a> Crystal<'a> {
     pub(super) fn mark(&self) -> Mark {
         Mark {
             transforms: [self.coarse.transforms(), self.fine.transforms()],
-            densities: (self.densities.as_ref()).map_or(0, |n| n.load(Ordering::Relaxed)),
+            densities: read(&self.densities),
+            potentials: read(&self.potentials),
         }
     }
 
@@ -1267,9 +1271,7 @@ impl<'a> Crystal<'a> {
         bands: &[Vec<Bands>],
         occupations: &[Vec<Vec<f64>>],
     ) -> (Density, f64) {
-        if let Some(densities) = &self.densities {
-            densities.fetch_add(1, Ordering::Relaxed);
-        }
+        tick(&self.densities);
         let draft = self.spec.draft();
         let n = self.coarse.points().len();
         let mut kinetic_ha = Default::default();
@@ -1672,4 +1674,14 @@ impl Point {
 fn start_ritz<T>(guess: &Guess<T>, orbitals: usize) -> Option<Ritz> {
     let orbitals = NonZeroUsize::new(orbitals)?;
     matches!(guess, Guess::Images(_)).then(|| Ritz::of(orbitals))
+}
+
+fn tick(counter: &Option<AtomicU64>) {
+    if let Some(n) = counter {
+        n.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn read(counter: &Option<AtomicU64>) -> u64 {
+    counter.as_ref().map_or(0, |n| n.load(Ordering::Relaxed))
 }

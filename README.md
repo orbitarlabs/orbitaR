@@ -119,7 +119,7 @@ step_energies = true                       # default false; each SCF step on std
 discretization = true                      # default false; adds discretization
 profile = true                             # default false; adds profile: per-step operation counts and phase seconds
 [parallel]
-threads = 4                                # left out: every core; at least 1; no output depends on it
+threads = 4                                # left out: every core; at least 1; only profile seconds depend on it
 ```
 
 </details>
