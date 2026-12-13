@@ -33,7 +33,7 @@ A row shows its case's headline metric: of those that results-what.toml names, t
 | 15 `stress_derivative` | stress vs strain differences of F | `gaas_volume_stress_difference_ha_bohr3` | 3.0e-8 | ≤ 1e-7 | Ha/Bohr³ | pass | 631c179 |
 | 16 `relax_endpoint` | relaxation endpoints vs cold runs | `si_cell_fmax_share` | 0.78 | ≤ 1 | (share of bound) | pass | 631c179 |
 | 20 `abinit_r2scan` | r2SCAN PAW SCF vs ABINIT, same datasets | `free_energy_error_ha` | 2.0e-10 | ≤ 5e-10 | Ha | pass | 631c179 |
-| 24 `scf_memory_budget` | Peak RSS under an SCF budget | `rss_fraction_of_budget` | 0.57 | ≤ 1 |  | pass | 9b3fef7 |
+| 24 `scf_memory_budget` | Peak RSS under an SCF budget | `rss_fraction_of_budget` | 0.78 | ≤ 1 |  | pass | 032550f |
 
 ## nightly tier
 
