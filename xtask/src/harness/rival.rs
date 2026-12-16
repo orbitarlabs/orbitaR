@@ -188,8 +188,62 @@ impl Layout {
 pub(crate) struct Tuned {
     #[serde(default)]
     pub(crate) tuning_set: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Ours::untuned")]
+    pub(crate) orbitar: Ours,
     #[serde(flatten)]
     codes: BTreeMap<Rival, Frozen>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Ours {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop: Option<TimedStop>,
+}
+
+impl Ours {
+    fn untuned(&self) -> bool {
+        self.timed_stop.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TimedStop {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stop_ha: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) refused: Option<String>,
+    pub(crate) rule: String,
+    pub(crate) reference_stop_ha: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) engine_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
+    pub(crate) cells: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) skipped: Vec<String>,
+    pub(crate) rows: Vec<StopRow>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StopRow {
+    pub(crate) cell: String,
+    pub(crate) stop_ha: f64,
+    pub(crate) steps: usize,
+    pub(crate) seconds: f64,
+    pub(crate) energy_change_ha_per_atom: f64,
+    pub(crate) energy_resolution_ha_per_atom: f64,
+    pub(crate) energy_bound_ha_per_atom: f64,
+    pub(crate) pressure_change_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) pressure_bound_gpa: f64,
+    pub(crate) energy_scatter_ha_per_atom: f64,
+    pub(crate) pressure_scatter_gpa: f64,
+    pub(crate) passes: bool,
+    pub(crate) deck_sha256: String,
+    pub(crate) output_sha256: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -211,6 +265,8 @@ pub(crate) struct Frozen {
     pub(crate) mixing: Mixing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) layout_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop: Option<TimedStop>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -262,6 +318,7 @@ static UNTUNED: Frozen = Frozen {
         searched: Vec::new(),
     },
     layout_policy: None,
+    timed_stop: None,
 };
 
 impl Mixing {
@@ -278,12 +335,50 @@ impl Tuned {
     pub(crate) fn of_mut(&mut self, code: Rival) -> &mut Frozen {
         self.codes.entry(code).or_default()
     }
+
+    pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<(), String> {
+        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop_ha);
+        let held: Vec<(&str, Option<f64>)> =
+            std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
+                .chain(
+                    codes
+                        .iter()
+                        .map(|&c| (c.adapter().name(), stop(&self.of(c).timed_stop))),
+                )
+                .collect();
+        let frozen: Vec<&str> = held
+            .iter()
+            .filter(|(_, s)| s.is_some())
+            .map(|(n, _)| *n)
+            .collect();
+        if frozen.is_empty() {
+            return Ok(());
+        }
+        if frozen.len() < held.len() {
+            let missing: Vec<&str> = held
+                .iter()
+                .filter(|(_, s)| s.is_none())
+                .map(|(n, _)| *n)
+                .collect();
+            return Err(format!(
+                "{TUNED} freezes a timed stop for {} but not for {}: orbitaR and every timed rival hold one from \
+                 one rule, or none does",
+                frozen.join(", "),
+                missing.join(", ")
+            ));
+        }
+        Err(format!(
+            "{TUNED} freezes timed stops, but no per-cell exit check proves them on the claim cells yet; a claim \
+             runs every code at its input's scf.energy_tolerance_ha until it does"
+        ))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
     Energy,
     Stress,
+    EnergyStress,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1267,6 +1362,24 @@ impl Rivals {
             } else {
                 return result;
             }
+        }
+    }
+
+    pub(crate) fn version(&self, code: Rival) -> String {
+        let block = crate::node::block(&self.root, Some(&self.prefix));
+        let pins = (block.get(code.adapter().name()))
+            .and_then(toml::Value::as_table)
+            .map(|t| {
+                (t.iter())
+                    .map(|(name, pin)| format!("{name} {}", pin.as_str().unwrap_or("")))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .unwrap_or_default();
+        if pins.is_empty() {
+            "unknown".to_owned()
+        } else {
+            pins
         }
     }
 

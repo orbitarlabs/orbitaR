@@ -28,7 +28,7 @@ impl Rival {
     pub(crate) fn stop_kind(self, mode: Mode) -> StopKind {
         match (self, mode) {
             (Self::Abinit, Mode::Stress) => StopKind::Tolvrs,
-            (Self::Abinit, Mode::Energy) => StopKind::Toldfe,
+            (Self::Abinit, Mode::Energy | Mode::EnergyStress) => StopKind::Toldfe,
             (Self::Qe, _) => StopKind::ConvThr,
         }
     }
@@ -400,6 +400,26 @@ fn component(token: &str, scale: f64) -> Option<(f64, f64)> {
         .checked_sub(i32::try_from(digits).ok()?)?;
     let half_unit = 0.5 * 10f64.powi(power) * scale.abs();
     (v.is_finite() && half_unit.is_finite()).then_some((v, half_unit))
+}
+
+pub(crate) fn printed_energy(code: Rival, stdout: &str) -> Option<(f64, f64)> {
+    let (token, ha_per_unit) = match code {
+        Rival::Qe => {
+            let line =
+                (stdout.lines()).rfind(|l| l.trim_start().starts_with("!    total energy"))?;
+            (line.split_whitespace().rev().nth(1)?, 0.5)
+        }
+        Rival::Abinit => {
+            let line = (stdout.lines()).rfind(|l| l.trim_start().starts_with("ETOT "))?;
+            (line.split_whitespace().nth(2)?, 1.0)
+        }
+    };
+    component(token, ha_per_unit)
+}
+
+pub(crate) fn printed_pressure(code: Rival, stdout: &str) -> Option<(f64, f64)> {
+    let (stress, resolution) = printed_tensor(code, stdout).ok().flatten()?;
+    Some((pressure_from_tensor(&stress), trace(&resolution)))
 }
 
 fn printed_tensor(code: Rival, stdout: &str) -> Result<Option<(Tensor, Tensor)>, String> {

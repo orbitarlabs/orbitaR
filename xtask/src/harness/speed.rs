@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 use statrs::statistics::{Data, Median, Statistics};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     num::{NonZeroU64, NonZeroUsize},
 };
 
 pub(crate) const DELTA_HA_PER_ATOM: f64 = 1e-4 / 27.211_386_245_988;
 pub(crate) const TIGHTER: f64 = 10.0;
-const SHARE: f64 = 1e-2;
+pub(crate) const SHARE: f64 = 1e-2;
+pub(crate) const INPUT_STOP: &str = "the input's scf.energy_tolerance_ha";
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&Block, f64, Pass) -> Result<Run, Failure>;
 
@@ -68,6 +69,10 @@ pub(crate) struct BlockRecord {
     pub(crate) e_ref_steps: Option<[usize; 2]>,
     pub(crate) t_delta_s: Vec<f64>,
     pub(crate) wall_s: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop_ha: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timed_stop_source: Option<String>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -402,6 +407,8 @@ pub(crate) fn time(
                 steps: runs.iter().map(|r| r.steps.len()).collect(),
                 e_ref_steps,
                 wall_s: runs.iter().map(|r| r.seconds).collect(),
+                timed_stop_ha: b.stop_ha,
+                timed_stop_source: b.stop_ha.map(|_| INPUT_STOP.to_owned()),
                 timing: timing(&t, &rss, &pss),
                 peak_rss_bytes: rss,
                 peak_pss_bytes: pss,
@@ -646,7 +653,7 @@ impl Logs {
     pub fn of_schema(schema: u64) -> Option<Logs> {
         match schema {
             4 => Some(Logs::Platform),
-            5 => Some(Logs::Pinned),
+            5 | 6 => Some(Logs::Pinned),
             _ => None,
         }
     }
@@ -803,6 +810,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         )
     };
     let pss = |i: usize| median(&pss(i));
+    let walls = |i: usize| median(&lost(i, timed[i].wall_s.clone()));
     let mut codes: Vec<Rival> = (records.iter())
         .filter_map(|b| match b.code {
             Code::Rival(code) => Some(code),
@@ -814,7 +822,9 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
     let (mut entries, mut failures, mut lines) = (Vec::new(), Vec::new(), Vec::new());
     for code in codes {
         let (mut pairs, mut t_ratios, mut pss_ratios) = (Vec::new(), Vec::new(), Vec::new());
-        let mut t_runs = Vec::new();
+        let (mut t_runs, mut wall_ratios) = (Vec::new(), Vec::new());
+        let mut stops = BTreeSet::new();
+        let mut unproven = false;
         for (r, b) in (records.iter().enumerate()).filter(|(_, b)| b.code == Code::Rival(code)) {
             let Some(o) = (0..records.len()).find(|&o| {
                 records[o].code == Code::Orbitar
@@ -832,6 +842,14 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             }
             let (t_delta, peak_pss) = ([times(r), times(o)], [pss(r), pss(o)]);
             let (t, m) = (t_delta[0] / t_delta[1], peak_pss[0] / peak_pss[1]);
+            let wall = [walls(r), walls(o)];
+            for b in [timed[r], timed[o]] {
+                match (b.timed_stop_ha, &b.timed_stop_source) {
+                    (Some(ha), Some(source)) => _ = stops.insert((source.clone(), ha.to_bits())),
+                    _ => unproven = true,
+                }
+            }
+            wall_ratios.push(wall[0] / wall[1]);
             let shortest = (timed[r].wall_s.iter())
                 .chain(&timed[o].wall_s)
                 .copied()
@@ -848,6 +866,8 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
                 "medians_t_delta_s": t_delta.map(finite),
                 "medians_peak_pss_bytes": peak_pss.map(finite),
                 "t_ratio": finite(t),
+                "medians_wall_s": wall.map(finite),
+                "wall_ratio": finite(wall[0] / wall[1]),
                 "pss_ratio": finite(m),
                 "in_r": in_r,
                 "shortest_run_s": finite(shortest),
@@ -860,6 +880,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             logs.geometric_mean(&pss_ratios),
         );
         let [low, high] = g_interval(&t_runs, G_RESAMPLES, G_SEED, logs);
+        let g_wall = logs.geometric_mean(&wall_ratios);
         let name = Code::Rival(code);
         if long == 0 {
             failures.push(format!(
@@ -889,7 +910,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         }
         lines.push(format!(
             "versus {name}: R {r} (judged, ≥ {R_MIN}) over {long} pairs, G {g} with 95% CI [{low}, {high}] (judged, \
-             {bar}) over {n} pairs"
+             {bar}) over {n} pairs; G on wall to exit {g_wall} (not judged)"
         ));
         entries.push(json!({
             "code": name,
@@ -897,6 +918,8 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             "r_min": R_MIN,
             "g": finite(g),
             "g_ci": [finite(low), finite(high)],
+            "g_wall": finite(g_wall),
+            "wall_stop": wall_stop(&stops, unproven),
             "g_min": G_MIN,
             "milestone": milestone,
             "g_point_min": milestone.g_point_min(),
@@ -965,6 +988,22 @@ fn named(b: &Block, failure: Failure) -> Failure {
 
 pub(crate) fn delta_ha(atoms: usize) -> f64 {
     DELTA_HA_PER_ATOM * atoms as f64
+}
+
+fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
+    let ha = |bits: &u64| f64::from_bits(*bits);
+    let nominal = stops.iter().all(|(source, _)| source == INPUT_STOP);
+    match &stops.iter().collect::<Vec<_>>()[..] {
+        [(_, bits)] if nominal && !unproven => {
+            format!("nominal {:e} Ha stop for every code", ha(bits))
+        }
+        all if nominal && (unproven || all.is_empty()) => "nominal stop for every code".to_owned(),
+        all => (all.iter())
+            .map(|(source, bits)| format!("{:e} Ha from {source}", ha(bits)))
+            .chain(unproven.then(|| "a stop the record cannot prove".to_owned()))
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
 }
 
 fn timed_stop(b: &Block) -> Result<f64, Failure> {

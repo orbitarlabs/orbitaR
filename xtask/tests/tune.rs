@@ -27,7 +27,7 @@ fn rivals_need_their_installs_and_a_known_job() {
     assert!(
         has(
             &findings,
-            "error: invalid value 'tune' for '<JOB>' (one of calibrate, reference, mixing, layout)"
+            "error: invalid value 'tune' for '<JOB>' (one of calibrate, reference, mixing, layout, stop)"
         ),
         "{findings:?}"
     );

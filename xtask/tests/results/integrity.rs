@@ -1,4 +1,6 @@
-use super::claim::{Claims, P_REFERENCE, cells, claim_cases, claim_record, collected, speed_block};
+use super::claim::{
+    Claims, P_REFERENCE, cells, claim_cases, claim_record, collected, speed_block, summed,
+};
 use super::{commit, read, s11};
 use crate::{Tree, git, has, lever, write};
 use serde_json::{Value, json};
@@ -354,10 +356,7 @@ fn a_speed_record_under_a_schema_without_pinned_logs_is_refused() {
 }
 
 fn summed_again(root: &Tree, r: &mut Value) {
-    let made = xtask::harness::claim_summaries(root, r).unwrap();
-    r["versus"] = made.versus;
-    r["series"] = made.series;
-    r["skipped"] = made.skipped;
+    *r = summed(root, r.clone());
 }
 
 #[test]

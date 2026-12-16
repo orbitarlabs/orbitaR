@@ -356,6 +356,8 @@ rival = "qe"
 g = 6.261066296754771e0
 g_ci = [6.081469315043664e0, 6.568400350934832e0]
 r = 2.1648641490551963e0
+g_wall = 2.820774936485708e0
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -366,6 +368,9 @@ peak_pss_bytes_rival = 2.32045568e8
 peak_pss_bytes_orbitar = 2.35331584e8
 in_r = false
 losses = 0
+wall_s_rival = 2.522939468e0
+wall_s_orbitar = 6.697673215e-1
+wall_ratio = 3.7668894659561265e0
 
 [[case.claim.versus.pair]]
 input = "al2o3"
@@ -376,6 +381,9 @@ peak_pss_bytes_rival = 8.81990144e8
 peak_pss_bytes_orbitar = 5.1193344e8
 in_r = true
 losses = 0
+wall_s_rival = 1.2729098751999999e1
+wall_s_orbitar = 4.989451969999999e0
+wall_ratio = 2.5512017809843752e0
 
 [[case.claim.versus.pair]]
 input = "gaas"
@@ -386,6 +394,9 @@ peak_pss_bytes_rival = 1.286542336e9
 peak_pss_bytes_orbitar = 4.63318016e8
 in_r = true
 losses = 0
+wall_s_rival = 4.8174690153e1
+wall_s_orbitar = 9.440100032e0
+wall_ratio = 5.103196998940445e0
 
 [[case.claim.versus.pair]]
 input = "si32"
@@ -396,6 +407,9 @@ peak_pss_bytes_rival = 1.400927744e9
 peak_pss_bytes_orbitar = 6.6299392e8
 in_r = true
 losses = 0
+wall_s_rival = 2.2640235583e1
+wall_s_orbitar = 1.4855499454e1
+wall_ratio = 1.5240305890155632e0
 
 [[case.claim.versus.pair]]
 input = "held-out-al2o3"
@@ -406,6 +420,9 @@ peak_pss_bytes_rival = 8.85067264e8
 peak_pss_bytes_orbitar = 5.11182848e8
 in_r = true
 losses = 0
+wall_s_rival = 1.3609380525999999e1
+wall_s_orbitar = 5.3668676705e0
+wall_ratio = 2.535814438057887e0
 
 [[case.claim.versus.pair]]
 input = "held-out-gaas"
@@ -416,6 +433,9 @@ peak_pss_bytes_rival = 1.28714752e9
 peak_pss_bytes_orbitar = 4.53953536e8
 in_r = true
 losses = 0
+wall_s_rival = 4.1104813743e1
+wall_s_orbitar = 1.0149212918e1
+wall_ratio = 4.050049405318822e0
 
 [[case.claim.versus.pair]]
 input = "held-out-input"
@@ -426,6 +446,9 @@ peak_pss_bytes_rival = 2.31721984e8
 peak_pss_bytes_orbitar = 2.31165952e8
 in_r = false
 losses = 0
+wall_s_rival = 2.492537842e0
+wall_s_orbitar = 6.44249382e-1
+wall_ratio = 3.868902185458363e0
 
 [[case.claim.versus.pair]]
 input = "held-out-si32"
@@ -436,12 +459,17 @@ peak_pss_bytes_rival = 1.395645952e9
 peak_pss_bytes_orbitar = 6.72836608e8
 in_r = true
 losses = 0
+wall_s_rival = 2.30040986105e1
+wall_s_orbitar = 1.70446063885e1
+wall_ratio = 1.349640941313897e0
 
 [[case.claim.versus]]
 rival = "abinit"
 g = 4.797280766505352e0
 g_ci = [4.67554642609339e0, 5.023215490080121e0]
 r = 1.537739018420305e0
+g_wall = 2.533215474036198e0
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -452,6 +480,9 @@ peak_pss_bytes_rival = 1.8815488e8
 peak_pss_bytes_orbitar = 2.35331584e8
 in_r = false
 losses = 0
+wall_s_rival = 1.30625705e0
+wall_s_orbitar = 6.697673215e-1
+wall_ratio = 1.9503146959671427e0
 
 [[case.claim.versus.pair]]
 input = "al2o3"
@@ -462,6 +493,9 @@ peak_pss_bytes_rival = 8.58079232e8
 peak_pss_bytes_orbitar = 5.1193344e8
 in_r = true
 losses = 0
+wall_s_rival = 1.3988886827e1
+wall_s_orbitar = 4.989451969999999e0
+wall_ratio = 2.803692050972885e0
 
 [[case.claim.versus.pair]]
 input = "gaas"
@@ -472,6 +506,9 @@ peak_pss_bytes_rival = 5.35830528e8
 peak_pss_bytes_orbitar = 4.63318016e8
 in_r = true
 losses = 0
+wall_s_rival = 1.8369069343e1
+wall_s_orbitar = 9.440100032e0
+wall_ratio = 1.9458553702537713e0
 
 [[case.claim.versus.pair]]
 input = "nio"
@@ -482,6 +519,9 @@ peak_pss_bytes_rival = 4.39315968e9
 peak_pss_bytes_orbitar = 1.133595136e9
 in_r = true
 losses = 0
+wall_s_rival = 8.2118507529e1
+wall_s_orbitar = 3.7993529763e1
+wall_ratio = 2.161381373124513e0
 
 [[case.claim.versus.pair]]
 input = "si32"
@@ -492,6 +532,9 @@ peak_pss_bytes_rival = 7.8264576e8
 peak_pss_bytes_orbitar = 6.6299392e8
 in_r = true
 losses = 0
+wall_s_rival = 4.3503988875000005e1
+wall_s_orbitar = 1.4855499454e1
+wall_ratio = 2.9284770269562426e0
 
 [[case.claim.versus.pair]]
 input = "held-out-al2o3"
@@ -502,6 +545,9 @@ peak_pss_bytes_rival = 8.58195456e8
 peak_pss_bytes_orbitar = 5.11182848e8
 in_r = true
 losses = 0
+wall_s_rival = 1.6078616709000002e1
+wall_s_orbitar = 5.3668676705e0
+wall_ratio = 2.9959033268845348e0
 
 [[case.claim.versus.pair]]
 input = "held-out-gaas"
@@ -512,6 +558,9 @@ peak_pss_bytes_rival = 5.3491712e8
 peak_pss_bytes_orbitar = 4.53953536e8
 in_r = true
 losses = 0
+wall_s_rival = 1.8213732304e1
+wall_s_orbitar = 1.0149212918e1
+wall_ratio = 1.7945955465864039e0
 
 [[case.claim.versus.pair]]
 input = "held-out-input"
@@ -522,6 +571,9 @@ peak_pss_bytes_rival = 1.88157952e8
 peak_pss_bytes_orbitar = 2.31165952e8
 in_r = false
 losses = 0
+wall_s_rival = 2.963185479e0
+wall_s_orbitar = 6.44249382e-1
+wall_ratio = 4.5994386052822005e0
 
 [[case.claim.versus.pair]]
 input = "held-out-si32"
@@ -532,6 +584,9 @@ peak_pss_bytes_rival = 7.79769344e8
 peak_pss_bytes_orbitar = 6.72836608e8
 in_r = true
 losses = 0
+wall_s_rival = 4.3966123228e1
+wall_s_orbitar = 1.70446063885e1
+wall_ratio = 2.5794742469186e0
 
 [[case.claim.skip]]
 code = "qe"
@@ -607,6 +662,8 @@ rival = "qe"
 g = 2.527477121491316e0
 g_ci = [2.458770739490344e0, 2.590879173159568e0]
 r = 1.4400113999922917e0
+g_wall = 8.235749292173585e-1
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -617,6 +674,9 @@ peak_pss_bytes_rival = 2.4052224e8
 peak_pss_bytes_orbitar = 2.35470848e8
 in_r = true
 losses = 0
+wall_s_rival = 4.814155069e0
+wall_s_orbitar = 3.2589506955e0
+wall_ratio = 1.477210157136604e0
 
 [[case.claim.versus.pair]]
 input = "si128"
@@ -627,6 +687,9 @@ peak_pss_bytes_rival = 4.480466944e9
 peak_pss_bytes_orbitar = 3.24837888e9
 in_r = true
 losses = 0
+wall_s_rival = 1.10257566198e2
+wall_s_orbitar = 3.45790810035e2
+wall_ratio = 3.188562651125403e-1
 
 [[case.claim.versus.pair]]
 input = "si16"
@@ -637,6 +700,9 @@ peak_pss_bytes_rival = 7.4571776e8
 peak_pss_bytes_orbitar = 4.6783488e8
 in_r = true
 losses = 0
+wall_s_rival = 1.5246942551e1
+wall_s_orbitar = 1.6433746243e1
+wall_ratio = 9.277825229590895e-1
 
 [[case.claim.versus.pair]]
 input = "si32"
@@ -647,6 +713,9 @@ peak_pss_bytes_rival = 1.464059904e9
 peak_pss_bytes_orbitar = 8.46022656e8
 in_r = true
 losses = 0
+wall_s_rival = 3.8425950744e1
+wall_s_orbitar = 4.8160032644e1
+wall_ratio = 7.978804962207036e-1
 
 [[case.claim.versus.pair]]
 input = "si64"
@@ -657,6 +726,9 @@ peak_pss_bytes_rival = 3.285395456e9
 peak_pss_bytes_orbitar = 1.920421888e9
 in_r = true
 losses = 0
+wall_s_rival = 9.4026097677e1
+wall_s_orbitar = 1.12369642329e2
+wall_ratio = 8.367571145390577e-1
 
 [[case.claim.versus.pair]]
 input = "si8"
@@ -667,6 +739,9 @@ peak_pss_bytes_rival = 4.44187136e8
 peak_pss_bytes_orbitar = 4.06668288e8
 in_r = true
 losses = 0
+wall_s_rival = 8.446148291e0
+wall_s_orbitar = 8.303402164000001e0
+wall_ratio = 1.0171912818602096e0
 
 [[case.claim.versus.pair]]
 input = "held-out-si32"
@@ -677,12 +752,17 @@ peak_pss_bytes_rival = 1.465213952e9
 peak_pss_bytes_orbitar = 8.28685312e8
 in_r = true
 losses = 0
+wall_s_rival = 4.1804492165e1
+wall_s_orbitar = 4.827524071e1
+wall_ratio = 8.659613406410294e-1
 
 [[case.claim.versus]]
 rival = "abinit"
 g = 3.7480967348118996e0
 g_ci = [3.644325325293752e0, 3.8249169437263535e0]
 r = 1.1020458783101064e0
+g_wall = 1.3865490107175396e0
+g_wall_stop = "nominal stop for every code"
 
 [[case.claim.versus.pair]]
 input = "input"
@@ -693,6 +773,9 @@ peak_pss_bytes_rival = 1.9654912e8
 peak_pss_bytes_orbitar = 2.35470848e8
 in_r = true
 losses = 0
+wall_s_rival = 2.5360465469999998e0
+wall_s_orbitar = 3.2589506955e0
+wall_ratio = 7.781788630622135e-1
 
 [[case.claim.versus.pair]]
 input = "si128"
@@ -703,6 +786,9 @@ peak_pss_bytes_rival = 3.642973184e9
 peak_pss_bytes_orbitar = 3.24837888e9
 in_r = true
 losses = 0
+wall_s_rival = 1.869517852654e3
+wall_s_orbitar = 3.45790810035e2
+wall_ratio = 5.406499532086387e0
 
 [[case.claim.versus.pair]]
 input = "si16"
@@ -713,6 +799,9 @@ peak_pss_bytes_rival = 6.21101056e8
 peak_pss_bytes_orbitar = 4.6783488e8
 in_r = true
 losses = 0
+wall_s_rival = 1.5526176485e1
+wall_s_orbitar = 1.6433746243e1
+wall_ratio = 9.447740189862928e-1
 
 [[case.claim.versus.pair]]
 input = "si32"
@@ -723,6 +812,9 @@ peak_pss_bytes_rival = 1.08016896e9
 peak_pss_bytes_orbitar = 8.46022656e8
 in_r = true
 losses = 0
+wall_s_rival = 4.51784648465e1
+wall_s_orbitar = 4.8160032644e1
+wall_ratio = 9.380904116170391e-1
 
 [[case.claim.versus.pair]]
 input = "si64"
@@ -733,6 +825,9 @@ peak_pss_bytes_rival = 1.954695168e9
 peak_pss_bytes_orbitar = 1.920421888e9
 in_r = true
 losses = 0
+wall_s_rival = 2.73996145135e2
+wall_s_orbitar = 1.12369642329e2
+wall_ratio = 2.438346687380066e0
 
 [[case.claim.versus.pair]]
 input = "si8"
@@ -743,6 +838,9 @@ peak_pss_bytes_rival = 3.81550592e8
 peak_pss_bytes_orbitar = 4.06668288e8
 in_r = true
 losses = 0
+wall_s_rival = 8.7345922475e0
+wall_s_orbitar = 8.303402164000001e0
+wall_ratio = 1.051929326676414e0
 
 [[case.claim.versus.pair]]
 input = "held-out-si32"
@@ -753,6 +851,9 @@ peak_pss_bytes_rival = 1.079668736e9
 peak_pss_bytes_orbitar = 8.28685312e8
 in_r = true
 losses = 0
+wall_s_rival = 4.9730264496e1
+wall_s_orbitar = 4.827524071e1
+wall_ratio = 1.030140166358582e0
 
 [[case.claim.series]]
 code = "orbitar"

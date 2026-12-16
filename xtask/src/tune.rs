@@ -29,6 +29,10 @@ pub enum Job {
     Mixing,
     #[value(help = "Each thread count's layout, from RIVALS.toml's layout cells")]
     Layout,
+    #[value(
+        help = "Each code's timed SCF stop, orbitaR's too: the loosest decade whose energy and pressure hold on every tuning cell"
+    )]
+    Stop,
 }
 
 #[derive(Clone)]
@@ -40,15 +44,25 @@ struct TuningCell {
 
 type Cells = Vec<TuningCell>;
 
+pub(crate) struct Flags<'a> {
+    pub(crate) stress_bound_gpa: Option<f64>,
+    pub(crate) calibration_cutoff_ha: Option<f64>,
+    pub(crate) engine: Option<&'a Path>,
+}
+
 pub(crate) fn run(
     root: &Path,
     job: Job,
     codes: &[Rival],
     only: &[String],
-    stress_bound_gpa: Option<f64>,
-    calibration_cutoff_ha: Option<f64>,
+    flags: Flags,
     env: &Env,
 ) -> Findings {
+    let Flags {
+        stress_bound_gpa,
+        calibration_cutoff_ha,
+        engine: engine_bin,
+    } = flags;
     if stress_bound_gpa.is_some_and(|b| job != Job::Reference || !b.is_finite() || b <= 0.0) {
         return vec![
             "--stress-bound-gpa requires a positive finite component bound and the reference job"
@@ -67,7 +81,7 @@ pub(crate) fn run(
     };
     if !only.is_empty() && !matches!(job, Job::Calibrate | Job::Reference) {
         return vec![
-            "rivals: --cell scopes calibrate or reference; mixing and layout judge every cell"
+            "rivals: --cell scopes calibrate or reference; mixing, layout and stop judge every cell"
                 .into(),
         ];
     }
@@ -82,7 +96,24 @@ pub(crate) fn run(
         return vec!["rivals reference requires at least one --cell".into()];
     }
     type Tune = fn(&mut Rivals, Rival, &Cells, &[String]) -> (bool, Vec<String>);
+    let (mut findings, mut tuned_any) = (Vec::new(), false);
     let (paths, tune): (&[String], Tune) = match job {
+        Job::Stop => {
+            let paths: Vec<String> = tuning_set(&rivals).into_iter().collect();
+            let cells = match cells(root, &paths) {
+                Ok(cells) => cells,
+                Err(e) => return vec![format!("rivals: {e}")],
+            };
+            let bin = match engine_bin {
+                Some(bin) => bin.to_owned(),
+                None => match crate::bench::engine(env, root, &root.join("target")) {
+                    Ok(bin) => bin,
+                    Err(failed) => return failed,
+                },
+            };
+            (tuned_any, findings) = calibrate::timed_stops(root, &mut rivals, chosen, &cells, &bin);
+            return written(root, rivals, tuned_any, findings);
+        }
         Job::Reference => {
             let observable = stress_bound_gpa.map_or_else(
                 || rivals.pressure_observable(),
@@ -120,8 +151,6 @@ pub(crate) fn run(
         Ok(cells) => cells,
         Err(e) => return vec![format!("rivals: {e}")],
     };
-    let mut findings = Vec::new();
-    let mut tuned_any = false;
     for &code in chosen {
         let cells: Cells = (cells.iter())
             .filter(|cell| rivals.settings.skips(code, &cell.path).is_none())
@@ -135,15 +164,23 @@ pub(crate) fn run(
                 .map(|e| format!("rivals: {}: {e}", code.adapter().name())),
         );
     }
-    if !tuned_any {
-        return findings;
-    }
+    written(root, rivals, tuned_any, findings)
+}
+
+fn tuning_set(rivals: &Rivals) -> std::collections::BTreeSet<String> {
     let settings = &rivals.settings;
-    rivals.tuned.tuning_set = (settings.calibration_cells.iter())
+    (settings.calibration_cells.iter())
         .chain(&settings.layout_cells)
         .chain(&settings.mixing_cells)
         .cloned()
-        .collect();
+        .collect()
+}
+
+fn written(root: &Path, mut rivals: Rivals, tuned_any: bool, mut findings: Findings) -> Findings {
+    if !tuned_any {
+        return findings;
+    }
+    rivals.tuned.tuning_set = tuning_set(&rivals);
     let text = match toml::to_string(&rivals.tuned) {
         Ok(text) => format!(
             "# Written by `cargo xtask rivals` on the node; frozen before any timed run.\n{text}"

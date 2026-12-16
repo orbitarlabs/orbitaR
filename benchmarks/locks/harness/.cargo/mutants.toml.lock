@@ -1,3 +1,3 @@
-sha256 = "01ec0afcc553f39057f7ef3ff32d42913c69ea866106e43055c283fb5ee2458e"
-reviewer = "fable-review-88-6248e0f"
-reason = "Name gemm-common cache.rs:566 beside gemm.rs:352 as the source of the one inner pass past 64 × 64 in the block_rows exclusions' reason."
+sha256 = "d3fb5ad3ec9448cc435dc82d0247ffe215a2e791dfb8d453245592b3e7274f2e"
+reviewer = "fable-review-86-b5d2901"
+reason = "cargo-mutants skips the stop print floor's > to >= mutants in loosest_stop: a printed resolution exactly equal to its bound cannot be printed on purpose; the stop tests run each floor above its bound and below it."

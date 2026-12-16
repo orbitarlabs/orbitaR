@@ -632,6 +632,21 @@ pub(crate) struct Block<'a> {
 }
 
 impl<'a> Block<'a> {
+    pub(crate) fn claimed(
+        input: &'a str,
+        index: usize,
+        threads: Option<NonZeroUsize>,
+        table: &toml::Table,
+        rivals: Option<&rival::Rivals>,
+        (datasets, atoms): (&'a [(String, Vec<u8>)], usize),
+    ) -> Result<Self, String> {
+        let table = match rivals {
+            Some(r) => at_abinit_cutoff(table, &r.claim_cutoff())?.0,
+            None => table.clone(),
+        };
+        Block::new(input, index, threads, table, datasets, atoms)
+    }
+
     fn new(
         input: &'a str,
         index: usize,
@@ -681,7 +696,7 @@ impl<'a> Block<'a> {
         self.input_at(stop_ha, true)
     }
 
-    fn input_at(&self, stop_ha: f64, stress: bool) -> Result<String, engine::Failure> {
+    pub(crate) fn input_at(&self, stop_ha: f64, stress: bool) -> Result<String, engine::Failure> {
         let mut table = self.table.clone();
         engine::set(&mut table, "scf", "energy_tolerance_ha", stop_ha.into())
             .map_err(engine::Failure::Harness)?;
@@ -776,7 +791,7 @@ fn at_abinit_cutoff(
 
 const GPA_PER_HA_BOHR3: f64 = 29_421.015_697;
 
-fn pressure_gpa(stdout: &str) -> Result<f64, String> {
+pub(crate) fn pressure_gpa(stdout: &str) -> Result<f64, String> {
     let out: Value =
         serde_json::from_str(stdout).map_err(|e| format!("the outcome is not JSON: {e}"))?;
     let sigma: [[f64; 3]; 3] = serde_json::from_value(out["stress_ha_bohr3"].clone())
@@ -1502,7 +1517,11 @@ impl Session {
             (Some(_), [_, ..]) => {
                 let loaded = (self.rivals.as_deref())
                     .ok_or_else(|| "the case times rivals, but ORBITAR_RIVALS is unset".to_owned())
-                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix));
+                    .and_then(|prefix| rival::Rivals::load(&self.root, prefix))
+                    .and_then(|rivals| {
+                        rivals.tuned.timed_stops(case.rivals())?;
+                        Ok(rivals)
+                    });
                 match loaded {
                     Ok(mut rivals) => {
                         rivals.evidence_dir = self.records.join("rival-evidence");
@@ -1519,13 +1538,9 @@ impl Session {
         let mut blocks: Vec<Block> = Vec::new();
         for &threads in &sweep {
             for (i, (name, _)) in inputs.iter().enumerate() {
-                let table = match rivals.as_ref().map_or(Ok(tables[i].clone()), |r| {
-                    at_abinit_cutoff(&tables[i], &r.claim_cutoff()).map(|(table, _)| table)
-                }) {
-                    Ok(table) => table,
-                    Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
-                };
-                let ours = match Block::new(name, i, threads, table, &files[i], atoms[i]) {
+                let data = (&files[i][..], atoms[i]);
+                let ours = match Block::claimed(name, i, threads, &tables[i], rivals.as_ref(), data)
+                {
                     Ok(block) => block,
                     Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                 };
@@ -2645,8 +2660,12 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
             record["schema"]
         ));
     }
+    let versus = match record["schema"].as_u64() {
+        Some(schema) if schema < record::SCHEMA => before_wall_to_exit(&made.versus),
+        _ => made.versus.clone(),
+    };
     for (key, want) in [
-        ("versus", &made.versus),
+        ("versus", &versus),
         ("skipped", &made.skipped),
         ("series", &made.series),
     ] {
@@ -2669,6 +2688,21 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
         ));
     }
     Ok(made)
+}
+
+fn before_wall_to_exit(made: &Value) -> Value {
+    let mut made = made.clone();
+    for v in made.as_array_mut().into_iter().flatten() {
+        for key in ["g_wall", "wall_stop"] {
+            let _ = v.as_object_mut().map(|v| v.remove(key));
+        }
+        for p in v["pairs"].as_array_mut().into_iter().flatten() {
+            for key in ["medians_wall_s", "wall_ratio"] {
+                let _ = p.as_object_mut().map(|p| p.remove(key));
+            }
+        }
+    }
+    made
 }
 
 fn same_text(got: &Value, want: &Value) -> bool {
@@ -2753,6 +2787,25 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
             serde_json::from_value(b.clone())
                 .map_err(|e| format!("a speed block does not parse: {e}"))?,
         );
+    }
+    let ran: BTreeSet<(String, String)> = (blocks.iter())
+        .filter_map(|b| {
+            let identity = &b.reuse_key.as_ref()?.identity;
+            Some((
+                b.input.clone(),
+                identity["input_sha256"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    for b in blocks.iter_mut().filter(|b| b.timed_stop_ha.is_none()) {
+        let stop = (declared.iter())
+            .find(|(name, text)| {
+                *name == b.input && ran.contains(&(b.input.clone(), reuse::sha256(text.as_bytes())))
+            })
+            .and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok())
+            .and_then(|t| t.get("scf")?.get("energy_tolerance_ha")?.as_float());
+        b.timed_stop_source = stop.map(|_| speed::INPUT_STOP.to_owned());
+        b.timed_stop_ha = stop;
     }
     let mut wanted = BTreeSet::new();
     let mut skipped = Vec::new();

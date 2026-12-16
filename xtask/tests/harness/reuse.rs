@@ -325,6 +325,35 @@ fn a_changed_rival_setting_in_the_protocol_files_runs_every_rival_again() {
 }
 
 #[test]
+fn a_changed_timed_stop_changes_only_the_timed_deck_and_runs_the_rival_again() {
+    let (root, earlier) = reusable("reuse-timed-stop");
+    claim(&root, None);
+    let (first, _) = kept(&root, &earlier, "1_a.json");
+    let input = std::fs::read_to_string(root.join("benchmarks/1_a/input.toml")).unwrap();
+    let tighter = input.replace(
+        "energy_tolerance_ha = 0.001",
+        "energy_tolerance_ha = 0.0001",
+    );
+    assert_ne!(tighter, input);
+    write(&root, "benchmarks/1_a/input.toml", &tighter);
+    let (_, second) = claim(&root, Some(&earlier));
+    assert_eq!(second["rival_reuse"]["reused"], 0, "{second}");
+    for code in ["qe", "abinit"] {
+        let decks = |record: &Value| of(record, code)["reuse_key"]["decks"].clone();
+        let (was, now) = (decks(&first), decks(&second));
+        let changed: Vec<&String> = (was.as_object().unwrap().keys())
+            .filter(|k| was[k.as_str()] != now[k.as_str()])
+            .collect();
+        assert_eq!(changed, ["timed"], "{code}: {was} {now}");
+        assert_eq!(
+            of(&second, code)["timed_stop_ha"],
+            json!(0.0001),
+            "{second}"
+        );
+    }
+}
+
+#[test]
 fn a_rival_cutoff_changed_since_the_earlier_record_runs_the_rival_again() {
     let (root, earlier) = reusable("reuse-cutoff");
     claim(&root, None);
