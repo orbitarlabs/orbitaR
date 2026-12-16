@@ -1,3 +1,3 @@
-sha256 = "d2f87d819b340a64b3ea7fc4cb508b8132b9ab3b35068548896fca6198b3a4f9"
-reviewer = "fable-review-83-cd492f8"
-reason = "The rotation comparison leaves out the profile table, whose step list and seconds follow the SCF path; every other output field keeps its rule."
+sha256 = "0be2a3197f2542060c809296b9da2de8d5ff79ca4eab8ab9b24fd94403fb783e"
+reviewer = "fable-review-87-6e66786"
+reason = "rebase onto d08f0fc (#83): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"

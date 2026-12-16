@@ -804,7 +804,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
         let name = Code::Rival(code);
         if long == 0 {
             failures.push(format!(
-                "R against {name} is unmeasured: no pair whose runs all last {R_POLLS} Pss polls ({} s)",
+                "R against {name} is unmeasured: no pair whose runs all last {R_POLLS} RSS polls ({} s)",
                 (engine::POLL * R_POLLS).as_secs_f64()
             ));
         } else if !r_holds(r) {

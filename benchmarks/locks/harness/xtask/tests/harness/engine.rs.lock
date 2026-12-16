@@ -1,3 +1,3 @@
-sha256 = "344b1dfaa07b3f3b398d35ef878ed305a377367396fea93eb54db790ae7dca43"
-reviewer = "claude-review1-69-a8bc443"
-reason = "Rule ldos_fallback_steps as an SCF-trajectory diagnostic: under rigid rotation its value and presence may differ (scf_steps: value only); Transform::Files becomes Exact(label) for datasets"
+sha256 = "91dba787b7aa1c62a9db0548d808526c37e733d7d9c9ff1044076acd1d72c950"
+reviewer = "fable-review-87-024f104"
+reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, chosen from X0b (done); X0c: harness/direct QE 1.018, orbitaR 0.996, ABINIT 1.027 against the 1.02 bar (gaas only; X0d finds its source)"

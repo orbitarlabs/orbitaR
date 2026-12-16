@@ -1,3 +1,3 @@
-sha256 = "41ade588fda86c8d58329bac469e24aeabc6a8f7cfac1373401f1c5d4d4d150e"
-reviewer = "claude-review-77-0dc24db"
-reason = "Retain the evidence for refused rival references and record lower calibration rungs as unmeasured for scoring when their high-cutoff reference fails. This diagnostics change preserves scoring, budgets, tolerances and cutoffs."
+sha256 = "8e6db03d681387dc2230ced1b70953000b529ed9b49facc5044b211dfb38ec29"
+reviewer = "fable-review-87-024f104"
+reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, chosen from X0b (done); X0c: harness/direct QE 1.018, orbitaR 0.996, ABINIT 1.027 against the 1.02 bar (gaas only; X0d finds its source)"

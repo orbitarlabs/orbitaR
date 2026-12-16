@@ -1,3 +1,3 @@
-sha256 = "5ca93652968757f69350349e9bdd683d96400178f5d63f51a1809de63f2b9bbc"
-reviewer = "fable-review-83-cd492f8"
-reason = "Output::profile reads the profile table and names [outputs] profile = true when it is missing; no other harness rule changes."
+sha256 = "b3bf610d425fe0737c38c30408ea6dd5176ddad89eda40f9e55c4e28d334110b"
+reviewer = "fable-review-87-6e66786"
+reason = "rebase onto d08f0fc (#83): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"
