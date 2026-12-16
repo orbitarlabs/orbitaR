@@ -1,3 +1,3 @@
-sha256 = "6fab0fd1d28e7294ebd05c2bbde1baf2baf5e08fd0ad4babcbff2dafb4ba05ce"
-reviewer = "fable-review-84-eb06824"
-reason = "harness: the runner reports a case its tier skips as skipped, never as passed, and prints a ran and skipped tally; replay compares every readout that a record names, states or bounds, and refuses a speed record without pinned logs; the claim proof checks samples with speed::samples_hold; the accuracy writer builds reference::Accuracy, takes the ABINIT block from speed::abinit_block, and scores with reference::score"
+sha256 = "078ae0cf7c83943f7dd24264155e9477a7f0577fe97072bbdee0a64006c8f6ab"
+reviewer = "PENDING"
+reason = "rebase of the record checks onto main: this file joins main's reviewed change (PRs 83 and 89) with the record-check change reviewed at eb06824; no line of either changed"
