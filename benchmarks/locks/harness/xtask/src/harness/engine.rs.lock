@@ -1,3 +1,3 @@
 sha256 = "0be2a3197f2542060c809296b9da2de8d5ff79ca4eab8ab9b24fd94403fb783e"
-reviewer = "PENDING"
-reason = "rebase onto d08f0fc (#83, #89): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"
+reviewer = "fable-review-87-6e66786"
+reason = "rebase onto d08f0fc (#83): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"
