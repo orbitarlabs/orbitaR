@@ -1324,17 +1324,9 @@ fn a_later_collection_refuses_a_kept_push_row_whose_case_moved_to_claim() {
 }
 
 fn ran_on(record: &mut Value, input: &str, text: &str) {
-    let key = json!({
-        "schema": 5, "pilot": false, "repeats": 5, "timeout_s": 1,
-        "protocol": { "measuring_code_sha256": "", "containment": null, "memory_guard_bytes": null },
-        "decks": {}, "identity": { "input_sha256": crate::harness::hex(&Sha256::digest(text.as_bytes())) },
-        "frozen": { "ranks": 1, "threads": 8 }, "fitted": { "ranks": 1, "threads": 8 },
-        "layout_policy": null, "cutoff_ha": 10.0, "mixing": [], "thread_env": {}, "mpiexec": [],
-        "invocation_sha256": "", "runtime": {}, "datasets": {}, "stop_floor_ha": null,
-        "density_ratio": 8.0, "volume_scale": 0.94, "package": null, "node": null, "declared_host": null,
-    });
+    let sha = crate::harness::hex(&Sha256::digest(text.as_bytes()));
     for code in ["qe", "abinit"] {
-        speed_block(record, code, input)["reuse_key"] = key.clone();
+        speed_block(record, code, input)["reuse_key"]["identity"]["input_sha256"] = json!(sha);
     }
 }
 
