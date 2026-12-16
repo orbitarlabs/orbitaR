@@ -1287,7 +1287,7 @@ const CLAIM: &str = r#"{
      "delta_ha": 7.3e-6, "warmup": null, "t_delta_s": [3.0, 1.0, 2.0, 2.75], "wall_s": [9.0, 2.0, 4.0, 5.0],
      "peak_rss_bytes": [1, 2, 3, 4], "peak_pss_bytes": [100, 300, 500, 350], "losses": [], "noisy": false,
      "median_t_delta_s": 2.375, "range_t_delta_s": [1.0, 3.0], "cv_t_delta": 0.5, "median_peak_rss_bytes": 2.5,
-     "median_peak_pss_bytes": 325.0, "rival": null, "accuracy": {"d_ha_per_atom": 0.5},
+     "median_peak_pss_bytes": 325.0, "rival": null, "accuracy": {"d_ha_per_atom": 0.5, "d_e1_ha_per_atom": null, "e2_orbitar_ha": null, "e2_abinit_ha": null, "e2_unmeasured": [null, null], "e_ha_per_atom": null, "e_abs_ha_per_atom": null, "basis": null, "bound": "2d + e", "target_energy_difference_ha_per_atom": 1e-5, "p_orbitar_gpa": null, "p_abinit_gpa": null, "p_abinit_from": null, "e_p_from": null, "d_p_gpa": null, "e_p_gpa": null, "bound_p": "2 d_P + e_P", "target_pressure_gpa": 0.1, "pressure_holds": null, "pressure_unmeasured": "no run with stress", "spin": false, "note": null},
      "step_cap": 200, "steps": [12, 11, 12, 13], "e_ref_steps": [20, 24]},
     {"code": "abinit", "input": "input", "threads": 8, "atoms": 2, "e_ref_ha": null, "e_ref_shift_ha": null,
      "delta_ha": 7.3e-6, "warmup": {"loss": "crash"}, "t_delta_s": [], "wall_s": [], "peak_rss_bytes": [],
@@ -1331,7 +1331,7 @@ fn readout_prints_r_g_each_pair_and_each_blocks_medians_from_a_record() {
         pair("input", "t_ratio 0.5 pss_ratio 2.25 in_r true", "T(δ) [1.25,2.5] s, Pss [675.0,300.0] bytes", 1),
         pair("b", "t_ratio 1.0625 pss_ratio 0.625 in_r true", "T(δ) [4.25,4.0] s, Pss [250.0,400.0] bytes", 2),
         "block orbitar input p=8: timed runs 4 losses 0; medians of the runs alone: T(δ) 2.375 s, wall 4.5 s, peak Pss \
-         325 bytes; noisy false E_ref -7.5 accuracy {\"d_ha_per_atom\":0.5}; SCF steps [12, 11, 12, 13], E_ref's \
+         325 bytes; noisy false E_ref -7.5 accuracy {\"basis\":null,\"bound\":\"2d + e\",\"bound_p\":\"2 d_P + e_P\",\"d_e1_ha_per_atom\":null,\"d_ha_per_atom\":0.5,\"d_p_gpa\":null,\"e2_abinit_ha\":null,\"e2_orbitar_ha\":null,\"e2_unmeasured\":[null,null],\"e_abs_ha_per_atom\":null,\"e_ha_per_atom\":null,\"e_p_from\":null,\"e_p_gpa\":null,\"note\":null,\"p_abinit_from\":null,\"p_abinit_gpa\":null,\"p_orbitar_gpa\":null,\"pressure_holds\":null,\"pressure_unmeasured\":\"no run with stress\",\"spin\":false,\"target_energy_difference_ha_per_atom\":0.00001,\"target_pressure_gpa\":0.1}; SCF steps [12, 11, 12, 13], E_ref's \
          Some([20, 24]), cap Some(200); a quiet node before 0 of 0 runs, the warm-up first: []; no other load through 0 of them: []; reused from none: timed in this run\n"
             .into(),
         "block abinit input p=8: timed runs 0 losses 5; medians of the runs alone: T(δ) none s, wall none s, peak Pss \

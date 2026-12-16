@@ -135,8 +135,123 @@ impl Stop {
     }
 }
 
-pub(crate) fn pressure_score(live_gap: f64, cutoff_residual: f64) -> f64 {
+pub(crate) fn score(live_gap: f64, cutoff_residual: f64) -> f64 {
     2.0 * live_gap + cutoff_residual
+}
+
+pub(crate) fn gap(ours: f64, theirs: f64) -> f64 {
+    (ours - theirs).abs()
+}
+
+pub(crate) fn difference_gap(ours: [f64; 2], theirs: [f64; 2], atoms: f64) -> f64 {
+    gap(ours[0] - ours[1], theirs[0] - theirs[1]) / atoms
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Accuracy {
+    Ours(Box<Ours>),
+    Theirs(Theirs),
+}
+
+impl Accuracy {
+    pub(crate) fn targets(&self) -> (f64, f64) {
+        match self {
+            Self::Ours(a) => (
+                a.target_energy_difference_ha_per_atom,
+                a.target_pressure_gpa,
+            ),
+            Self::Theirs(a) => (
+                a.target_energy_difference_ha_per_atom,
+                a.target_pressure_gpa,
+            ),
+        }
+    }
+
+    pub(crate) fn residuals(&self) -> [(&'static str, Option<f64>); 3] {
+        let (e, e_abs, e_p) = match self {
+            Self::Ours(a) => (a.e_ha_per_atom, a.e_abs_ha_per_atom, a.e_p_gpa),
+            Self::Theirs(a) => (a.e_ha_per_atom, a.e_abs_ha_per_atom, a.e_p_gpa),
+        };
+        [
+            ("e_ha_per_atom", e),
+            ("e_abs_ha_per_atom", e_abs),
+            ("e_p_gpa", e_p),
+        ]
+    }
+}
+
+impl<'de> Deserialize<'de> for Accuracy {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let map = serde_json::Map::deserialize(d)?;
+        let ours = map.contains_key("bound");
+        let value = serde_json::Value::Object(map);
+        let parsed = match ours {
+            true => serde_json::from_value(value).map(|a| Self::Ours(Box::new(a))),
+            false => serde_json::from_value(value).map(Self::Theirs),
+        };
+        parsed.map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Ours {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) d_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) d_e1_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e2_orbitar_ha: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e2_abinit_ha: Option<f64>,
+    pub(crate) e2_unmeasured: [Option<String>; 2],
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_abs_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) basis: Option<String>,
+    pub(crate) bound: String,
+    pub(crate) target_energy_difference_ha_per_atom: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) p_orbitar_gpa: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) p_abinit_gpa: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) p_abinit_from: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_p_from: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) d_p_gpa: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_p_gpa: Option<f64>,
+    pub(crate) bound_p: String,
+    pub(crate) target_pressure_gpa: f64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) pressure_holds: Option<bool>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) pressure_unmeasured: Option<String>,
+    pub(crate) spin: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Theirs {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_abs_ha_per_atom: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) e_p_gpa: Option<f64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) p_gpa: Option<f64>,
+    #[serde(default)]
+    pub(crate) pressure_unmeasured: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) basis: Option<String>,
+    pub(crate) target_energy_difference_ha_per_atom: f64,
+    pub(crate) target_pressure_gpa: f64,
 }
 
 pub(crate) fn stops(initial: f64, floor: f64) -> impl Iterator<Item = f64> {
@@ -148,7 +263,7 @@ pub(crate) fn stops(initial: f64, floor: f64) -> impl Iterator<Item = f64> {
 pub(crate) fn pressure_budget(bound: f64) -> f64 {
     let live_reference_count = 1.0;
     let cutoff_reference_count = 2.0;
-    bound * REFERENCE_DRIFT_SHARE / pressure_score(live_reference_count, cutoff_reference_count)
+    bound * REFERENCE_DRIFT_SHARE / score(live_reference_count, cutoff_reference_count)
 }
 
 pub(crate) fn stress_decks(stop: f64) -> [String; 2] {

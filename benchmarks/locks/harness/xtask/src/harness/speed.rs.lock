@@ -1,3 +1,3 @@
-sha256 = "8e6db03d681387dc2230ced1b70953000b529ed9b49facc5044b211dfb38ec29"
-reviewer = "fable-review-87-024f104"
-reason = "Pss walk every 5 s and at a new RSS-sum high at most every 250 ms, chosen from X0b (done); X0c: harness/direct QE 1.018, orbitaR 0.996, ABINIT 1.027 against the 1.02 bar (gaas only; X0d finds its source)"
+sha256 = "0cb3ae2646b35c08af1e43fb10a7121abe7698fda68111e0af1063286bbe7c82"
+reviewer = "fable-review-84-1611710"
+reason = "rebase of the record checks onto main: this file joins main's reviewed change (PR 87) with the record-check change reviewed at eb06824; no line of either changed"

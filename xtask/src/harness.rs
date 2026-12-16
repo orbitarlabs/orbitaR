@@ -18,7 +18,7 @@ pub use engine::{
 pub use rival::{Rival, clocks_agree};
 
 use crate::case::{Case, Claim, Status};
-use libtest_mimic::{Arguments, Failed, Trial};
+use libtest_mimic::{Arguments, Completion, Conclusion, Failed, Trial};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -973,31 +973,33 @@ fn accuracies(
             .is_some_and(|(_, from)| *from == path(b));
         let (e, e_abs, e_p) = (row.map(|r| r[1]), row.map(|r| r[3]), row.map(|r| r[2]));
         if b.rival.is_some() {
-            timed[i].record.accuracy = Some(json!({
-                "e_ha_per_atom": e,
-                "e_abs_ha_per_atom": e_abs,
-                "e_p_gpa": e_p,
-                "p_gpa": row.map(|r| r[4]),
-                "pressure_unmeasured":e_p.is_none_or(|p| !p.is_finite()).then_some("no certified cutoff pressure residual"),
-                "basis": from,
-                "target_energy_difference_ha_per_atom": target,
-                "target_pressure_gpa": target_p,
+            timed[i].record.accuracy = Some(reference::Accuracy::Theirs(reference::Theirs {
+                e_ha_per_atom: e,
+                e_abs_ha_per_atom: e_abs,
+                e_p_gpa: e_p,
+                p_gpa: row.map(|r| r[4]),
+                pressure_unmeasured: (e_p.is_none_or(|p| !p.is_finite()))
+                    .then(|| "no certified cutoff pressure residual".to_owned()),
+                basis: from,
+                target_energy_difference_ha_per_atom: target,
+                target_pressure_gpa: target_p,
             }));
             continue;
         }
-        let theirs = (blocks.iter().zip(timed.iter()))
-            .find(|(o, _)| o.input == b.input && o.rival.as_ref().is_some_and(|r| r.code == abinit))
-            .and_then(|(_, t)| t.record.e_ref_ha);
+        let theirs =
+            speed::abinit_block(timed.iter().map(|t| &t.record), b.input).and_then(|t| t.e_ref_ha);
         let atoms = b.atoms as f64;
         let ours_e1 = timed[i].record.e_ref_ha;
-        let d_e1 = (theirs.zip(ours_e1)).map(|(a, o)| (o - a).abs() / atoms);
+        let d_e1 = (theirs.zip(ours_e1)).map(|(a, o)| reference::gap(o, a) / atoms);
         let e2 = |code: speed::Code| {
             (compressed.get(&(code, b.index)).cloned())
                 .unwrap_or_else(|| Err("no run at V₂".to_owned()))
         };
         let (ours_e2, theirs_e2) = (e2(speed::Code::Orbitar), e2(speed::Code::Rival(abinit)));
         let d = match (ours_e1, &ours_e2, theirs, &theirs_e2) {
-            (Some(o1), Ok(o2), Some(a1), Ok(a2)) => Some(((o1 - o2) - (a1 - a2)).abs() / atoms),
+            (Some(o1), Ok(o2), Some(a1), Ok(a2)) => {
+                Some(reference::difference_gap([o1, *o2], [a1, *a2], atoms))
+            }
             _ => None,
         };
         let ours = pressure_of(b);
@@ -1022,38 +1024,47 @@ fn accuracies(
                     .ok_or("uncertified cutoff pressure residual")?,
             ))
         });
-        let d_p = measured.as_ref().ok().map(|(o, a, _)| (o - a).abs());
-        let holds_p =
-            (d_p.zip(e_p)).map(|(d_p, e_p)| reference::pressure_score(d_p, e_p) <= target_p);
-        timed[i].record.accuracy = Some(json!({
-            "d_ha_per_atom": d,
-            "d_e1_ha_per_atom": d_e1,
-            "e2_orbitar_ha": ours_e2.as_ref().ok(),
-            "e2_abinit_ha": theirs_e2.as_ref().ok(),
-            "e2_unmeasured": [ours_e2.as_ref().err(), theirs_e2.as_ref().err()],
-            "e_ha_per_atom": e,
-            "e_abs_ha_per_atom": e_abs,
-            "basis": from,
-            "bound": "2d + e",
-            "target_energy_difference_ha_per_atom": target,
-            "p_orbitar_gpa": ours.as_ref().ok(),
-            "p_abinit_gpa": theirs_p.as_ref().ok(),
-            "p_abinit_from": row.map(|_| if own { "its calibration row" } else { "its reference run at c" }),
-            "e_p_from": calibration.as_ref().map(|(_, from)| e_p_from(b, from)),
-            "d_p_gpa": d_p,
-            "e_p_gpa": e_p,
-            "bound_p": "2 d_P + e_P",
-            "target_pressure_gpa": target_p,
-            "pressure_holds": holds_p,
-            "pressure_unmeasured": measured.as_ref().err(),
-            "spin": b.table.contains_key("spin"),
-            "note": (b.table.contains_key("spin") && !spin_stress_case).then_some(SPIN_STRESS_NOTE),
-        }));
+        let d_p = measured
+            .as_ref()
+            .ok()
+            .map(|&(o, a, _)| reference::gap(o, a));
+        let holds_p = (d_p.zip(e_p)).map(|(d_p, e_p)| reference::score(d_p, e_p) <= target_p);
+        timed[i].record.accuracy = Some(reference::Accuracy::Ours(Box::new(reference::Ours {
+            d_ha_per_atom: d,
+            d_e1_ha_per_atom: d_e1,
+            e2_orbitar_ha: ours_e2.as_ref().ok().copied(),
+            e2_abinit_ha: theirs_e2.as_ref().ok().copied(),
+            e2_unmeasured: [
+                ours_e2.as_ref().err().cloned(),
+                theirs_e2.as_ref().err().cloned(),
+            ],
+            e_ha_per_atom: e,
+            e_abs_ha_per_atom: e_abs,
+            basis: from,
+            bound: "2d + e".to_owned(),
+            target_energy_difference_ha_per_atom: target,
+            p_orbitar_gpa: ours.as_ref().ok().copied(),
+            p_abinit_gpa: theirs_p.as_ref().ok().copied(),
+            p_abinit_from: row.map(|_| match own {
+                true => "its calibration row".to_owned(),
+                false => "its reference run at c".to_owned(),
+            }),
+            e_p_from: calibration.as_ref().map(|(_, from)| e_p_from(b, from)),
+            d_p_gpa: d_p,
+            e_p_gpa: e_p,
+            bound_p: "2 d_P + e_P".to_owned(),
+            target_pressure_gpa: target_p,
+            pressure_holds: holds_p,
+            pressure_unmeasured: measured.as_ref().err().cloned(),
+            spin: b.table.contains_key("spin"),
+            note: (b.table.contains_key("spin") && !spin_stress_case)
+                .then(|| SPIN_STRESS_NOTE.to_owned()),
+        })));
         if first_of(blocks, b) != i {
             continue;
         }
         match (d, e) {
-            (Some(d), Some(e)) if 2.0 * d + e <= target => {}
+            (Some(d), Some(e)) if reference::score(d, e) <= target => {}
             (Some(d), Some(e)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2d + e = 2 · {d:e} + {e:e} Ha per atom is past the target {target:e}",
                 b.input
@@ -1063,8 +1074,8 @@ fn accuracies(
                 b.input
             )),
         }
-        match measured.as_ref().map(|&(o, a, e_p)| ((o - a).abs(), e_p)) {
-            Ok((d_p, e_p)) if reference::pressure_score(d_p, e_p) <= target_p => {}
+        match measured.as_ref().map(|&(o, a, e_p)| (reference::gap(o, a), e_p)) {
+            Ok((d_p, e_p)) if reference::score(d_p, e_p) <= target_p => {}
             Ok((d_p, e_p)) => failures.push(format!(
                 "{}: at ABINIT's frozen cutoff, 2 d_P + e_P = 2 · {d_p:e} + {e_p:e} GPa is past the target {target_p:e}",
                 b.input
@@ -2622,28 +2633,28 @@ pub struct Summaries {
     pub versus: Value,
     pub series: Value,
     pub skipped: Value,
-    pub bounded: Metrics,
+    pub derived: Metrics,
     pub judged: Vec<String>,
 }
 
 pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     let made = claim_summaries(root, record)?;
-    let pinned =
-        (record["schema"].as_u64()).and_then(speed::Logs::of_schema) == Some(speed::Logs::Pinned);
-    let same = if pinned { same_text } else { same_value };
+    if (record["schema"].as_u64()).and_then(speed::Logs::of_schema) != Some(speed::Logs::Pinned) {
+        return Err(format!(
+            "its schema {} sums up its speed blocks with the platform's logarithms, so no replay can check its readouts to the last bit; run the claim again",
+            record["schema"]
+        ));
+    }
     for (key, want) in [
         ("versus", &made.versus),
         ("skipped", &made.skipped),
         ("series", &made.series),
     ] {
-        if !same(&record[key], want) {
-            return Err(differs(key, &record[key], want, same));
+        if !same_text(&record[key], want) {
+            return Err(differs(key, &record[key], want));
         }
     }
-    if !pinned {
-        return Ok(made);
-    }
-    for (name, value) in &made.bounded {
+    for (name, value) in &made.derived {
         let (got, want) = (&record["metrics"][name], json!(value));
         if !same_text(got, &want) {
             return Err(format!(
@@ -2660,15 +2671,11 @@ pub fn replay(root: &Path, record: &Value) -> Result<Summaries, String> {
     Ok(made)
 }
 
-fn same_value(got: &Value, want: &Value) -> bool {
-    got == want
-}
-
 fn same_text(got: &Value, want: &Value) -> bool {
     serde_json::to_string(got).ok() == serde_json::to_string(want).ok()
 }
 
-fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> bool) -> String {
+fn differs(key: &str, got: &Value, want: &Value) -> String {
     let (Some(given), Some(made)) = (got.as_array(), want.as_array()) else {
         return format!("the record's {key} is {got}, but its speed blocks give {want}");
     };
@@ -2679,7 +2686,7 @@ fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> boo
             made.len()
         );
     }
-    let Some(i) = (0..made.len()).find(|&i| !same(&given[i], &made[i])) else {
+    let Some(i) = (0..made.len()).find(|&i| !same_text(&given[i], &made[i])) else {
         return format!("the record's {key} is not what its speed blocks give");
     };
     let name = made[i]["code"]
@@ -2687,7 +2694,7 @@ fn differs(key: &str, got: &Value, want: &Value, same: fn(&Value, &Value) -> boo
         .or(made[i]["input"].as_str())
         .unwrap_or("");
     let field = (made[i].as_object().into_iter().flatten())
-        .find(|(k, v)| !same(&given[i][k.as_str()], v))
+        .find(|(k, v)| !same_text(&given[i][k.as_str()], v))
         .map_or_else(String::new, |(k, v)| {
             format!(": {k} is {}, but they give {v}", given[i][k.as_str()])
         });
@@ -2787,11 +2794,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
                 b.atoms
             ));
         }
-        if b.timing != speed::timing(&b.t_delta_s, &b.peak_rss_bytes, &b.peak_pss_bytes) {
-            return Err(format!(
-                "the speed block of {at} sums up other numbers than its samples give"
-            ));
-        }
+        speed::samples_hold(b)?;
     }
     if let Some((code, input, p)) = wanted.iter().find(|k| !seen.contains(*k)) {
         return Err(format!(
@@ -2832,17 +2835,50 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
         .filter(|(key, _)| crate::case::is_reserved(key))
         .map(|(key, limit)| (key.clone(), *limit))
         .collect();
-    let bounded = (bounds.keys())
-        .filter_map(|key| crate::case::bounded(key))
-        .filter_map(|(name, _)| Some((name.to_owned(), *reserved.get(name)?)))
-        .collect();
+    let judged = record::judge(&bounds, &reserved);
+    let read_out = |name: &str| {
+        (record["readouts"].as_array().into_iter().flatten()).any(|r| r == name)
+            || !record["metrics"][name].is_null()
+            || (bounds.keys()).any(|key| crate::case::bounded(key).is_some_and(|(m, _)| m == name))
+    };
+    reserved.retain(|name, _| read_out(name));
     Ok(Summaries {
         versus: Value::Array(compared.entries),
         series,
         skipped: Value::Array(skipped),
-        bounded,
-        judged: record::judge(&bounds, &reserved),
+        judged,
+        derived: reserved,
     })
+}
+
+pub fn trial(session: Session, id: &'static str, measure: Measure) -> Trial {
+    Trial::ignorable_test(id, move || match session.evaluate(id, measure) {
+        Outcome::Pass => Ok(Completion::Completed),
+        Outcome::Skipped => {
+            println!("{id}: skipped: this tier does not run it, or it is retired");
+            Ok(Completion::ignored_with("skipped"))
+        }
+        Outcome::Planned(why) => {
+            println!("{id}: planned, still fails: {why}");
+            Ok(Completion::Completed)
+        }
+        Outcome::Shard => {
+            println!("{id}: shard passes; `cargo xtask shards` judges the case on every shard");
+            Ok(Completion::Completed)
+        }
+        Outcome::Promote => Err(Failed::from(
+            "planned case passes: set status = \"active\" and lock it",
+        )),
+        Outcome::Fail(why) => Err(Failed::from(why)),
+    })
+}
+
+pub fn tally(ran: &Conclusion) -> String {
+    format!(
+        "benchmarks: {} case(s) ran, {} skipped",
+        ran.num_passed + ran.num_failed,
+        ran.num_ignored
+    )
 }
 
 pub fn main(cases: &[(&'static str, Measure)]) -> ! {
@@ -2859,26 +2895,8 @@ pub fn main(cases: &[(&'static str, Measure)]) -> ! {
                 })
                 .collect()
         }
-        Ok(Some(session)) => cases
-            .iter()
-            .map(|&(id, measure)| {
-                let session = session.clone();
-                Trial::test(id, move || match session.evaluate(id, measure) {
-                    Outcome::Pass | Outcome::Skipped => Ok(()),
-                    Outcome::Planned(why) => {
-                        println!("{id}: planned, still fails: {why}");
-                        Ok(())
-                    }
-                    Outcome::Shard => {
-                        println!("{id}: shard passes; `cargo xtask shards` judges the case on every shard");
-                        Ok(())
-                    }
-                    Outcome::Promote => Err(Failed::from(
-                        "planned case passes: set status = \"active\" and lock it",
-                    )),
-                    Outcome::Fail(why) => Err(Failed::from(why)),
-                })
-            })
+        Ok(Some(session)) => (cases.iter())
+            .map(|&(id, measure)| trial(session.clone(), id, measure))
             .collect(),
         Ok(None) => {
             eprintln!("benchmarks: ORBITAR_BIN is unset; run `cargo xtask smoke`");
@@ -2889,7 +2907,9 @@ pub fn main(cases: &[(&'static str, Measure)]) -> ! {
         }
         Err(e) => vec![Trial::test("session", move || Err(Failed::from(e.clone())))],
     };
-    libtest_mimic::run(&args, trials).exit()
+    let ran = libtest_mimic::run(&args, trials);
+    println!("{}", tally(&ran));
+    ran.exit()
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

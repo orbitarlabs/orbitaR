@@ -1,5 +1,6 @@
 mod card;
 mod claim;
+mod integrity;
 
 use crate::{
     Findings,
@@ -194,7 +195,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
                 }
             };
             let line = text.strip_suffix('\n').unwrap_or(&text);
-            match row(root, tier, line, &cases, &whats) {
+            match row(root, tier, line, &cases, &whats, History::Full) {
                 Ok(Some(row)) => {
                     evidence.insert(row.id.clone(), line.to_owned());
                     fresh.insert(row.id.clone());
@@ -210,7 +211,7 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
         else {
             continue;
         };
-        match row(root, run, line, &cases, &whats) {
+        match row(root, run, line, &cases, &whats, History::Full) {
             Ok(Some(made)) => *kept = made,
             Ok(None) => {}
             Err(e) => findings.push(format!(
@@ -254,7 +255,6 @@ pub(crate) fn collect(root: &Path, tiers: &[String], records: Option<&Path>) -> 
     for row in kept.iter().filter(|r| r.record_sha256.is_some()) {
         match evidence.get(&row.id) {
             Some(line) => {
-                findings.extend(reused_evidence(&row.id, line));
                 lines.push_str(line);
                 lines.push('\n');
             }
@@ -299,12 +299,19 @@ fn jsons(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum History {
+    Full,
+    Shallow,
+}
+
 fn row(
     root: &Path,
     tier: Tier,
     line: &str,
     cases: &BTreeMap<u32, (String, Case)>,
     whats: &BTreeMap<u32, What>,
+    history: History,
 ) -> Result<Option<Row>, String> {
     if line.contains('\n') {
         return Err("a record is one line of JSON, as the harness writes it".into());
@@ -347,19 +354,23 @@ fn row(
             tier.name()
         ));
     }
-    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     let commit = record["commit"].as_str().unwrap_or("");
-    if !hex(commit, 40) {
+    if !integrity::digest(commit, 40) {
         return Err(format!("{id} names no full commit hash"));
     }
-    if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err() {
+    if history == History::Full
+        && git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err()
+    {
         return Err(format!(
             "{id} ran at {commit}, which is no ancestor of HEAD; collect this branch's records"
         ));
     }
     let engine = record["engine_sha256"].as_str().unwrap_or("");
-    if !hex(engine, 64) {
+    if !integrity::digest(engine, 64) {
         return Err(format!("{id} names no engine sha256"));
+    }
+    if let Some(why) = integrity::refusal(root, &record) {
+        return Err(why);
     }
     let outcome = match record["outcome"].as_str() {
         Some("pass") => Outcome::Pass,
@@ -483,7 +494,7 @@ fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findi
             )));
             continue;
         }
-        let made = row(root, run, line, &cases, &whats);
+        let made = row(root, run, line, &cases, &whats, History::Full);
         match (made, cases.get(&kept.number), whats.get(&kept.number)) {
             (Ok(Some(mut made)), Some((_, case)), Some(what)) => {
                 complete(&mut made, what, case);
@@ -512,12 +523,6 @@ fn derived(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findi
         }
     }
     findings
-}
-
-fn reused_evidence(id: &str, line: &str) -> Option<String> {
-    let record: Value = serde_json::from_str(line).unwrap_or_default();
-    crate::harness::reuse::refused_in(id, &record)
-        .map(|why| format!("results: {RECORDS} pins a record that no row may keep: {why}"))
 }
 
 fn sha256(text: &str) -> String {
@@ -819,9 +824,7 @@ pub(crate) fn render(root: &Path) -> Findings {
         Ok(lines) => lines,
         Err(e) => return vec![e],
     };
-    let mut findings: Findings = (lines.iter())
-        .filter_map(|(id, line)| reused_evidence(id, line))
-        .collect();
+    let mut findings = refused_rows(root, &rows, &lines);
     if !findings.is_empty() {
         return findings;
     }
@@ -838,6 +841,22 @@ pub(crate) fn render(root: &Path) -> Findings {
         }
     }
     findings
+}
+
+fn refused_rows(root: &Path, rows: &[Row], lines: &BTreeMap<String, String>) -> Findings {
+    let cases = match active(root) {
+        Ok(cases) => cases,
+        Err(e) => return vec![e],
+    };
+    let whats = match whats(root, &cases) {
+        Ok(whats) => whats,
+        Err(e) => return e,
+    };
+    (rows.iter())
+        .filter_map(|kept| Some((kept.run?, lines.get(&kept.id)?)))
+        .filter_map(|(run, line)| row(root, run, line, &cases, &whats, History::Shallow).err())
+        .map(|e| format!("results: {RECORDS} pins a record that no row may keep: {e}"))
+        .collect()
 }
 
 pub(crate) fn check(root: &Path) -> Findings {

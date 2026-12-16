@@ -299,24 +299,16 @@ impl Claimant<'_> {
             .ok_or("it holds no fresh block of the same code, input and threads")?;
         let block: BlockRecord =
             serde_json::from_value(block.clone()).map_err(|e| format!("its block: {e}"))?;
-        let summed = speed::timing(
-            &block.t_delta_s,
-            &block.peak_rss_bytes,
-            &block.peak_pss_bytes,
-        );
         let holes = [
             (block.reuse_key.is_none(), "it holds no reuse key"),
             (block.refused.is_some(), "it was refused"),
             (block.e_ref_ha.is_none(), "it holds no E_ref"),
             (block.timing.is_none(), "it holds no judged run"),
-            (
-                block.timing != summed,
-                "its summary is not what its samples give",
-            ),
         ];
         if let Some((_, why)) = holes.iter().find(|(hole, _)| *hole) {
             return Err((*why).to_owned());
         }
+        speed::samples_hold(&block)?;
         let settings = rival::settings(self.root).ok();
         let judged = record::block_findings(
             Tier::Claim,

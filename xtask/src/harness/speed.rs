@@ -79,7 +79,7 @@ pub(crate) struct BlockRecord {
     #[serde(flatten)]
     pub(crate) timing: Option<Timing>,
     pub(crate) rival: Option<Value>,
-    pub(crate) accuracy: Option<Value>,
+    pub(crate) accuracy: Option<super::reference::Accuracy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) refused: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -461,6 +461,65 @@ pub(crate) fn memory(records: &[&BlockRecord], logs: Logs) -> Metrics {
         _ => f64::NAN,
     };
     Metrics::from([(RSS_EXPONENT.to_owned(), exponent)])
+}
+
+pub(crate) fn abinit_block<'a>(
+    records: impl IntoIterator<Item = &'a BlockRecord>,
+    input: &str,
+) -> Option<&'a BlockRecord> {
+    (records.into_iter()).find(|r| r.code == Code::Rival(Rival::Abinit) && r.input == input)
+}
+
+pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
+    let at = format!(
+        "{} {} at {} threads",
+        block.code, block.input, block.threads
+    );
+    let runs = block.t_delta_s.len();
+    let lengths = [
+        block.wall_s.len(),
+        block.peak_rss_bytes.len(),
+        block.peak_pss_bytes.len(),
+    ];
+    if lengths.iter().any(|&n| n != runs) {
+        return Err(format!(
+            "holds for {at} {runs} times to accuracy, {} wall times, {} RSS peaks and {} PSS peaks; each run gives one of each",
+            lengths[0], lengths[1], lengths[2]
+        ));
+    }
+    let warm = |key: &str| &block.warmup[key];
+    let warmup = match (warm("t_delta_s").as_f64(), warm("wall_s").as_f64()) {
+        (Some(t), Some(wall)) => Some((t, wall)),
+        _ if warm("t_delta_s").is_null() && warm("wall_s").is_null() => None,
+        (Some(_), None) => return Err(format!("measures the warm-up of {at} without its wall_s")),
+        (None, _) => {
+            return Err(format!(
+                "measures the warm-up of {at} without its t_delta_s"
+            ));
+        }
+    };
+    let pairs = (block.t_delta_s.iter().copied())
+        .zip(block.wall_s.iter().copied())
+        .chain(warmup);
+    for (t, wall) in pairs {
+        if !(t > 0.0 && t <= wall && wall.is_finite()) {
+            return Err(format!(
+                "times {at} to accuracy in {t} s of a {wall} s run; a run reaches accuracy within (0, wall]"
+            ));
+        }
+    }
+    if block.timing
+        != timing(
+            &block.t_delta_s,
+            &block.peak_rss_bytes,
+            &block.peak_pss_bytes,
+        )
+    {
+        return Err(format!(
+            "the speed block of {at} sums up other numbers than its samples give"
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn timing(t: &[f64], rss: &[u64], pss: &[u64]) -> Option<Timing> {
