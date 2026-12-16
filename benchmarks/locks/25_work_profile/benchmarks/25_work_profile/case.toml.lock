@@ -1,3 +1,3 @@
-sha256 = "29a950849410d7b5b948423ad930f06fe4a5dc6fbb01a0cb6c77c900cd04ce8a"
-reviewer = "fable-review-83-cd492f8"
-reason = "New case 25: five work-profile identities, each with a zero tolerance because the counts are exact integers; the fifth reads density_evaluations."
+sha256 = "7f3b9600f6d5f87d188d6dc4374f3c5290c73392c4ec6fb01edde68a3e04da4f"
+reviewer = "PENDING"
+reason = "Case 25's identities stay exact: a step that solves open bands again strictly at the stop evaluates one more density, with its spectrum and one inverse per occupied band, and the profile names it in the new per-step count stop_resolves (0 or 1); densities evaluated = steps + stop re-solves."
