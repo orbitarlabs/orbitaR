@@ -33,6 +33,8 @@ pub struct StepProfile {
     pub density_residual: f64,
     pub eigensolver_tolerance: f64,
     pub preconditioner: Option<Preconditioner>,
+    pub open_solves: usize,
+    pub stop_resolves: usize,
     pub counts: Counts,
 }
 

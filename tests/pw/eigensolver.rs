@@ -1,6 +1,7 @@
 use super::{Parts, bits, entry};
 use orbitar::pw::{
-    Applied, Eigenpairs, Guess, Mat, MatRef, Pencil, Workspace, c64, dense, lowest, random,
+    Applied, BandStop, Eigenpairs, Guess, Mat, MatRef, Pencil, Workspace, c64, dense, lowest,
+    random,
 };
 
 fn stream(seed: u64) -> impl FnMut() -> f64 {
@@ -92,15 +93,14 @@ fn solve_in<T: Parts>(
     max: usize,
     work: &mut Workspace<T>,
 ) -> (Result<Eigenpairs<T>, Eigenpairs<T>>, usize) {
-    solve_open(t, guess, converged, 0, tolerance, max, work)
+    let stop = BandStop::strict(converged, tolerance);
+    solve_open(t, guess, stop, max, work)
 }
 
 fn solve_open<T: Parts>(
     t: &Toy<T>,
     guess: impl Into<Guess<T>>,
-    converged: usize,
-    open_bands: usize,
-    tolerance: f64,
+    stop: BandStop,
     max: usize,
     work: &mut Workspace<T>,
 ) -> (Result<Eigenpairs<T>, Eigenpairs<T>>, usize) {
@@ -117,9 +117,7 @@ fn solve_open<T: Parts>(
             kinetic_ha: &t.kinetic,
         },
         guess,
-        converged,
-        open_bands,
-        tolerance,
+        stop,
         max,
         work,
     );
@@ -737,16 +735,12 @@ fn a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_
     let (t, tolerance, open_bands) = (toy::<T>(240, 1), 1e-10, 2);
     let guess = || random_block::<T>(240, 12, 2);
     let run = |open: usize, max: usize| {
-        solve_open(
-            &t,
-            guess(),
-            9,
+        let stop = BandStop {
+            converged: 9,
             open,
             tolerance,
-            max,
-            &mut Workspace::default(),
-        )
-        .0
+        };
+        solve_open(&t, guess(), stop, max, &mut Workspace::default()).0
     };
     let (max, pairs) = (1..=200)
         .find_map(|max| run(open_bands, max).ok().map(|pairs| (max, pairs)))
@@ -759,5 +753,59 @@ fn a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_
         "the strict solve needs more than {max} iterations"
     );
     assert!((1..=open_bands).contains(&open.len()), "{open:?}");
+    assert_eq!(pairs.open_bands(), open.len());
     assert!(open.iter().all(|&r| r < 5.0 * tolerance), "{open:?}");
+}
+
+#[test]
+fn an_open_band_at_exactly_five_times_the_tolerance_keeps_the_solve_unconverged() {
+    let t = toy::<f64>(240, 1);
+    let run = |tolerance: f64, max: usize| {
+        let stop = BandStop {
+            converged: 1,
+            open: 1,
+            tolerance,
+        };
+        solve_open(
+            &t,
+            random_block::<f64>(240, 4, 2),
+            stop,
+            max,
+            &mut Workspace::default(),
+        )
+        .0
+    };
+    let residual = |max: usize| run(0.0, max).unwrap_err().residuals()[0];
+    let (max, r) = (2..=30)
+        .map(|max| (max, residual(max)))
+        .find(|&(max, r)| r > 0.0 && (1..max).all(|j| residual(j) > r))
+        .expect("band 0's residual reaches a new low within 30 iterations");
+    let tolerance = r / 5.0;
+    assert_eq!(5.0 * tolerance, r);
+    let solved = run(tolerance, max);
+    let pairs = solved
+        .as_ref()
+        .expect_err("band 0 sits at 5 x the tolerance");
+    assert_eq!(pairs.residuals()[0], r);
+}
+
+#[test]
+fn a_nan_tolerance_leaves_every_band_open() {
+    let t = toy::<f64>(240, 1);
+    for open in [0, 3] {
+        let stop = BandStop {
+            converged: 9,
+            open,
+            tolerance: f64::NAN,
+        };
+        let (solved, _) = solve_open(
+            &t,
+            random_block::<f64>(240, 12, 2),
+            stop,
+            5,
+            &mut Workspace::default(),
+        );
+        let pairs = solved.expect_err("no residual lies below a NaN tolerance");
+        assert_eq!(pairs.open_bands(), 9);
+    }
 }

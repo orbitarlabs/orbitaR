@@ -14,11 +14,11 @@ RELATIVE_ELECTRON_COUNT_TOLERANCE = "ABINIT 10.0.3 m_occ.F90 (tol14): the relati
 
 ["src/ks/scf.rs"]
 ATOMS_PER_BAND = "DFTK 8128675 src/scf/nbands_algorithm.jl AdaptiveBands (MIT): solve few bands, add more while the top ones hold charge."
-BANDS_PER_OPEN_BAND = "Ours, not QE: the open count is min(SCF_OPEN_BANDS, requested / 4), so a solve under 8 bands stays strict and one under 20 opens fewer than 5. The 4 echoes QE develop 61569eb PW/src/c_bands.f90:311 (diag_bands), which aborts when notconv > MAX( 5, nbnd / 4 ). A flat 5 left every band of a 3-band solve open: tests/ks/scf.rs an_unconverged_message_names_each_residual_with_its_limit_and_only_the_unmet_ones and the_scf_stops_only_when_both_changes_lie_below_their_bounds fail with it."
+BANDS_PER_OPEN_BAND = "Ours, not QE: the open count is min(SCF_OPEN_BANDS, requested / 4), so a solve under 8 bands stays strict, and for 8 to 19 bands a quarter of the requested bands may be open. The 4 echoes QE develop 61569eb PW/src/c_bands.f90:311 (diag_bands), which aborts when notconv > MAX( 5, nbnd / 4 ) after a full Davidson run; here it bounds an early exit. A flat 5 left every band of a 3-band solve open: tests/ks/scf.rs an_unconverged_message_names_each_residual_with_its_limit_and_only_the_unmet_ones and the_scf_stops_only_when_both_changes_lie_below_their_bounds fail with it."
 FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE = "DFTK 8128675 src/scf/scf_callbacks.jl (MIT): the eigensolver’s residual tolerance on the first step."
 LDOS_CONFIRMATION_STEPS = "Two consecutive contracting steps give the shortest check that long-wave Hartree dominance persists beyond a single update."
 MOMENT_PER_EXTRA_BAND = "ABINIT 10.0.3 m_invars1.F90 mband_upper adds ⌈½ Σ m_a⌉ bands for spin."
-SCF_OPEN_BANDS = "QE develop 61569eb PW/src/c_bands.f90:800-802 (diag_bands, test_exit_cond): an SCF solve retries only while lscf .AND. ( notconv > 5 ), then the step proceeds with up to 5 bands open."
+SCF_OPEN_BANDS = "The value is QE's, the use is ours. QE develop 61569eb PW/src/c_bands.f90:800-802 (diag_bands, test_exit_cond): an SCF step accepts up to 5 unconverged bands, lscf .AND. ( notconv > 5 ), after cegterg has run every band to convergence or 20 iterations (KS_Solvers/Davidson/cegterg.f90:72). Here a LOBPCG solve after step 1 returns early, once at most this many requested bands, occupied or empty, miss the residual tolerance; a step that would stop on open bands solves them again strictly."
 
 ["src/paw/dataset.rs"]
 PSEUDO_CORE_DENSITY_FLOOR_PER_BOHR3 = "ABINIT 10.0.3 m_pawpsp.F90 pawpsp_read_pawheader (PAW-XML, usetcore 0): a pseudo core density below this everywhere, in e Bohr⁻³, counts as none."
@@ -38,7 +38,7 @@ SPHERE_RADIUS_SQUARED_MARGIN = "ABINIT 10.0.3 pawrfgd_fft (m_paw_finegrid.F90): 
 PROJECTOR_ZERO = "ABINIT 10.0.3 pawpsp_nl eps = tol14⁴ (m_pawpsp.F90): r p̃ below this counts as zero."
 
 ["src/pw/eigensolver.rs"]
-OPEN_RESIDUAL_FACTOR = "QE develop 61569eb KS_Solvers/Davidson/cegterg.f90:127 (cegterg): empty_ethr = MAX( ( ethr * 5.D0 ), 1.D-5 ), a band outside the strict test converges at 5 times the threshold."
+OPEN_RESIDUAL_FACTOR = "The value is QE's, the use is ours. QE develop 61569eb KS_Solvers/Davidson/cegterg.f90:127 (cegterg): empty_ethr = MAX( ( ethr * 5.D0 ), 1.D-5 ), a looser test on the eigenvalue change, with a floor, for empty bands only (cegterg.f90:554-559). Here the factor bounds the residual norm of each open band, occupied or empty, and has no floor."
 LCG = "Knuth's MMIX linear congruential generator (TAOCP vol. 2, §3.3.4): multiplier and increment mod 2⁶⁴."
 
 ["src/pw/grid.rs"]
