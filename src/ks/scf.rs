@@ -1,4 +1,4 @@
-use super::crystal::{Crystal, Density, Field, Start, Vectors};
+use super::crystal::{BandStop, Crystal, Density, Field, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
 use super::profile::{Counts, Mark, Preconditioner, Profile, Seconds, StepProfile};
@@ -11,6 +11,8 @@ use std::num::NonZeroUsize;
 use std::ops::RangeFrom;
 use std::time::Instant;
 
+const SCF_OPEN_BANDS: usize = 5;
+const BANDS_PER_OPEN_BAND: usize = 4;
 const FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE: f64 = 2.5e-2;
 const EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE: f64 = 0.02;
 const EIGENSOLVER_TOLERANCE_BOUNDS: [f64; 2] = [1e-13, 5e-3];
@@ -350,8 +352,17 @@ impl ScfProblem<'_> {
                 crystal.field(&input, &crystal.fine(&input))
             })
         });
+        let open = match step {
+            1 => 0,
+            _ => SCF_OPEN_BANDS.min(reported / BANDS_PER_OPEN_BAND),
+        };
+        let stop = BandStop {
+            converged: reported,
+            open,
+            tolerance,
+        };
         let bands = timed(Some(&mut seconds.bands), || {
-            crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance)
+            crystal.bands(pool.as_ref(), &field, guesses, stop)
         });
         for b in bands.iter().flatten() {
             counts += b.counts;

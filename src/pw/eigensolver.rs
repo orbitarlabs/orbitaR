@@ -154,10 +154,13 @@ impl<T: Scalar> Applied<T> {
     }
 }
 
+const OPEN_RESIDUAL_FACTOR: f64 = 5.0;
+
 pub fn lowest<T: Scalar>(
     pencil: &Pencil<T>,
     guess: impl Into<Guess<T>>,
     converged: usize,
+    open_bands: usize,
     tolerance: f64,
     max_iterations: usize,
     work: &mut Workspace<T>,
@@ -270,7 +273,10 @@ pub fn lowest<T: Scalar>(
                 .take_while(|&&r| r < tolerance)
                 .count();
         }
-        let done = locked >= converged || iteration >= max_iterations;
+        let settled = locked >= converged
+            || (iteration > 0
+                && nearly_settled(&residuals[locked..converged], open_bands, tolerance));
+        let done = settled || iteration >= max_iterations;
         let newly = locked - before;
         let next = active - newly;
         let rotation = tally.is_some().then(Instant::now);
@@ -308,11 +314,7 @@ pub fn lowest<T: Scalar>(
                 w.iterations += iteration;
             }
             let pairs = sorted(values, y[0].subcols(0, m), residuals);
-            return if locked >= converged {
-                Ok(pairs)
-            } else {
-                Err(pairs)
-            };
+            return if settled { Ok(pairs) } else { Err(pairs) };
         }
         timed(clock(tally, |w| &mut w.residual_preconditioner), || {
             precondition(
@@ -354,6 +356,15 @@ pub fn lowest<T: Scalar>(
         parts = if searched { 3 } else { 2 };
         iteration += 1;
     }
+}
+
+fn nearly_settled(residuals: &[f64], open_bands: usize, tolerance: f64) -> bool {
+    let open: Vec<f64> = residuals
+        .iter()
+        .copied()
+        .filter(|&r| r >= tolerance)
+        .collect();
+    open.len() <= open_bands && open.iter().all(|&r| r < OPEN_RESIDUAL_FACTOR * tolerance)
 }
 
 fn s_reorthonormalize<T: Scalar>(y: &mut [Mat<T>; 3], from: usize, to: usize) {

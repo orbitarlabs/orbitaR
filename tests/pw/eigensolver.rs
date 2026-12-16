@@ -92,6 +92,18 @@ fn solve_in<T: Parts>(
     max: usize,
     work: &mut Workspace<T>,
 ) -> (Result<Eigenpairs<T>, Eigenpairs<T>>, usize) {
+    solve_open(t, guess, converged, 0, tolerance, max, work)
+}
+
+fn solve_open<T: Parts>(
+    t: &Toy<T>,
+    guess: impl Into<Guess<T>>,
+    converged: usize,
+    open_bands: usize,
+    tolerance: f64,
+    max: usize,
+    work: &mut Workspace<T>,
+) -> (Result<Eigenpairs<T>, Eigenpairs<T>>, usize) {
     let applied = std::cell::Cell::new(0);
     let h = |x: MatRef<'_, T>| {
         applied.set(applied.get() + x.ncols());
@@ -106,6 +118,7 @@ fn solve_in<T: Parts>(
         },
         guess,
         converged,
+        open_bands,
         tolerance,
         max,
         work,
@@ -706,4 +719,45 @@ fn an_untallied_workspace_keeps_no_work_record() {
     let mut work = Workspace::default();
     let _ = solve_in(&t, random_block::<f64>(240, 12, 2), 12, 0.0, 2, &mut work);
     assert_eq!(work.take_work(), None);
+}
+
+#[test]
+fn a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_than_five_times() {
+    a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_than_five_times_in::<
+        c64,
+    >();
+    a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_than_five_times_in::<
+        f64,
+    >();
+}
+
+fn a_solve_with_open_bands_returns_while_a_few_bands_miss_the_tolerance_by_less_than_five_times_in<
+    T: Parts,
+>() {
+    let (t, tolerance, open_bands) = (toy::<T>(240, 1), 1e-10, 2);
+    let guess = || random_block::<T>(240, 12, 2);
+    let run = |open: usize, max: usize| {
+        solve_open(
+            &t,
+            guess(),
+            9,
+            open,
+            tolerance,
+            max,
+            &mut Workspace::default(),
+        )
+        .0
+    };
+    let (max, pairs) = (1..=200)
+        .find_map(|max| run(open_bands, max).ok().map(|pairs| (max, pairs)))
+        .expect("the solve settles within 200 iterations");
+    let open: Vec<f64> = (pairs.residuals()[..9].iter().copied())
+        .filter(|&r| r >= tolerance)
+        .collect();
+    assert!(
+        run(0, max).is_err(),
+        "the strict solve needs more than {max} iterations"
+    );
+    assert!((1..=open_bands).contains(&open.len()), "{open:?}");
+    assert!(open.iter().all(|&r| r < 5.0 * tolerance), "{open:?}");
 }

@@ -3,7 +3,7 @@ use crate::{
     with_core_kinetic,
 };
 use orbitar::io::{read_spec, to_json};
-use orbitar::ks::{Failure, Outcome, run};
+use orbitar::ks::{Failure, Outcome, Preconditioner, run};
 use orbitar::model::{Cell, Draft, KPoints, Smearing, Solver, Spec};
 use orbitar::paw::{CoreKinetic, Dataset, DatasetDraft, RadialGrid};
 use serde::Deserialize;
@@ -638,9 +638,22 @@ fn a_smeared_default_count_grows_until_its_top_band_is_empty() {
 
 #[test]
 fn a_grown_count_solves_its_input_again_and_then_converges_as_usual() {
-    let grown = solve(&input(&TWO, "")).unwrap();
+    let grown = solve(&input(&TWO, "\n[outputs]\nprofile = true\n")).unwrap();
     assert_eq!(grown.eigenvalues_ha()[0][0].len(), 8);
-    assert_eq!(grown.scf().unwrap().steps, 20);
+    let steps = &grown.profile().unwrap().steps;
+    let (last, updates) = steps.split_last().unwrap();
+    let regrown: Vec<usize> = (updates.iter())
+        .filter(|s| s.preconditioner.is_none())
+        .map(|s| s.step)
+        .collect();
+    assert!(
+        !regrown.is_empty(),
+        "a growth step keeps its input for the next solve"
+    );
+    assert!(regrown.iter().all(|&step| step < last.step));
+    let cap = read_spec(&input(&TWO, "")).unwrap().draft().max_iterations;
+    assert!(last.step < cap, "{} steps of {cap}", last.step);
+    assert_eq!(last.step, grown.scf().unwrap().steps);
 }
 
 #[test]
@@ -1266,20 +1279,26 @@ fn a_small_atomic_guess_gap_keeps_the_kerker_trajectory_as_the_gap_opens() {
     )
     .unwrap();
     assert_eq!(first.scf().unwrap().steps, 1);
-    let (cold, trace) = solve_long_gapped_cell(width);
+    let (mut draft, dataset) = long_gapped_cell(width);
+    draft.profile = true;
+    let cold = run(
+        &Spec::try_from(draft).unwrap(),
+        |_| Ok(dataset.clone()),
+        |_, _| {},
+    )
+    .unwrap();
     assert!(
         gap_above_first_band(&first) < 6.0 * width && gap_above_first_band(&cold) > 6.0 * width
     );
-    let kerker = [
-        -25.839_218_570_981_295,
-        -22.984_941_525_802_512,
-        -20.069_651_376_736_303,
-        -17.531_619_517_573_3,
-        -16.519_179_591_355_268,
-        -16.518_208_808_423_07,
-    ];
-    for (actual, expected) in trace[..kerker.len()].iter().zip(kerker) {
-        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    let updates = &cold.profile().unwrap().steps[..5];
+    for update in updates {
+        assert_eq!(
+            update.preconditioner,
+            Some(Preconditioner::Kerker),
+            "the update after step {} makes the input of step {}",
+            update.step,
+            update.step + 1
+        );
     }
     assert!(cold.ldos_fallback_steps().is_empty());
     let json: serde_json::Value = serde_json::from_str(&to_json(&cold)).unwrap();

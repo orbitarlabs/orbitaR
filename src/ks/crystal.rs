@@ -26,6 +26,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const LDOS_DAMPING: f64 = 0.5;
 const ITERATIONS: usize = 100;
+
+#[derive(Clone, Copy)]
+pub(super) struct BandStop {
+    pub converged: usize,
+    pub open: usize,
+    pub tolerance: f64,
+}
 const BANDS_PER_THREAD: usize = 4;
 const SOLVES_IN_FLIGHT: usize = 2;
 
@@ -658,11 +665,9 @@ impl<'a> Crystal<'a> {
         pool: Option<&Pool>,
         field: &Field,
         starts: Vec<Vec<Start>>,
-        converged: usize,
-        tolerance: f64,
+        stop: BandStop,
     ) -> Vec<Vec<Bands>> {
-        let solve =
-            |spin, point, start| self.solve(field, spin, point, start, converged, tolerance);
+        let solve = |spin, point, start| self.solve(field, spin, point, start, stop);
         let Some(pool) = pool else {
             return (starts.into_iter().enumerate())
                 .map(|(spin, starts)| {
@@ -1105,8 +1110,7 @@ impl<'a> Crystal<'a> {
         free_workspaces: &Mutex<Vec<Workspace<T>>>,
         pencil: &Pencil<T>,
         guess: Guess<T>,
-        converged: usize,
-        tolerance: f64,
+        stop: BandStop,
     ) -> (Vec<f64>, Mat<T>, bool, Option<Work>) {
         let lock_workspace_list = || {
             free_workspaces
@@ -1118,7 +1122,15 @@ impl<'a> Crystal<'a> {
             false => Workspace::default(),
         };
         let mut space = lock_workspace_list().pop().unwrap_or_else(fresh);
-        let solved = lowest(pencil, guess, converged, tolerance, ITERATIONS, &mut space);
+        let solved = lowest(
+            pencil,
+            guess,
+            stop.converged,
+            stop.open,
+            stop.tolerance,
+            ITERATIONS,
+            &mut space,
+        );
         let work = space.take_work();
         lock_workspace_list().push(space);
         let converged = solved.is_ok();
@@ -1132,8 +1144,7 @@ impl<'a> Crystal<'a> {
         spin: usize,
         point: &Point,
         start: Start,
-        converged: usize,
-        tolerance: f64,
+        stop: BandStop,
     ) -> Bands {
         let projectors = self.projectors(point);
         let atoms = (self.atoms.iter().zip(&projectors).zip(&field.d))
@@ -1199,13 +1210,8 @@ impl<'a> Crystal<'a> {
                     (guess, start)
                 }
             };
-            let (values, vectors, converged, work) = self.lowest(
-                &self.paired_workspaces,
-                &pencil,
-                guess,
-                converged,
-                tolerance,
-            );
+            let (values, vectors, converged, work) =
+                self.lowest(&self.paired_workspaces, &pencil, guess, stop);
             let (counts, tasks) = meter.tally(&h, work, start);
             return Bands {
                 values,
@@ -1237,7 +1243,7 @@ impl<'a> Crystal<'a> {
             }
         };
         let (values, vectors, converged, work) =
-            self.lowest(&self.workspaces, &pencil, guess, converged, tolerance);
+            self.lowest(&self.workspaces, &pencil, guess, stop);
         let (counts, tasks) = meter.tally(&h, work, start);
         Bands {
             values,
