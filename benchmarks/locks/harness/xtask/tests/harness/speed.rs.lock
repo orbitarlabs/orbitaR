@@ -1,3 +1,3 @@
 sha256 = "59029c7a92599d9a85128594aacd1683aa9570187d410cd2af07bcedf44068eb"
-reviewer = "PENDING"
+reviewer = "fable-review-86-b5d2901"
 reason = "The stop job calibrates each code's timed SCF stop, orbitaR's too, by one rule on the tuning set: every decade down to the code's floor, energy and pressure against its deepest run plus the scatter of its two deepest runs. TUNED.toml keeps every row, its hashes and the build; a failed calibration keeps its rows and loses its stop. Claims refuse frozen stops until a per-cell exit check exists. Records (schema 6) gain each block's timed stop and wall-to-exit medians, ratio and G on wall, not judged; an older record's wall label names a stop only where the record's own input hashes prove it. Rehashed on the rebase onto main ac4bf0c, which joins this PR's change with #87's change to the same file."
