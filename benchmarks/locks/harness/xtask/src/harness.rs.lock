@@ -1,3 +1,3 @@
 sha256 = "ebb819e71071311db669eee5e4edf787895226b3bcd5c8cfc7b92b55837f7b76"
-reviewer = "PENDING"
+reviewer = "fable-review-84-1611710"
 reason = "rebase of the record checks onto main: this file joins main's reviewed changes (PR 83, PR 87) with the record-check change reviewed at eb06824; no line of either changed"
