@@ -2649,11 +2649,19 @@ pub(crate) fn frozen(codes: &[&str]) -> String {
     format!("{TUNED}{}", codes.iter().map(stop).collect::<String>())
 }
 
-fn calibrated(name: &str, (pw, abinit, body): (&str, &str, &str)) -> (Outcome, Value) {
+fn calibrated(name: &str, scripts: (&str, &str, &str)) -> (Outcome, Value) {
+    calibrated_on(name, INPUT, scripts)
+}
+
+fn calibrated_on(
+    name: &str,
+    input: &str,
+    (pw, abinit, body): (&str, &str, &str),
+) -> (Outcome, Value) {
     let tuned = frozen(&["orbitar", "qe", "abinit"]);
     let pw = format!("e=-4.00000000\n{pw}\n{PW}\n{STRESSED_PW}");
     let abinit = format!("e=-2.000000000000\n{abinit}\n{ABINIT}\n{STRESSED_ABINIT}");
-    let root = rivals_tree(name, INPUT, &tuned, &pw, &abinit);
+    let root = rivals_tree(name, input, &tuned, &pw, &abinit);
     claim_by(&root, true, body)
 }
 
@@ -2750,24 +2758,6 @@ fn a_claim_refuses_a_timed_stop_frozen_for_some_codes_but_not_all() {
     );
 }
 
-#[test]
-fn orbitars_pressure_scatter_between_its_reference_and_check_runs_counts_against_every_exit() {
-    let body = "t=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)\n\
-                sig=$(awk -v t=\"$t\" 'BEGIN {print (t < 1e-9) ? -0.003 / 29421.015697 : 0}')\nstep -2";
-    let (_, record) = calibrated("rival-exit-scatter", ("", "", body));
-    let rows: Vec<&Value> = (blocks(&record, "orbitar").into_iter())
-        .flat_map(|b| b["exit_checks"].as_array().unwrap())
-        .collect();
-    assert!(!rows.is_empty(), "{record}");
-    for r in rows {
-        let scatter = r["pressure_scatter_gpa"].as_f64().unwrap();
-        assert!(
-            (scatter - 0.003).abs() < 1e-6 && r["passes"] == false,
-            "{r}"
-        );
-    }
-}
-
 fn keep_decks(root: &Tree, (program, deck): (&str, &str)) -> std::path::PathBuf {
     let kept = root.join(format!("kept-{program}"));
     std::fs::create_dir_all(&kept).unwrap();
@@ -2847,18 +2837,17 @@ fn orbitars_exit_pressure_scatter_is_its_check_runs_distance_from_its_reference_
     assert!(lost(&record, "orbitar").is_empty(), "{record}");
 }
 
-#[test]
-fn a_rival_exit_row_counts_the_e_ref_shift_both_printed_resolutions_and_its_pairs_scatter() {
+fn exit_terms(name: &str, input: &str, atoms: f64) {
     let pw = "c=$(awk '/conv_thr/ {print $3}' pw.in)\n\
-              e=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? \"-4.00000003\" : (c < 1e-9) ? \"-4.00000002\" : \"-4.00000000\"}')\n\
-              p=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? 1.002 : (c < 1e-9) ? 1.001 : 1}')\n\
+              e=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? \"-4.00000003\" : (c < 4e-9) ? \"-4.00000002\" : \"-4.00000000\"}')\n\
+              p=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? 1.002 : (c < 4e-9) ? 1.001 : 1}')\n\
               qe_stress() {\n\
                   awk -v p=\"$1\" 'BEGIN {\n\
                       print \"total   stress  (Ry/bohr**3)                   (kbar)     P= \" p\n\
                       for(i=1;i<=3;i++) {for(k=1;k<=3;k++) printf \" %.6e\",(i==k?p/(5*29421.015697):0); print \"  0 0 0\"}\n\
                   }'\n\
               }";
-    let (outcome, record) = calibrated("rival-exit-terms", (pw, "", "step -2"));
+    let (outcome, record) = calibrated_on(name, input, (pw, "", "step -2"));
     assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
     let rows: Vec<&Value> = (blocks(&record, "qe").into_iter())
         .flat_map(|b| b["exit_checks"].as_array().unwrap())
@@ -2866,9 +2855,9 @@ fn a_rival_exit_row_counts_the_e_ref_shift_both_printed_resolutions_and_its_pair
     assert!(!rows.is_empty(), "{record}");
     let ry_bohr3_gpa = 14_710.507_848;
     let expected = [
-        ("energy_change_ha_per_atom", 1.5e-8, 1e-15),
-        ("energy_resolution_ha_per_atom", 2.5e-9, 1e-15),
-        ("energy_scatter_ha_per_atom", 1e-8, 1e-15),
+        ("energy_change_ha_per_atom", 1.5e-8 / atoms, 1e-15),
+        ("energy_resolution_ha_per_atom", 2.5e-9 / atoms, 1e-15),
+        ("energy_scatter_ha_per_atom", 1e-8 / atoms, 1e-15),
         ("pressure_change_gpa", 1e-4, 1e-7),
         ("pressure_resolution_gpa", 2.0 * 5e-13 * ry_bohr3_gpa, 1e-12),
         ("pressure_scatter_gpa", 1e-4, 1e-7),
@@ -2883,4 +2872,79 @@ fn a_rival_exit_row_counts_the_e_ref_shift_both_printed_resolutions_and_its_pair
         }
         assert_eq!(row["passes"], true, "{row}");
     }
+}
+
+#[test]
+fn a_rival_exit_row_counts_the_e_ref_shift_both_printed_resolutions_and_its_pairs_scatter() {
+    exit_terms("rival-exit-terms", INPUT, 1.0);
+}
+
+#[test]
+fn a_rival_exit_row_divides_its_energy_terms_by_the_cells_atoms() {
+    let input = INPUT.replace(
+        "species = [\"Si\"]\npositions_fractional = [[0.0, 0.0, 0.25]]",
+        "species = [\"Si\", \"Si\"]\npositions_fractional = [[0.0, 0.0, 0.25], [0.5, 0.5, 0.5]]",
+    );
+    assert_ne!(input, INPUT);
+    exit_terms("rival-exit-terms-two", &input, 2.0);
+}
+
+#[test]
+fn a_rival_exit_past_delta_at_its_frozen_stop_fails_the_claim_by_that_stop_not_a_loss() {
+    let pw = "if grep -q 'conv_thr = 6e-5' pw.in; then e=-4.01; fi";
+    let (outcome, record) = calibrated("rival-exit-past-delta", (pw, "", "step -2"));
+    failed_by_its_frozen_stop(&outcome, &record, "qe");
+}
+
+#[test]
+fn a_rival_whose_e_ref_moves_at_the_tighter_stop_fails_the_claim_at_its_frozen_stop_not_a_loss() {
+    let pw = "c=$(awk '/conv_thr/ {print $3}' pw.in)\n\
+              e=$(awk -v c=\"$c\" 'BEGIN {print (c < 1e-9) ? \"-4.000002\" : \"-4.00000000\"}')";
+    let (outcome, record) = calibrated("rival-exit-e-ref-lost", (pw, "", "step -2"));
+    let Outcome::Fail(why) = &outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(
+        why.contains("qe: input at 8 threads: no exit check at the frozen stop: E_ref lost:")
+            && why.contains("recalibrate, then claim on new held-out variants"),
+        "{why}"
+    );
+    for code in ["orbitar", "qe", "abinit"] {
+        assert!(lost(&record, code).is_empty(), "{code}: {record}");
+    }
+}
+
+#[test]
+fn a_qe_stop_frozen_in_hartree_runs_and_is_labelled_as_conv_thr_in_rydberg() {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]).replace(
+        "criterion = \"conv_thr\"\nstop = 3e-5",
+        "criterion = \"conv_thr\"\nstop = 1e-10",
+    );
+    assert!(tuned.contains("stop = 1e-10"), "{tuned}");
+    let pw = format!("e=-4.00000000\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let root = rivals_tree("rival-exit-qe-rydberg", INPUT, &tuned, &pw, &abinit);
+    let qe = keep_decks(&root, ("pw.x", "pw.in"));
+    let (outcome, record) = claim_by(&root, true, "step -2");
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    let decks = kept_decks(&qe);
+    assert!(
+        decks
+            .iter()
+            .any(|d| d.lines().any(|l| l.trim() == "conv_thr = 2e-10")
+                && d.lines().any(|l| l.trim() == "tstress = .true.")),
+        "{decks:?}"
+    );
+    for b in blocks(&record, "qe") {
+        assert_eq!(b["timed_stop"], json!(2e-10), "{b}");
+    }
+    let labels: Vec<&str> = (record["versus"].as_array().unwrap().iter())
+        .filter_map(|v| v["wall_stop"].as_str())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("2e-10 Ry conv_thr from TUNED.toml timed_stop")),
+        "{labels:?}: {record}"
+    );
 }

@@ -1590,15 +1590,7 @@ impl Session {
                     match ours.rival(code, rivals) {
                         Ok(mut block) => {
                             if let Some(stops) = &stops {
-                                let Some(&stop) = stops.rivals.get(&code) else {
-                                    let why = format!(
-                                        "{} holds no {} timed stop",
-                                        rival::TUNED,
-                                        code.adapter().name()
-                                    );
-                                    return vec![trace.failed(name, engine::Failure::Harness(why))];
-                                };
-                                block.stop = Timed::Frozen(stop);
+                                block.stop = Timed::Frozen(stops.of(code));
                             }
                             blocks.push(block)
                         }
@@ -1812,7 +1804,7 @@ impl Session {
                 let budget_gpa = (rivals.as_ref()).map_or(0.0, |r| {
                     reference::pressure_budget(r.settings.target.pressure_gpa)
                 });
-                let exit = |b: &Block, run: &engine::Run| -> Result<speed::Exit, String> {
+                let exit = |b: &Block, run: &engine::Run| -> Result<speed::ExitReading, String> {
                     let at = (b.code(), b.index);
                     let energy_ha = (run.steps.last()).ok_or("no SCF step line")?.free_energy_ha;
                     let (energy_resolution_ha, pressure_gpa, pressure_resolution_gpa, reference) =
@@ -1842,7 +1834,7 @@ impl Session {
                                 (0.0, pressure_gpa(&run.stdout)?, 0.0, reference)
                             }
                         };
-                    Ok(speed::Exit {
+                    Ok(speed::ExitReading {
                         energy_ha,
                         energy_resolution_ha,
                         pressure_gpa,
@@ -2951,6 +2943,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
         }
         speed::samples_hold(root, b)?;
     }
+    speed::one_stop_source(&blocks)?;
     if let Some((code, input, p)) = wanted.iter().find(|k| !seen.contains(*k)) {
         return Err(format!(
             "the case's manifest calls for a speed block of {code} {input} at {p} threads, which the record lacks"

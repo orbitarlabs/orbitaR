@@ -19,8 +19,9 @@ pub(crate) const TIGHTER: f64 = 10.0;
 pub(crate) const SHARE: f64 = 1e-2;
 pub(crate) const INPUT_STOP: &str = "the input's scf.energy_tolerance_ha";
 pub(crate) const TUNED_STOP: &str = "TUNED.toml timed_stop";
+const RECALIBRATE: &str = "recalibrate, then claim on new held-out variants";
 
-pub(crate) struct Exit {
+pub(crate) struct ExitReading {
     pub(crate) energy_ha: f64,
     pub(crate) energy_resolution_ha: f64,
     pub(crate) pressure_gpa: f64,
@@ -29,7 +30,7 @@ pub(crate) struct Exit {
     pub(crate) budget_gpa: f64,
 }
 
-pub(crate) type ExitCheck<'a> = &'a dyn Fn(&Block, &Run) -> Result<Exit, String>;
+pub(crate) type ExitCheck<'a> = &'a dyn Fn(&Block, &Run) -> Result<ExitReading, String>;
 
 pub(crate) struct Checks<'a> {
     pub(crate) guard: Option<f64>,
@@ -60,7 +61,20 @@ impl Judged {
     }
 
     fn proven(&self) -> bool {
-        self.passes && self.within() && self.energy_bound_ha_per_atom == SHARE * DELTA_HA_PER_ATOM
+        let terms = [
+            self.energy_change_ha_per_atom,
+            self.energy_resolution_ha_per_atom,
+            self.energy_scatter_ha_per_atom,
+            self.energy_bound_ha_per_atom,
+            self.pressure_change_gpa,
+            self.pressure_resolution_gpa,
+            self.pressure_scatter_gpa,
+            self.pressure_bound_gpa,
+        ];
+        terms.iter().all(|t| t.is_finite() && *t >= 0.0)
+            && self.passes
+            && self.within()
+            && self.energy_bound_ha_per_atom == SHARE * DELTA_HA_PER_ATOM
     }
 }
 
@@ -94,7 +108,7 @@ pub(crate) fn judged(atoms: usize, energy_ha: Gap, pressure_gpa: Gap, budget_gpa
     row
 }
 
-fn exit_row(at: &Exit, (e_ref, shift): (f64, f64), atoms: usize) -> Judged {
+fn exit_row(at: &ExitReading, (e_ref, shift): (f64, f64), atoms: usize) -> Judged {
     let reference = at.reference;
     judged(
         atoms,
@@ -335,6 +349,13 @@ pub(crate) fn time(
         }
         let checked = match checked.map_err(|f| lost(b, f)) {
             Ok(pair) => Ok(pair),
+            Err(Ok(loss)) if b.exit_checked() => {
+                fatal = Some(Failure::Harness(format!(
+                    "{}: no exit check at the frozen stop: E_ref lost: {loss}; {RECALIBRATE}",
+                    b.at()
+                )));
+                break;
+            }
             Err(Ok(loss)) => Err(loss),
             Err(Err(f)) => {
                 fatal = Some(f);
@@ -352,12 +373,15 @@ pub(crate) fn time(
         }
         references.insert(key, checked);
     }
-    let reached = |b: &Block, run: &Run| {
-        let e_ref = (references.get(&key(b)))
+    let e_ref = |b: &Block| -> Result<(f64, f64), Failure> {
+        let &(e_ref, shift, _) = (references.get(&key(b)))
             .ok_or_else(|| Failure::Engine(format!("{}: no E_ref", b.at())))?
             .as_ref()
             .map_err(|e| Failure::Engine(e.clone()))?;
-        let met = settled(&run.steps, e_ref.0, delta_ha(b.atoms));
+        Ok((e_ref, shift))
+    };
+    let reached = |b: &Block, run: &Run| {
+        let met = settled(&run.steps, e_ref(b)?.0, delta_ha(b.atoms));
         met.map(|(_, t)| t).ok_or_else(|| {
             Failure::Engine(format!(
                 "{}: the run never held |E − E_ref| < δ to its end",
@@ -365,8 +389,38 @@ pub(crate) fn time(
             ))
         })
     };
-    let judged = |b: &Block| -> Result<Result<(f64, Run), String>, Failure> {
-        let attempt = run(b, timed_stop(b)?, Pass::Timed).and_then(|r| match reached(b, &r) {
+    let exits: RefCell<Vec<Vec<Judged>>> =
+        RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
+    let exit_holds = |i: usize, exit: ExitCheck, run: &Run| -> Result<(), Failure> {
+        let b = &blocks[i];
+        let unmade = |e: String| {
+            Failure::Harness(format!(
+                "{}: no exit check at the frozen stop: {e}; {RECALIBRATE}",
+                b.at()
+            ))
+        };
+        let reference = e_ref(b)?;
+        let row = exit_row(&exit(b, run).map_err(unmade)?, reference, b.atoms);
+        let missed = format!(
+            "frozen stop for {} misses on {} at {} threads: {RECALIBRATE}; exit check {row:?}",
+            b.code(),
+            b.input,
+            b.threads.unwrap_or(NonZeroUsize::MIN)
+        );
+        let passes = row.passes;
+        exits.borrow_mut()[i].push(row);
+        match passes {
+            true => Ok(()),
+            false => Err(Failure::Harness(missed)),
+        }
+    };
+    let timed_run = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
+        let b = &blocks[i];
+        let ran = run(b, timed_stop(b)?, Pass::Timed);
+        if let (Some(exit), Ok(r)) = (exit, &ran) {
+            exit_holds(i, exit, r)?;
+        }
+        let attempt = ran.and_then(|r| match reached(b, &r) {
             Ok(t) => Ok((t, r)),
             Err(f) => {
                 let bytes = peak_bytes([r.peak_rss_bytes, r.peak_pss_bytes]);
@@ -374,11 +428,11 @@ pub(crate) fn time(
                 Err(f)
             }
         });
-        let judged = match attempt {
+        let timed = match attempt {
             Ok(pair) => Ok(pair),
             Err(f) => Err(lost(b, f)?),
         };
-        match &judged {
+        match &timed {
             Ok((t, r)) => println!(
                 "speed: {}: T(δ) {t} s, wall {} s, {} steps",
                 b.at(),
@@ -387,52 +441,22 @@ pub(crate) fn time(
             ),
             Err(loss) => println!("speed: {}: lost: {loss}", b.at()),
         }
-        Ok(judged)
+        Ok(timed)
     };
     let load: RefCell<Vec<Vec<Reading>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
     let during: RefCell<Vec<Vec<During>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
-    let judged = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
+    let gated = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
         let Some(gate) = gate else {
-            return judged(&blocks[i]);
+            return timed_run(i);
         };
         let at = blocks[i].at();
         let (reading, start) = gate.before(&at, speed)?;
         load.borrow_mut()[i].push(reading);
-        let out = judged(&blocks[i]);
+        let out = timed_run(i);
         during.borrow_mut()[i].push(gate.after(&at, speed, start)?);
         out
-    };
-    let exits: RefCell<Vec<Vec<Judged>>> =
-        RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
-    let judged = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
-        let out = judged(i)?;
-        let (Some(exit), Ok((_, run))) = (exit, &out) else {
-            return Ok(out);
-        };
-        let b = &blocks[i];
-        let reference = references.get(&key(b)).and_then(|r| r.as_ref().ok());
-        let row = (reference.ok_or("no E_ref".to_owned()))
-            .and_then(|&(e_ref, shift, _)| Ok(exit_row(&exit(b, run)?, (e_ref, shift), b.atoms)))
-            .map_err(|e| {
-                Failure::Harness(format!(
-                    "{}: no exit check at the frozen stop: {e}; recalibrate",
-                    b.at()
-                ))
-            })?;
-        let passes = row.passes;
-        let missed = format!(
-            "frozen stop for {} misses on {} at {} threads: recalibrate; exit check {row:?}",
-            b.code(),
-            b.input,
-            b.threads.unwrap_or(NonZeroUsize::MIN)
-        );
-        exits.borrow_mut()[i].push(row);
-        match passes {
-            true => Ok(out),
-            false => Err(Failure::Harness(missed)),
-        }
     };
     let mut warmups = vec![Value::Null; blocks.len()];
     for i in shuffled(seed, 0, blocks.len())
@@ -444,7 +468,7 @@ pub(crate) fn time(
             warmups[i] = json!({ "refused": why });
             continue;
         }
-        warmups[i] = match judged(i) {
+        warmups[i] = match gated(i) {
             Err(f) => {
                 fatal = Some(f);
                 break;
@@ -486,7 +510,7 @@ pub(crate) fn time(
         }
         for k in shuffled(seed, round, due.len()) {
             let (b, i) = (&blocks[due[k]], due[k]);
-            match judged(i) {
+            match gated(i) {
                 Err(f) => {
                     fatal = Some(f);
                     break 'rounds;
@@ -618,6 +642,70 @@ pub(crate) fn abinit_block<'a>(
     (records.into_iter()).find(|r| r.code == Code::Rival(Rival::Abinit) && r.input == input)
 }
 
+pub(crate) fn one_stop_source(blocks: &[BlockRecord]) -> Result<(), String> {
+    let (frozen, other): (Vec<&BlockRecord>, Vec<&BlockRecord>) =
+        (blocks.iter()).partition(|b| b.timed_stop_source.as_deref() == Some(TUNED_STOP));
+    match (frozen.first(), other.first()) {
+        (Some(f), Some(o)) => Err(format!(
+            "holds a TUNED.toml timed stop for {} {} at {} threads but not for {} {} at {} threads; every block holds one, or none does",
+            f.code, f.input, f.threads, o.code, o.input, o.threads
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn exits_hold(root: &std::path::Path, block: &BlockRecord, at: &str) -> Result<(), String> {
+    let warm = usize::from(block.warmup["t_delta_s"].as_f64().is_some());
+    let runs = block.t_delta_s.len() + warm;
+    if block.exit_checks.len() != runs {
+        return Err(format!(
+            "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
+            block.exit_checks.len()
+        ));
+    }
+    if block.exit_checks.is_empty() {
+        return Ok(());
+    }
+    let budget =
+        super::reference::pressure_budget(super::rival::settings(root)?.target.pressure_gpa);
+    let energy_scatter = block
+        .e_ref_shift_ha
+        .map(|shift| shift.abs() / block.atoms as f64);
+    let pressure_scatter = match block.code {
+        Code::Orbitar => None,
+        Code::Rival(_) => Some(
+            (block.pressure_reference.as_ref()).map(|pair| pair.pressure_reference().scatter_gpa),
+        ),
+    };
+    for row in &block.exit_checks {
+        if !row.proven() {
+            return Err(format!(
+                "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
+            ));
+        }
+        if row.pressure_bound_gpa != budget {
+            return Err(format!(
+                "holds for {at} an exit check on a {:e} GPa pressure bound, but {}'s pressure budget is {budget:e} GPa",
+                row.pressure_bound_gpa,
+                super::rival::SETTINGS
+            ));
+        }
+        if energy_scatter != Some(row.energy_scatter_ha_per_atom) {
+            return Err(format!(
+                "holds for {at} an exit check whose E_ref scatter {:e} Ha per atom is not its block's E_ref shift per atom",
+                row.energy_scatter_ha_per_atom
+            ));
+        }
+        if pressure_scatter.is_some_and(|pair| pair != Some(row.pressure_scatter_gpa)) {
+            return Err(format!(
+                "holds for {at} an exit check whose pressure scatter {:e} GPa is not its block's pressure pair change",
+                row.pressure_scatter_gpa
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn samples_hold(root: &std::path::Path, block: &BlockRecord) -> Result<(), String> {
     let at = format!(
         "{} {} at {} threads",
@@ -635,31 +723,7 @@ pub(crate) fn samples_hold(root: &std::path::Path, block: &BlockRecord) -> Resul
                     own.name()
                 ));
             }
-            let warm = usize::from(block.warmup["t_delta_s"].as_f64().is_some());
-            let runs = block.t_delta_s.len() + warm;
-            if block.exit_checks.len() != runs {
-                return Err(format!(
-                    "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
-                    block.exit_checks.len()
-                ));
-            }
-            if !block.exit_checks.is_empty() {
-                let target = super::rival::settings(root)?.target.pressure_gpa;
-                let budget = super::reference::pressure_budget(target);
-                let off = |row: &&Judged| (row.pressure_bound_gpa - budget).abs() > 1e-12 * budget;
-                if let Some(row) = block.exit_checks.iter().find(off) {
-                    return Err(format!(
-                        "holds for {at} an exit check on a {:e} GPa pressure bound, but {}'s pressure budget is {budget:e} GPa",
-                        row.pressure_bound_gpa,
-                        super::rival::SETTINGS
-                    ));
-                }
-            }
-            if let Some(row) = block.exit_checks.iter().find(|row| !row.proven()) {
-                return Err(format!(
-                    "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
-                ));
-            }
+            exits_hold(root, block, &at)?;
         }
         (Some(TUNED_STOP), criterion) => {
             return Err(format!(

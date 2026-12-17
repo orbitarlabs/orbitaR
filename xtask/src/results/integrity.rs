@@ -33,6 +33,7 @@ fn checked(root: &Path, record: &Value) -> Result<(), String> {
     for b in &blocks {
         speed::samples_hold(root, b)?;
     }
+    speed::one_stop_source(&blocks)?;
     if let Some(b) = (blocks.iter()).find(|b| b.refused.is_some() && record["outcome"] == "pass") {
         return Err(format!("passes with a refused block for {}", at(b)));
     }

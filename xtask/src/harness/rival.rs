@@ -415,52 +415,41 @@ impl Tuned {
 
     pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
         let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
-        let held: Vec<(&str, Option<f64>)> =
-            std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
-                .chain(
-                    codes
-                        .iter()
-                        .map(|&c| (c.adapter().name(), stop(&self.of(c).timed_stop))),
-                )
-                .collect();
-        let frozen: Vec<&str> = held
-            .iter()
-            .filter(|(_, s)| s.is_some())
-            .map(|(n, _)| *n)
+        let orbitar = stop(&self.orbitar.timed_stop);
+        let rivals: Vec<(Rival, Option<f64>)> = (codes.iter())
+            .map(|&c| (c, stop(&self.of(c).timed_stop)))
             .collect();
+        let all: Option<BTreeMap<Rival, f64>> =
+            (rivals.iter()).map(|&(c, s)| s.map(|s| (c, s))).collect();
+        if let (Some(orbitar), Some(rivals)) = (orbitar, all) {
+            return Ok(Some(Stops { orbitar, rivals }));
+        }
+        let held = std::iter::once(("orbitar", orbitar.is_some()))
+            .chain((rivals.iter()).map(|(c, s)| (c.adapter().name(), s.is_some())));
+        let (frozen, missing): (Vec<_>, Vec<_>) = held.partition(|(_, held)| *held);
         if frozen.is_empty() {
             return Ok(None);
         }
-        if frozen.len() < held.len() {
-            let missing: Vec<&str> = held
-                .iter()
-                .filter(|(_, s)| s.is_none())
-                .map(|(n, _)| *n)
-                .collect();
-            return Err(format!(
-                "{TUNED} freezes a timed stop for {} but not for {}: orbitaR and every timed rival hold one from \
-                 one rule, or none does",
-                frozen.join(", "),
-                missing.join(", ")
-            ));
-        }
-        let at = |name: &str| held.iter().find(|(n, _)| *n == name).and_then(|(_, s)| *s);
-        let orbitar =
-            at("orbitar").ok_or_else(|| format!("{TUNED} holds no orbitaR timed stop"))?;
-        let rivals = (codes.iter())
-            .map(|&c| {
-                at(c.adapter().name())
-                    .map(|s| (c, s))
-                    .ok_or_else(|| format!("{TUNED} holds no {} timed stop", c.adapter().name()))
-            })
-            .collect::<Result<_, String>>()?;
-        Ok(Some(Stops { orbitar, rivals }))
+        let names =
+            |v: Vec<(&str, bool)>| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(", ");
+        Err(format!(
+            "{TUNED} freezes a timed stop for {} but not for {}: orbitaR and every timed rival hold one from \
+             one rule, or none does",
+            names(frozen),
+            names(missing)
+        ))
     }
 }
 
 pub(crate) struct Stops {
     pub(crate) orbitar: f64,
-    pub(crate) rivals: BTreeMap<Rival, f64>,
+    rivals: BTreeMap<Rival, f64>,
+}
+
+impl Stops {
+    pub(crate) fn of(&self, code: Rival) -> f64 {
+        self.rivals[&code]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
