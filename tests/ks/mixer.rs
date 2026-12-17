@@ -1,4 +1,4 @@
-use orbitar::ks::{Mixer, Weight};
+use orbitar::ks::{Mixer, MixingFailure, Weight};
 
 #[test]
 fn a_density_norm_equal_to_its_minimum_does_not_evaluate_hartree_powers() {
@@ -91,7 +91,7 @@ fn pulay_reaches_the_fixed_point_of_an_affine_map_once_its_steps_span_the_space(
     let mut errors = Vec::new();
     for _ in 0..7 {
         let out = map.apply(&x);
-        x = mixer.next(&x, &out);
+        x = mixer.next(&x, &out).unwrap();
         errors.push(largest_difference(&x, &map.fixed));
     }
     assert!(errors[6] < 1e-12, "{errors:?}");
@@ -110,7 +110,7 @@ fn the_first_step_is_damped_linear_mixing() {
             metric: 0.0,
         },
     ]);
-    assert_eq!(mixer.next(&[1.0, 2.0], &[3.0, 6.0]), [2.0, 3.0]);
+    assert_eq!(mixer.next(&[1.0, 2.0], &[3.0, 6.0]).unwrap(), [2.0, 3.0]);
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn mixing_keeps_a_linear_constraint_that_every_step_meets() {
             .collect();
         let shift = (1.0 - y.iter().sum::<f64>()) / 6.0;
         let out: Vec<f64> = y.iter().map(|v| v + shift).collect();
-        x = mixer.next(&x, &out);
+        x = mixer.next(&x, &out).unwrap();
         assert!((x.iter().sum::<f64>() - 1.0).abs() < 1e-14);
     }
 }
@@ -148,7 +148,7 @@ fn the_history_holds_the_newest_eight_steps() {
         let mut mixer = Mixer::damped(&plain(12));
         steps[from..to]
             .iter()
-            .map(|(x, out)| mixer.next(x, out))
+            .map(|(x, out)| mixer.next(x, out).unwrap())
             .last()
             .unwrap()
     };
@@ -164,8 +164,8 @@ fn components_outside_the_metric_do_not_steer_the_coefficients() {
     let outputs = [[2.0, 1.0], [0.6, 0.9], [0.9, 0.1]];
     let (mut p, mut q) = (Vec::new(), Vec::new());
     for (x, out) in inputs.iter().zip(&outputs) {
-        p = first.next(x, out);
-        q = second.next(x, &[out[0], out[1] + 7.0]);
+        p = first.next(x, out).unwrap();
+        q = second.next(x, &[out[0], out[1] + 7.0]).unwrap();
     }
     assert!((p[0] - q[0]).abs() < 1e-15);
     assert!((p[1] - q[1]).abs() > 1.0);
@@ -174,8 +174,8 @@ fn components_outside_the_metric_do_not_steer_the_coefficients() {
 #[test]
 fn a_zero_residual_in_the_metric_falls_back_to_the_newest_step() {
     let mut mixer = Mixer::damped(&[plain(1)[0], Weight::onsite()]);
-    mixer.next(&[1.0, 0.0], &[1.0, 1.0]);
-    let x = mixer.next(&[1.0, 1.0], &[1.0, 2.0]);
+    mixer.next(&[1.0, 0.0], &[1.0, 1.0]).unwrap();
+    let x = mixer.next(&[1.0, 1.0], &[1.0, 2.0]).unwrap();
     assert!(x.iter().all(|v| v.is_finite()));
     assert!((x[1] - 1.7).abs() < 1e-15);
 }
@@ -189,7 +189,11 @@ fn a_step_that_repeats_an_older_one_to_rounding_adds_nothing_at_any_scale() {
     let run = |steps: &[([f64; 2], [f64; 2])]| {
         let mut mixer = Mixer::damped(&plain(2));
         (steps.iter())
-            .map(|(x, out)| mixer.next(&x.map(|v| v * scale), &out.map(|v| v * scale)))
+            .map(|(x, out)| {
+                mixer
+                    .next(&x.map(|v| v * scale), &out.map(|v| v * scale))
+                    .unwrap()
+            })
             .last()
             .unwrap()
     };
@@ -243,7 +247,7 @@ fn mixed_on_a_diagonal_map(stiffness: &[f64], inputs: &[&[f64]]) -> Vec<f64> {
     (inputs.iter())
         .map(|x| {
             let out: Vec<f64> = (x.iter().zip(stiffness)).map(|(x, e)| x - e * x).collect();
-            mixer.next(x, &out)
+            mixer.next(x, &out).unwrap()
         })
         .last()
         .unwrap()
@@ -272,7 +276,7 @@ fn the_bound_does_not_depend_on_the_scale_of_the_metric() {
     let mut x = Vec::new();
     for input in [[1.0, 1.0], [3.0, 1.0]] {
         let out = [input[0] - 10.0 * input[0], 0.0];
-        x = mixer.next(&input, &out);
+        x = mixer.next(&input, &out).unwrap();
     }
     assert!(largest_difference(&x, &[0.0, 0.9]) < 1e-14, "{x:?}");
 }
@@ -338,7 +342,28 @@ fn a_component_outside_the_metric_does_not_stall_a_step() {
         let out: Vec<f64> = (input.iter().zip(&stiffness))
             .map(|(x, e)| x - e * x)
             .collect();
-        x = mixer.next(&input, &out);
+        x = mixer.next(&input, &out).unwrap();
     }
     assert!(largest_difference(&x, &[0.0, 0.5, 30.0]) < 1e-12, "{x:?}");
+}
+
+#[test]
+fn a_non_finite_step_is_refused_and_leaves_the_history_unchanged() {
+    let map = affine(6);
+    let (mut clean, mut refused) = (Mixer::damped(&plain(6)), Mixer::damped(&plain(6)));
+    let mut x = vec![0.0; 6];
+    for step in 0..4 {
+        let out = map.apply(&x);
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad_out = out.clone();
+            bad_out[step] = value;
+            assert_eq!(refused.next(&x, &bad_out), Err(MixingFailure::NonFinite));
+            let mut bad_x = x.clone();
+            bad_x[5 - step] = value;
+            assert_eq!(refused.next(&bad_x, &out), Err(MixingFailure::NonFinite));
+        }
+        let next = clean.next(&x, &out).unwrap();
+        assert_eq!(refused.next(&x, &out).unwrap(), next);
+        x = next;
+    }
 }

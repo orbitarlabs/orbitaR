@@ -50,6 +50,12 @@ impl Weight {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixingFailure {
+    NonFinite,
+    NoConvergence,
+}
+
 struct ResidualWeight {
     damping: f64,
     metric_sqrt: f64,
@@ -93,7 +99,7 @@ impl Mixer {
             && removed_and_retained_powers().is_some_and(|(removed, retained)| removed > retained)
     }
 
-    pub fn next(&mut self, input: &[f64], output: &[f64]) -> Vec<f64> {
+    pub fn next(&mut self, input: &[f64], output: &[f64]) -> Result<Vec<f64>, MixingFailure> {
         let n = self.weights.len();
         assert!(
             input.len() == n && output.len() == n,
@@ -105,8 +111,15 @@ impl Mixer {
         self.next_damped(input, damped_residual)
     }
 
-    pub(super) fn next_damped(&mut self, input: &[f64], damped_residual: Vec<f64>) -> Vec<f64> {
+    pub(super) fn next_damped(
+        &mut self,
+        input: &[f64],
+        damped_residual: Vec<f64>,
+    ) -> Result<Vec<f64>, MixingFailure> {
         let n = self.weights.len();
+        if !input.iter().chain(&damped_residual).all(|v| v.is_finite()) {
+            return Err(MixingFailure::NonFinite);
+        }
         if self.history.len() > OLDER_RESIDUAL_STEPS {
             self.history.pop_front();
         }
@@ -129,7 +142,7 @@ impl Mixer {
         let d = Mat::from_fn(n, k, |c, i| {
             self.weights[c].metric_sqrt * (self.history[i].damped_residual[c] - p[c])
         });
-        let pinv = pseudoinverse(d.as_ref());
+        let pinv = pseudoinverse(d.as_ref())?;
         let gamma = -(pinv * Col::from_fn(n, |c| self.weights[c].metric_sqrt * p[c]));
         let mut next = base.clone();
         for (step, g) in self.history.iter().zip(gamma.iter()) {
@@ -137,7 +150,7 @@ impl Mixer {
                 next[c] += g * (step.input[c] + step.damped_residual[c] - base[c]);
             }
         }
-        let cut = 1.0 - self.residual_step_factor();
+        let cut = 1.0 - self.residual_step_factor()?;
         for c in 0..n {
             let mixed: f64 = p[c]
                 + (self.history.iter().zip(gamma.iter()))
@@ -145,14 +158,17 @@ impl Mixer {
                     .sum::<f64>();
             next[c] -= cut * mixed;
         }
-        next
+        match next.iter().all(|v| v.is_finite()) {
+            true => Ok(next),
+            false => Err(MixingFailure::NonFinite),
+        }
     }
 
-    fn residual_step_factor(&self) -> f64 {
+    fn residual_step_factor(&self) -> Result<f64, MixingFailure> {
         if self.history.iter().any(|step| step.stalled) {
-            1.0 / self.largest_real_dielectric_eigenvalue().max(1.0)
+            Ok(1.0 / self.largest_real_dielectric_eigenvalue()?.max(1.0))
         } else {
-            1.0
+            Ok(1.0)
         }
     }
 
@@ -163,7 +179,7 @@ impl Mixer {
             .sqrt()
     }
 
-    fn largest_real_dielectric_eigenvalue(&self) -> f64 {
+    fn largest_real_dielectric_eigenvalue(&self) -> Result<f64, MixingFailure> {
         let n = self.weights.len();
         let k = self.history.len().saturating_sub(1);
         let MixingStep {
@@ -176,22 +192,23 @@ impl Mixer {
         let dp = Mat::from_fn(n, k, |c, i| {
             -w(c) * (self.history[i].damped_residual[c] - p[c])
         });
-        let model = pseudoinverse(dx.as_ref()) * dp;
+        let model = pseudoinverse(dx.as_ref())? * dp;
         let values = model
             .eigenvalues()
-            .expect("the eigenvalues of a small finite matrix converge");
-        values
+            .map_err(|_| MixingFailure::NoConvergence)?;
+        Ok(values
             .iter()
             .map(|z| z.re)
-            .fold(f64::NEG_INFINITY, f64::max)
+            .fold(f64::NEG_INFINITY, f64::max))
     }
 }
 
-fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Mat<f64> {
+fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Result<Mat<f64>, MixingFailure> {
+    if !a.is_all_finite() {
+        return Err(MixingFailure::NonFinite);
+    }
     let (n, k) = (a.nrows(), a.ncols());
-    let factors = a
-        .thin_svd()
-        .expect("a thin SVD of finite numbers converges");
+    let factors = a.thin_svd().map_err(|_| MixingFailure::NoConvergence)?;
     let mut pinv = Mat::zeros(k, n);
     let mut buffer = MemBuffer::new(svd::pseudoinverse_from_svd_scratch::<f64>(n, k, Par::Seq));
     svd::pseudoinverse_from_svd_with_tolerance(
@@ -204,7 +221,7 @@ fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Mat<f64> {
         Par::Seq,
         MemStack::new(&mut buffer),
     );
-    pinv
+    Ok(pinv)
 }
 
 impl Mixer {

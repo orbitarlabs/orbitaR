@@ -162,6 +162,30 @@ impl<T: Scalar> Applied<T> {
 
 const OPEN_RESIDUAL_FACTOR: f64 = 5.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonFinite {
+    Guess,
+    H,
+    S,
+}
+
+impl std::fmt::Display for NonFinite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Guess => "start vector",
+            Self::H => "H x image",
+            Self::S => "S x image",
+        })
+    }
+}
+
+fn finite<T: Scalar>(block: MatRef<'_, T>, cause: NonFinite) -> Result<(), NonFinite> {
+    match block.is_all_finite() {
+        true => Ok(()),
+        false => Err(cause),
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BandStop {
     pub converged: usize,
@@ -185,7 +209,7 @@ pub fn lowest<T: Scalar>(
     stop: BandStop,
     max_iterations: usize,
     work: &mut Workspace<T>,
-) -> Result<Eigenpairs<T>, Eigenpairs<T>> {
+) -> Result<Result<Eigenpairs<T>, Eigenpairs<T>>, NonFinite> {
     let BandStop {
         converged,
         open: open_bands,
@@ -208,6 +232,14 @@ pub fn lowest<T: Scalar>(
     }
     for block in work.ritz.iter_mut().chain([&mut work.p]) {
         block.resize_with(n, m, |_, _| zero::<T>());
+    }
+    match &guess {
+        Guess::Vectors(x) => finite(x.as_ref(), NonFinite::Guess)?,
+        Guess::Images(Applied { x, hx, sx }) => {
+            for block in [x, hx, sx] {
+                finite(block.as_ref(), NonFinite::Guess)?;
+            }
+        }
     }
     let Workspace { y, ritz, p, tally } = work;
     let [y0, y1, y2] = y;
@@ -233,6 +265,7 @@ pub fn lowest<T: Scalar>(
             ortho(&mut x)
         });
         let sx = (pencil.s)(x.as_ref());
+        finite(sx.as_ref(), NonFinite::S)?;
         timed(clock(tally, |w| &mut w.orthonormalization), || {
             s_normalize(
                 x.as_ref(),
@@ -242,7 +275,9 @@ pub fn lowest<T: Scalar>(
             )
         });
         drop((x, sx));
-        copy(y1.subcols_mut(0, m), (pencil.h)(y0.subcols(0, m)).as_ref());
+        let hx = (pencil.h)(y0.subcols(0, m));
+        finite(hx.as_ref(), NonFinite::H)?;
+        copy(y1.subcols_mut(0, m), hx.as_ref());
     }
     let mut values: Vec<f64> = (0..m).map(|j| quotient(y, j)).collect();
     let mut residuals = vec![f64::INFINITY; m];
@@ -341,7 +376,7 @@ pub fn lowest<T: Scalar>(
             }
             let open = open_residuals(&residuals[..converged], tolerance).count();
             let pairs = sorted(values, y[0].subcols(0, m), residuals, open);
-            return if settled { Ok(pairs) } else { Err(pairs) };
+            return Ok(if settled { Ok(pairs) } else { Err(pairs) });
         }
         timed(clock(tally, |w| &mut w.residual_preconditioner), || {
             precondition(
@@ -360,6 +395,7 @@ pub fn lowest<T: Scalar>(
             ortho_against(r, y[0].subcols(0, z), y[2].subcols(0, z))
         });
         let sr = (pencil.s)(r.as_ref());
+        finite(sr.as_ref(), NonFinite::S)?;
         if searched {
             for block in y.iter_mut() {
                 let (from, to) = block.subcols_mut(m, 2 * next).split_at_col_mut(next);
@@ -376,10 +412,9 @@ pub fn lowest<T: Scalar>(
             )
         });
         drop((r, sr));
-        copy(
-            y1.subcols_mut(m, next),
-            (pencil.h)(y0.subcols(m, next)).as_ref(),
-        );
+        let hr = (pencil.h)(y0.subcols(m, next));
+        finite(hr.as_ref(), NonFinite::H)?;
+        copy(y1.subcols_mut(m, next), hr.as_ref());
         parts = if searched { 3 } else { 2 };
         iteration += 1;
     }
@@ -513,7 +548,9 @@ fn ortho<T: Scalar>(x: &mut Mat<T>) -> f64 {
             return growth;
         }
     }
-    let svd = x.thin_svd().expect("a thin SVD converges");
+    let svd = x
+        .thin_svd()
+        .expect("a thin SVD of a finite block converges");
     *x = svd.U() * svd.V().adjoint();
     f64::INFINITY
 }

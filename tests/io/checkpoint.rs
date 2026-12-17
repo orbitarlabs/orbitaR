@@ -214,6 +214,24 @@ fn a_checkpoint_accepts_the_last_reportable_band_and_refuses_counts_outside_the_
     }
 }
 
+fn word(bytes: &[u8], at: usize) -> usize {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+}
+
+fn offsets(save: &[u8]) -> (usize, usize) {
+    let start = HEADER.len() + 32;
+    let fallback_offset = match save[start + 40] {
+        0 | 2 => 41,
+        1 => 49,
+        tag => panic!("unknown LDOS mode {tag}"),
+    };
+    let fallbacks = word(save, start + fallback_offset);
+    (
+        fallback_offset,
+        fallback_offset + 8 + 8 * fallbacks + 24 + 2,
+    )
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "damage the file between independent public API runs"
@@ -228,16 +246,9 @@ fn a_damaged_snapshot_and_an_invalid_sealed_shape_start_fresh() {
     let put = |bytes: &mut [u8], at: usize, n: u64| {
         bytes[start + at..start + at + 8].copy_from_slice(&n.to_le_bytes())
     };
-    let get = |at: usize| {
-        u64::from_le_bytes(valid[start + at..start + at + 8].try_into().unwrap()) as usize
-    };
-    let fallback_offset = match valid[start + 40] {
-        0 | 2 => 41,
-        1 => 49,
-        tag => panic!("unknown LDOS mode {tag}"),
-    };
+    let get = |at: usize| word(&valid, start + at);
+    let (fallback_offset, vectors) = offsets(&valid);
     let fallbacks = get(fallback_offset);
-    let vectors = fallback_offset + 8 + 8 * fallbacks + 24 + 2;
     assert_eq!(get(vectors), 1);
     assert_eq!(get(vectors + 8), 1);
     let rows = get(vectors + 17);
@@ -383,5 +394,74 @@ fn an_unrepresentable_next_step_or_seed_leaves_the_last_save_intact() {
         assert_eq!(steps, [if at == 0 { limit as usize } else { 3 }]);
         assert!(matches!(result, Err(Failure::Invalid(e)) if e.contains("integer exceeds")));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "write a non-finite value into an otherwise valid sealed save"
+)]
+#[test]
+fn a_non_finite_saved_vector_density_or_mixing_step_ends_the_run_with_its_cause() {
+    for solver in ["lobpcg", "dense"] {
+        let root = fixture(&format!("checkpoint-non-finite-{solver}"));
+        let bands = format!("[bands]\nsolver = \"{solver}\"\n");
+        let (result, steps) = execute(&root, &(settings(2, 0) + OUTPUTS + &bands));
+        assert!(matches!(result, Err(Failure::Unconverged(_))));
+        assert_eq!(steps, [1, 2]);
+        let path = root.join("ckpt/scf.save");
+        let valid = std::fs::read(&path).unwrap();
+        let start = HEADER.len() + 32;
+        let (_, vectors) = offsets(&valid);
+        let get = |at: usize| word(&valid, start + vectors + at);
+        let (rows, columns) = (get(17), get(25));
+        let width = if valid[start + vectors + 16] == 1 {
+            8
+        } else {
+            16
+        };
+        let first_vector_value = start + vectors + 33;
+        let first_density_value = first_vector_value + width * rows * columns + 16;
+        let last_mixing_value = valid.len() - 32 - 1 - 8;
+        let residual_count = |n: usize| last_mixing_value - 8 * n;
+        let components = (1..valid.len() / 16)
+            .find(|&n| word(&valid, residual_count(n)) == n)
+            .unwrap();
+        let last_mixing_input = residual_count(components) - 8;
+        let mut cases = vec![
+            (
+                first_density_value,
+                "the band solve met a non-finite H x image",
+            ),
+            (
+                last_mixing_value,
+                "the density mixing met a non-finite value",
+            ),
+            (
+                last_mixing_input,
+                "the density mixing met a non-finite value",
+            ),
+        ];
+        if solver == "lobpcg" {
+            cases.push((
+                first_vector_value,
+                "the band solve met a non-finite start vector",
+            ));
+        }
+        for (at, cause) in cases {
+            for value in [f64::NAN, f64::INFINITY] {
+                let mut bytes = valid.clone();
+                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+                reseal(&mut bytes);
+                std::fs::write(&path, bytes).unwrap();
+                let options = settings(100, 3600) + OUTPUTS + &bands;
+                let (result, _) = execute(&root, &options);
+                let Err(Failure::Unconverged(message)) = result else {
+                    panic!("{solver}, {cause}: {result:?}");
+                };
+                assert!(message.starts_with("scf: step 3: "), "{solver}: {message}");
+                assert!(message.contains(cause), "{solver}: {message}");
+            }
+        }
     }
 }
