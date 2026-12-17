@@ -5,7 +5,7 @@ use super::{
     GPA_PER_HA_BOHR3,
     engine::{Failure, Run},
     reuse::sha256,
-    rival::{Clocks, Job, Mode, Rival, Rivals},
+    rival::{Clocks, Job, Mode, Rival, RivalRun, Rivals},
     speed,
 };
 use serde::{Deserialize, Serialize};
@@ -288,6 +288,8 @@ pub(crate) struct Sample {
     stress_gpa: Tensor,
     resolution_gpa: Tensor,
     moments: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retried: Option<bool>,
     deck_sha256: String,
     output_sha256: String,
 }
@@ -359,8 +361,13 @@ impl Pair {
 
     pub(crate) fn uses_decks(&self, decks: &std::collections::BTreeMap<String, String>) -> bool {
         [&self.coarse, &self.tight].iter().all(|sample| {
-            stress_decks(sample.stop.value())
-                .iter()
+            let [plain, retry] = stress_decks(sample.stop.value());
+            let ran = match sample.retried {
+                Some(true) => vec![retry],
+                Some(false) => vec![plain],
+                None => vec![plain, retry],
+            };
+            ran.iter()
                 .any(|key| decks.get(key) == Some(&sample.deck_sha256))
         })
     }
@@ -520,7 +527,7 @@ impl Rivals {
         &self,
         job: &Job,
         stop: f64,
-        run: &Run,
+        run: &RivalRun,
         observable: Observable,
     ) -> Result<Measured, String> {
         let files = run.files.clone().ok_or("missing rival reference output")?;
@@ -544,7 +551,8 @@ impl Rivals {
                 stress_gpa,
                 resolution_gpa,
                 moments: job.code.adapter().moments(&run.stdout).unwrap_or_default(),
-                deck_sha256: files.deck_sha256.clone(),
+                retried: Some(run.retried),
+                deck_sha256: run.deck_sha256.clone(),
                 output_sha256: sha256(run.stdout.as_bytes()),
             })
         };

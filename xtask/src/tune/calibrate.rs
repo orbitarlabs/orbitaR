@@ -442,7 +442,9 @@ const STOP_RULE: &str = "the loosest decade from which every tighter decade pass
      reference scatter ≤ SHARE · δ, and |ΔP| plus both resolutions plus the reference's pressure scatter ≤ the \
      pressure budget, each against the code's pressure-reference run: the pressure-reference deck at the \
      reference_stop of RIVALS.toml, its scatter against that deck one decade looser (ABINIT tolvrs 1e-14 and 1e-13), \
-     or where RIVALS.toml names no reference_stop, the deepest decade run, its scatter against the second deepest";
+     or where RIVALS.toml names no reference_stop, the deepest decade run, its scatter against the second deepest; \
+     the pressure-reference deck may append ABINIT's capped retry, and each run records the deck that ran and whether \
+     it retried";
 
 pub(crate) struct Exit {
     pub(crate) energy_ha: f64,
@@ -451,6 +453,7 @@ pub(crate) struct Exit {
     pub(crate) pressure_resolution_gpa: f64,
     pub(crate) steps: usize,
     pub(crate) seconds: f64,
+    pub(crate) retried: bool,
     pub(crate) deck_sha256: String,
     pub(crate) output_sha256: String,
 }
@@ -515,6 +518,7 @@ pub(crate) fn stop_rows(
                     <= energy_bound_ha_per_atom
                     && pressure_change_gpa + pressure_resolution_gpa + pressure_scatter_gpa
                         <= budget_gpa,
+                retried: at.retried,
                 deck_sha256: at.deck_sha256.clone(),
                 output_sha256: at.output_sha256.clone(),
             }
@@ -668,6 +672,8 @@ fn reference_run(cell: &str, stop: f64, run: &Exit) -> ReferenceRun {
     ReferenceRun {
         cell: cell.to_owned(),
         stop,
+        retried: run.retried,
+        deck_sha256: run.deck_sha256.clone(),
         steps: run.steps,
         seconds: run.seconds,
         energy_ha: run.energy_ha,
@@ -684,7 +690,6 @@ fn rival_exit(
     (stop, mode): (f64, Mode),
 ) -> Result<Exit, String> {
     let job = rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?;
-    let deck = rivals.input_text(&job, &cell.jth_files, stop, mode)?;
     let run = (rivals.run(&job, &cell.jth_files, stop, mode, Clocks::Warning, TIMEOUT))
         .map_err(failed)?;
     let (energy_ha, energy_resolution_ha) =
@@ -698,7 +703,8 @@ fn rival_exit(
         pressure_resolution_gpa,
         steps: run.steps.len(),
         seconds: run.seconds,
-        deck_sha256: sha256(deck.as_bytes()),
+        retried: run.retried,
+        deck_sha256: run.deck_sha256.clone(),
         output_sha256: sha256(run.stdout.as_bytes()),
     })
 }
@@ -731,6 +737,7 @@ fn orbitar_exit(
         pressure_resolution_gpa: 0.0,
         steps: read("scf_steps")? as usize,
         seconds: run.seconds,
+        retried: false,
         deck_sha256: sha256(input.as_bytes()),
         output_sha256: sha256(run.stdout.as_bytes()),
     })

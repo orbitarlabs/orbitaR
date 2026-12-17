@@ -1318,6 +1318,25 @@ fn abinit_times_its_plain_deck_to_its_floor_against_a_reference_that_may_retry()
         .map(|r| r["stop"].as_float().unwrap())
         .collect();
     assert_eq!(references, [1e-13, 1e-14], "{abinit}");
+    let field = |runs: &toml::Value, key: &str| -> Vec<toml::Value> {
+        (runs.as_array().unwrap().iter())
+            .map(|r| r[key].clone())
+            .collect()
+    };
+    let retried = field(&abinit["references"], "retried");
+    assert_eq!(retried, [true.into(), true.into()], "{abinit}");
+    assert!(
+        field(&abinit["rows"], "retried")
+            .iter()
+            .all(|r| r.as_bool() == Some(false)),
+        "{abinit}"
+    );
+    let decks = [&abinit["rows"], &abinit["references"]]
+        .map(|runs| field(runs, "deck_sha256"))
+        .concat();
+    let distinct: std::collections::BTreeSet<&str> =
+        decks.iter().map(|d| d.as_str().unwrap()).collect();
+    assert_eq!(distinct.len(), 9, "{abinit}");
 }
 
 #[test]

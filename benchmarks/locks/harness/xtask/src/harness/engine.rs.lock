@@ -1,3 +1,3 @@
-sha256 = "0be2a3197f2542060c809296b9da2de8d5ff79ca4eab8ab9b24fd94403fb783e"
-reviewer = "fable-review-87-6e66786"
-reason = "rebase onto d08f0fc (#83): branch diff unchanged; Pss walk every 5 s and at a new RSS-sum high at most every 250 ms"
+sha256 = "7f10dcc55d11bc590670e6d3f154c329b9b38ea4994811adb1b38adc473fe340"
+reviewer = "PENDING"
+reason = "Every rival run record carries the deck that produced its numbers and a retry flag: Rivals::run returns the hash of the deck that ran, the capped retry's when it ran, and whether it retried. Pressure-reference samples record retried; a recorded flag must match the reuse key's deck (stress_<stop> or stress_<stop>_retry), and a sample recorded before the flag matches either, as before. The stop job's rows and reference runs record the deck that ran and the flag, where its rows had hashed the plain deck and its reference runs held no deck. ColdDir no longer holds a deck hash. No committed record changes: the committed pressure records carry no flag and read as before."

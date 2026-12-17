@@ -414,6 +414,7 @@ fn an_immediate_pass_keeps_only_the_existing_certificate() {
     assert_ne!(pair["coarse"]["deck_sha256"], pair["tight"]["deck_sha256"]);
     for s in [&pair["coarse"], &pair["tight"]] {
         assert_eq!(s["steps"], 1);
+        assert_eq!(s["retried"], false);
         assert_eq!(s["energy_ha"], -2.0);
         assert_eq!(s["moments"], json!([]));
         assert_eq!(
@@ -424,7 +425,7 @@ fn an_immediate_pass_keeps_only_the_existing_certificate() {
         assert_eq!(
             keys(s),
             fields(
-                "tolvrs residual steps energy_ha stress_gpa resolution_gpa moments deck_sha256 output_sha256"
+                "tolvrs residual steps energy_ha stress_gpa resolution_gpa moments retried deck_sha256 output_sha256"
             )
         );
     }

@@ -1173,6 +1173,7 @@ impl Session {
                 rivals
                     .run(&job, b.datasets, stop, modes.0, modes.1, timeout)
                     .map_err(text)?
+                    .run
             }
             None => {
                 let mut table = compressed(&b.table, volume_scale)?;
@@ -1625,7 +1626,7 @@ impl Session {
                                     pairs.borrow_mut().insert(at, pair);
                                 }
                             }
-                            ran
+                            ran.run
                         }
                         _ => {
                             let input = if stress {

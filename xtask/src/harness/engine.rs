@@ -221,7 +221,6 @@ pub(crate) fn cold(
 }
 
 pub(crate) struct ColdDir {
-    pub(crate) deck_sha256: String,
     pub(crate) directory_error: Option<String>,
     pub(crate) relative: PathBuf,
     pub(crate) stdout_error: std::cell::RefCell<Option<String>>,
@@ -230,7 +229,7 @@ pub(crate) struct ColdDir {
 }
 
 impl ColdDir {
-    pub(crate) fn new(root: &Path, runs: &Path, deck_sha256: String) -> Result<Self, String> {
+    pub(crate) fn new(root: &Path, runs: &Path) -> Result<Self, String> {
         let parent = root.join(runs);
         let durable = fs::create_dir_all(&parent)
             .map_err(|e| format!("{}: {e}", parent.display()))
@@ -240,7 +239,6 @@ impl ColdDir {
             Err(reason) => (sandbox()?, Some(reason)),
         };
         Ok(Self {
-            deck_sha256,
             relative: runs.join(path.file_name().unwrap_or_default()),
             path,
             directory_error,
