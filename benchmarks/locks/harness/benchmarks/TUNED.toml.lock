@@ -1,3 +1,3 @@
-sha256 = "5f0dddf30bfa604b03e4877d576d8ff0eaa91e8cf9246dd06f6744d4dbf9afc3"
-reviewer = "claude-review-80-767c3ae"
-reason = "Certify the ABINIT and QE pressure references and record all 23 bounds in cases 11, 12 and public set W. Freeze QE Sr and Ti at 40 Ha under the existing tolerances, and preserve both calibrations and the public sto39_vo and sto5 timing and accuracy results."
+sha256 = "9700dd6f4e0500a5b37dd168660446b22886f130fcaabb16e4283a7f125985bc"
+reviewer = "fable-review-95-112d3b2"
+reason = "Record the timed-stop calibration of orbitaR, QE and ABINIT: the stop job's first run on main 4324437, rows written by the job, none edited by hand."
