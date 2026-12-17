@@ -600,11 +600,17 @@ pub(super) fn timed_stops(
                     .map(|&stop| run(stop, Mode::TimedStress))
                     .collect::<Result<Vec<Exit>, String>>()?;
                 let referenced = match reference_stop {
-                    Some(stop) => Some([run(stop * 10.0, Mode::Stress)?, run(stop, Mode::Stress)?]),
+                    Some(stop) => {
+                        let looser = stop * 10.0;
+                        Some([
+                            (looser, run(looser, Mode::Stress)?),
+                            (stop, run(stop, Mode::Stress)?),
+                        ])
+                    }
                     None => None,
                 };
                 let reference = match (&referenced, &exits[..]) {
-                    (Some([second, deepest]), _) | (None, [.., second, deepest]) => {
+                    (Some([(_, second), (_, deepest)]), _) | (None, [.., second, deepest]) => {
                         [second, deepest]
                     }
                     (None, _) => return Ok(()),
@@ -619,10 +625,8 @@ pub(super) fn timed_stops(
                     println!("rivals stop: {name}: {row:?}");
                     rows.push(row);
                 }
-                if let (Some(stop), Some(runs)) = (reference_stop, &referenced) {
-                    for (stop, run) in [stop * 10.0, stop].into_iter().zip(runs) {
-                        references.push(reference_run(&cell.path, stop, run));
-                    }
+                for (stop, run) in referenced.iter().flatten() {
+                    references.push(reference_run(&cell.path, *stop, run));
                 }
                 Ok(())
             })
