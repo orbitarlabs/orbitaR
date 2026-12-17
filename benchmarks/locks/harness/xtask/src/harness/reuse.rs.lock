@@ -1,3 +1,3 @@
 sha256 = "cbdffbb0e2c052b347f6f289cc4ae6b833569912bb7fab6b0ba08921112fcb24"
-reviewer = "PENDING"
+reviewer = "fable-review-96-c34db77"
 reason = "An exit-checked block measures its pressure pair at TUNED.toml's timed_stop.reference_stop and the decade looser, the calibration's own pair, for every code (orbitaR's reference and check runs, QE's and ABINIT's stress pair), still checked against the pressure budget; TUNED.toml is refused, and the exit check cannot be made, when a code's pair starts looser than its frozen stop. Blocks with no exit check keep the energy-derived start. Decade steps are decimal-exact, so a pair lands on the stops TUNED.toml writes. A pilot records every block's exit rows past a miss and fails naming every miss; a claim stays fatal at the first miss. No bound, budget or SHARE changes."
