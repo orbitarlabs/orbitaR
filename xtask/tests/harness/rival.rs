@@ -2805,3 +2805,20 @@ fn a_calibrated_claim_times_each_rival_on_its_own_criterion_at_its_frozen_stop_w
         "{qe:?}"
     );
 }
+
+#[test]
+fn orbitars_exit_pressure_scatter_is_its_check_runs_distance_from_its_reference_run() {
+    let body = "tol=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)\n\
+                p=$(awk -v t=\"$tol\" 'BEGIN {print 0.01 + (t < 1e-9 ? 0.001 : 0)}')\n\
+                sig=$(awk -v p=\"$p\" 'BEGIN {print -p / 29421.015697}')\nstep -2";
+    let (outcome, record) = calibrated("rival-exit-orbitar-scatter", ("", "", body));
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    for b in blocks(&record, "orbitar") {
+        for row in b["exit_checks"].as_array().unwrap() {
+            let scatter = row["pressure_scatter_gpa"].as_f64().unwrap();
+            assert!((scatter - 0.001).abs() < 1e-6, "{row}");
+            assert_eq!(row["passes"], true, "{row}");
+        }
+    }
+    assert!(lost(&record, "orbitar").is_empty(), "{record}");
+}
