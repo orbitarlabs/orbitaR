@@ -423,6 +423,11 @@ fn a_non_finite_saved_vector_density_or_mixing_step_ends_the_run_with_its_cause(
         let first_vector_value = start + vectors + 33;
         let first_density_value = first_vector_value + width * rows * columns + 16;
         let last_mixing_value = valid.len() - 32 - 1 - 8;
+        let residual_count = |n: usize| last_mixing_value - 8 * n;
+        let components = (1..valid.len() / 16)
+            .find(|&n| word(&valid, residual_count(n)) == n)
+            .unwrap();
+        let last_mixing_input = residual_count(components) - 8;
         let mut cases = vec![
             (
                 first_density_value,
@@ -430,6 +435,10 @@ fn a_non_finite_saved_vector_density_or_mixing_step_ends_the_run_with_its_cause(
             ),
             (
                 last_mixing_value,
+                "the density mixing met a non-finite value",
+            ),
+            (
+                last_mixing_input,
                 "the density mixing met a non-finite value",
             ),
         ];
