@@ -57,6 +57,10 @@ pub(crate) struct Setup {
     pub(crate) skip_cells: Vec<Skip>,
     #[serde(default)]
     pub(crate) stop_floor_ha: Option<f64>,
+    #[serde(default)]
+    pub(crate) timed_stop_floor: Option<f64>,
+    #[serde(default)]
+    pub(crate) reference_stop: Option<f64>,
     #[serde(default = "yes")]
     openmp: bool,
 }
@@ -207,15 +211,42 @@ impl Ours {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Criterion {
+    EnergyToleranceHa,
+    ConvThr,
+    Tolvrs,
+}
+
+impl Criterion {
+    pub(crate) fn timed(code: Option<Rival>) -> Criterion {
+        match code {
+            None => Self::EnergyToleranceHa,
+            Some(Rival::Qe) => Self::ConvThr,
+            Some(Rival::Abinit) => Self::Tolvrs,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::EnergyToleranceHa => "energy_tolerance_ha",
+            Self::ConvThr => "conv_thr",
+            Self::Tolvrs => "tolvrs",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TimedStop {
+    pub(crate) criterion: Criterion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) stop_ha: Option<f64>,
+    pub(crate) stop: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) refused: Option<String>,
     pub(crate) rule: String,
-    pub(crate) reference_stop_ha: f64,
+    pub(crate) reference_stop: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) engine_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,13 +255,27 @@ pub(crate) struct TimedStop {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) skipped: Vec<String>,
     pub(crate) rows: Vec<StopRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) references: Vec<ReferenceRun>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReferenceRun {
+    pub(crate) cell: String,
+    pub(crate) stop: f64,
+    pub(crate) steps: usize,
+    pub(crate) seconds: f64,
+    pub(crate) energy_ha: f64,
+    pub(crate) pressure_gpa: f64,
+    pub(crate) output_sha256: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StopRow {
     pub(crate) cell: String,
-    pub(crate) stop_ha: f64,
+    pub(crate) stop: f64,
     pub(crate) steps: usize,
     pub(crate) seconds: f64,
     pub(crate) energy_change_ha_per_atom: f64,
@@ -337,7 +382,7 @@ impl Tuned {
     }
 
     pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<(), String> {
-        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop_ha);
+        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
         let held: Vec<(&str, Option<f64>)> =
             std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
                 .chain(
@@ -378,7 +423,7 @@ impl Tuned {
 pub(crate) enum Mode {
     Energy,
     Stress,
-    EnergyStress,
+    TimedStress,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1082,6 +1127,22 @@ impl Rivals {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Tuned::default(),
             Err(e) => return Err(format!("{TUNED}: {e}")),
         };
+        let stops = std::iter::once((None, &tuned.orbitar.timed_stop)).chain(
+            Rival::all()
+                .iter()
+                .map(|&c| (Some(c), &tuned.of(c).timed_stop)),
+        );
+        for (code, stop) in stops {
+            let own = Criterion::timed(code);
+            if let Some(stop) = stop.as_ref().filter(|s| s.criterion != own) {
+                return Err(format!(
+                    "{TUNED}: [{}.timed_stop] holds a {} stop, but its timed criterion is {}",
+                    code.map_or("orbitar", |c| c.adapter().name()),
+                    stop.criterion.name(),
+                    own.name()
+                ));
+            }
+        }
         for &code in Rival::all() {
             let frozen = tuned.of(code);
             let scale = settings.target.volume_scale;

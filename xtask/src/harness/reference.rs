@@ -27,8 +27,8 @@ pub(crate) enum StopKind {
 impl Rival {
     pub(crate) fn stop_kind(self, mode: Mode) -> StopKind {
         match (self, mode) {
-            (Self::Abinit, Mode::Stress) => StopKind::Tolvrs,
-            (Self::Abinit, Mode::Energy | Mode::EnergyStress) => StopKind::Toldfe,
+            (Self::Abinit, Mode::Stress | Mode::TimedStress) => StopKind::Tolvrs,
+            (Self::Abinit, Mode::Energy) => StopKind::Toldfe,
             (Self::Qe, _) => StopKind::ConvThr,
         }
     }
