@@ -12,10 +12,10 @@ use super::{
 use crate::model::{KPoints, Solver, Spec, operations};
 use crate::paw::{Dataset, FormFactors, Projectors, Sampled, Species, Sphere, total_occupancies};
 use crate::pw::{
-    BandStop, Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool,
-    Ritz, Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense, exchange_correlation,
-    grid_points, hartree, kinetic_strain, lowest, per_point, pool_threads, random, ritz_start,
-    ritz_start_paired, timed,
+    BandStop, Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, NonFinite, Pairs,
+    Pencil, Pool, Ritz, Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense,
+    exchange_correlation, grid_points, hartree, kinetic_strain, lowest, per_point, pool_threads,
+    random, ritz_start, ritz_start_paired, timed,
 };
 use crate::xc::Variable;
 use std::collections::HashMap;
@@ -179,6 +179,8 @@ pub(super) enum Settled {
     Open,
     Unconverged,
 }
+
+type Lowest<T> = (Vec<f64>, Mat<T>, Settled, Option<Work>);
 
 pub(super) struct Bands {
     pub(super) values: Vec<f64>,
@@ -667,7 +669,7 @@ impl<'a> Crystal<'a> {
         field: &Field,
         starts: Vec<Vec<Start>>,
         stop: BandStop,
-    ) -> Vec<Vec<Bands>> {
+    ) -> Result<Vec<Vec<Bands>>, NonFinite> {
         let solve = |spin, point, start| self.solve(field, spin, point, start, stop);
         let Some(pool) = pool else {
             return (starts.into_iter().enumerate())
@@ -691,9 +693,10 @@ impl<'a> Crystal<'a> {
                 done.push((task, solve(spin, &self.points[k], guess)));
             }
         };
-        let results: Vec<Vec<(usize, Bands)>> =
+        let results: Vec<Vec<(usize, Result<Bands, NonFinite>)>> =
             pool.run(|| per_point(SOLVES_IN_FLIGHT, |_| in_flight()));
-        let mut solved: Vec<(usize, Bands)> = results.into_iter().flatten().collect();
+        let mut solved: Vec<(usize, Result<Bands, NonFinite>)> =
+            results.into_iter().flatten().collect();
         solved.sort_by_key(|&(task, _)| task);
         let mut solved = solved.into_iter().map(|(_, bands)| bands);
         (0..spins)
@@ -1112,7 +1115,7 @@ impl<'a> Crystal<'a> {
         pencil: &Pencil<T>,
         guess: Guess<T>,
         stop: BandStop,
-    ) -> (Vec<f64>, Mat<T>, Settled, Option<Work>) {
+    ) -> Result<Lowest<T>, NonFinite> {
         let lock_workspace_list = || {
             free_workspaces
                 .lock()
@@ -1126,13 +1129,14 @@ impl<'a> Crystal<'a> {
         let solved = lowest(pencil, guess, stop, ITERATIONS, &mut space);
         let work = space.take_work();
         lock_workspace_list().push(space);
+        let solved = solved?;
         let settled = match &solved {
             Ok(pairs) if pairs.open_bands() == 0 => Settled::Strict,
             Ok(_) => Settled::Open,
             Err(_) => Settled::Unconverged,
         };
         let (values, vectors) = solved.unwrap_or_else(|pairs| pairs).into_parts();
-        (values, vectors, settled, work)
+        Ok((values, vectors, settled, work))
     }
 
     fn solve(
@@ -1142,7 +1146,7 @@ impl<'a> Crystal<'a> {
         point: &Point,
         start: Start,
         stop: BandStop,
-    ) -> Bands {
+    ) -> Result<Bands, NonFinite> {
         let projectors = self.projectors(point);
         let atoms = (self.atoms.iter().zip(&projectors).zip(&field.d))
             .map(|((atom, projectors), d)| Nonlocal {
@@ -1174,13 +1178,13 @@ impl<'a> Crystal<'a> {
             .expect("S = 1 + Σ P q Pᴴ is positive definite");
             let dimension = NonZeroUsize::new(rows).expect("a k-point holds plane waves");
             let (counts, tasks) = meter.tally(&h, work, Some(Ritz::of(dimension)));
-            return Bands {
+            return Ok(Bands {
                 values: values[..m].to_vec(),
                 vectors: Vectors::Complex(vectors.subcols(0, m).to_owned()),
                 settled: Settled::Strict,
                 counts,
                 tasks,
-            };
+            });
         }
         let kinetic_ha = point.basis.kinetic_ha();
         let meter = Meter::switched(profiled);
@@ -1208,15 +1212,15 @@ impl<'a> Crystal<'a> {
                 }
             };
             let (values, vectors, settled, work) =
-                self.lowest(&self.paired_workspaces, &pencil, guess, stop);
+                self.lowest(&self.paired_workspaces, &pencil, guess, stop)?;
             let (counts, tasks) = meter.tally(&h, work, start);
-            return Bands {
+            return Ok(Bands {
                 values,
                 vectors: Vectors::Real(vectors),
                 settled,
                 counts,
                 tasks,
-            };
+            });
         }
         let (apply_h, apply_s) = (
             |x: MatRef<'_, c64>| meter.h(x.ncols(), || h.h(x)),
@@ -1239,15 +1243,16 @@ impl<'a> Crystal<'a> {
                 (guess, start)
             }
         };
-        let (values, vectors, settled, work) = self.lowest(&self.workspaces, &pencil, guess, stop);
+        let (values, vectors, settled, work) =
+            self.lowest(&self.workspaces, &pencil, guess, stop)?;
         let (counts, tasks) = meter.tally(&h, work, start);
-        Bands {
+        Ok(Bands {
             values,
             vectors: Vectors::Complex(vectors),
             settled,
             counts,
             tasks,
-        }
+        })
     }
 
     fn projectors(&self, point: &Point) -> Vec<Mat<c64>> {

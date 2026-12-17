@@ -1,7 +1,7 @@
 use super::{Parts, bits, entry};
 use orbitar::pw::{
-    Applied, BandStop, Eigenpairs, Guess, Mat, MatRef, Pencil, Workspace, c64, dense, lowest,
-    random,
+    Applied, BandStop, Eigenpairs, Guess, Mat, MatRef, NonFinite, Pencil, Workspace, c64, dense,
+    lowest, random,
 };
 
 fn stream(seed: u64) -> impl FnMut() -> f64 {
@@ -120,7 +120,8 @@ fn solve_open<T: Parts>(
         stop,
         max,
         work,
-    );
+    )
+    .expect("finite toy blocks");
     (result, applied.get())
 }
 
@@ -808,4 +809,84 @@ fn a_nan_tolerance_leaves_every_band_open() {
         let pairs = solved.expect_err("no residual lies below a NaN tolerance");
         assert_eq!(pairs.open_bands(), 9);
     }
+}
+
+#[test]
+fn a_non_finite_guess_or_image_ends_the_solve_with_its_cause() {
+    a_non_finite_guess_or_image_ends_the_solve_with_its_cause_in::<c64>();
+    a_non_finite_guess_or_image_ends_the_solve_with_its_cause_in::<f64>();
+}
+
+fn a_non_finite_guess_or_image_ends_the_solve_with_its_cause_in<T: Parts>() {
+    let t = toy::<T>(240, 1);
+    let guess = || random_block::<T>(240, 12, 2);
+    let poisoned = |mut x: Mat<T>, value: f64| {
+        x[(7, 0)] = entry::<T>(value, 0.0);
+        x
+    };
+    let solve_with = |guess: Guess<T>, image: Option<(NonFinite, usize)>, value: f64| {
+        let calls = std::cell::Cell::new([0, 0]);
+        let apply = |which: NonFinite, a: &Mat<T>, x: MatRef<'_, T>| {
+            let slot = usize::from(which == NonFinite::S);
+            let mut seen = calls.get();
+            let call = seen[slot];
+            seen[slot] += 1;
+            calls.set(seen);
+            match image {
+                Some((poison, from)) if poison == which && call >= from => poisoned(a * x, value),
+                _ => a * x,
+            }
+        };
+        let h = |x: MatRef<'_, T>| apply(NonFinite::H, &t.h, x);
+        let s = |x: MatRef<'_, T>| apply(NonFinite::S, &t.s, x);
+        let pencil = Pencil {
+            h: &h,
+            s: &s,
+            kinetic_ha: &t.kinetic,
+        };
+        lowest(
+            &pencil,
+            guess,
+            BandStop::strict(9, 1e-10),
+            20,
+            &mut Workspace::default(),
+        )
+    };
+    for value in [f64::NAN, f64::INFINITY] {
+        let vectors = || Guess::Vectors(guess());
+        let cases = [
+            (
+                Guess::Vectors(poisoned(guess(), value)),
+                None,
+                NonFinite::Guess,
+            ),
+            (
+                with_images(&t, poisoned(guess(), value)),
+                None,
+                NonFinite::Guess,
+            ),
+            (vectors(), Some((NonFinite::H, 0)), NonFinite::H),
+            (vectors(), Some((NonFinite::S, 0)), NonFinite::S),
+            (vectors(), Some((NonFinite::H, 1)), NonFinite::H),
+            (vectors(), Some((NonFinite::S, 1)), NonFinite::S),
+            (
+                with_images(&t, guess()),
+                Some((NonFinite::H, 0)),
+                NonFinite::H,
+            ),
+            (
+                with_images(&t, guess()),
+                Some((NonFinite::S, 0)),
+                NonFinite::S,
+            ),
+        ];
+        for (start, image, cause) in cases {
+            assert_eq!(
+                solve_with(start, image, value).err(),
+                Some(cause),
+                "{value} {image:?}"
+            );
+        }
+    }
+    assert!(solve_with(Guess::Vectors(guess()), None, 0.0).is_ok());
 }
