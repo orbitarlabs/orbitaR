@@ -170,7 +170,7 @@ impl Tier {
                 budget_s: Some(2_700),
                 repeats: 1,
                 timeout_s: 600,
-                one_case_at_a_time: false,
+                one_case_at_a_time: true,
                 speed: None,
             },
             Tier::Nightly => Policy {

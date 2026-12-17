@@ -1,3 +1,3 @@
-sha256 = "14e28aa16965d190ca9fe9cf076b74e266efd425751741f94c1be79c3eef2411"
-reviewer = "claude-review-77-0dc24db"
-reason = "Retain the evidence for refused rival references and record lower calibration rungs as unmeasured for scoring when their high-cutoff reference fails. This diagnostics change preserves scoring, budgets, tolerances and cutoffs."
+sha256 = "543d4f242b936635a71b40868a78cf69b0fc1493b663af146e953cf3d1ff11cd"
+reviewer = "PENDING"
+reason = "The pr budget sums each case's wall time, so parallel cases inflated it 2.9x on #96: 2817 s summed for 978 s of real time. The pr tier now runs one case at a time, so the 2700 s budget measures engine work."
