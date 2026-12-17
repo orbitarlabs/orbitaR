@@ -2949,7 +2949,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
                 b.atoms
             ));
         }
-        speed::samples_hold(b)?;
+        speed::samples_hold(root, b)?;
     }
     if let Some((code, input, p)) = wanted.iter().find(|k| !seen.contains(*k)) {
         return Err(format!(

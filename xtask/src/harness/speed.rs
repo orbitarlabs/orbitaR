@@ -618,7 +618,7 @@ pub(crate) fn abinit_block<'a>(
     (records.into_iter()).find(|r| r.code == Code::Rival(Rival::Abinit) && r.input == input)
 }
 
-pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
+pub(crate) fn samples_hold(root: &std::path::Path, block: &BlockRecord) -> Result<(), String> {
     let at = format!(
         "{} {} at {} threads",
         block.code, block.input, block.threads
@@ -642,6 +642,18 @@ pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
                     "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
                     block.exit_checks.len()
                 ));
+            }
+            if !block.exit_checks.is_empty() {
+                let target = super::rival::settings(root)?.target.pressure_gpa;
+                let budget = super::reference::pressure_budget(target);
+                let off = |row: &&Judged| (row.pressure_bound_gpa - budget).abs() > 1e-12 * budget;
+                if let Some(row) = block.exit_checks.iter().find(off) {
+                    return Err(format!(
+                        "holds for {at} an exit check on a {:e} GPa pressure bound, but {}'s pressure budget is {budget:e} GPa",
+                        row.pressure_bound_gpa,
+                        super::rival::SETTINGS
+                    ));
+                }
             }
             if let Some(row) = block.exit_checks.iter().find(|row| !row.proven()) {
                 return Err(format!(

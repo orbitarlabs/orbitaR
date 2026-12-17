@@ -1574,6 +1574,21 @@ fn a_frozen_stop_record_whose_exit_check_misses_or_contradicts_its_numbers_is_re
 }
 
 #[test]
+fn a_frozen_stop_record_whose_exit_check_loosens_the_pressure_budget_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-pressure-bound", |b| {
+        for row in b["exit_checks"].as_array_mut().unwrap() {
+            row["pressure_bound_gpa"] = json!(0.25);
+        }
+    });
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "an exit check on a 2.5e-1 GPa pressure bound, but benchmarks/RIVALS.toml's pressure budget is"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn an_input_stop_record_that_holds_exit_checks_is_refused() {
     let findings = frozen_stop_findings("claim-exit-input-stop", |b| {
         b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
