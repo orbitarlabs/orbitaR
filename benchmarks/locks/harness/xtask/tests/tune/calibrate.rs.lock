@@ -1,3 +1,3 @@
 sha256 = "7d227ff839852075f5f21a480cfc4df21c64486f5fa1050ab21171f8cca99680"
-reviewer = "PENDING"
+reviewer = "fable-review-93-f1aaada"
 reason = "Three kinds of rival run record carry the deck that produced their numbers and a retry flag: pressure-reference samples, the stop job's rows, and the stop job's reference runs. Rivals::run returns the hash of the deck that ran, the capped retry's when it ran, and whether it retried. A recorded flag must match the reuse key's deck (stress_<stop> when false, stress_<stop>_retry when true); a sample recorded before the flag matches either, as before. The stop job's rows had hashed the plain deck and its reference runs held no deck; tests pin each hash to the deck the fake rival received. ColdDir no longer holds a deck hash. No committed record changes: committed pressure samples carry no flag and read as before."
