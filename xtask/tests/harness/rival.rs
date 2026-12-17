@@ -3153,3 +3153,25 @@ fn a_live_claim_that_fails_on_an_orbitar_exit_miss_after_rival_warm_ups_collects
     );
     collects_as_fail(&outcome, &record, &findings, &results);
 }
+
+#[test]
+fn only_orbitars_exit_checked_blocks_record_a_reference_stop() {
+    let (outcome, record) = calibrated("rival-reference-stop-owner", ("", "", "step -2"));
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    for (code, expected) in [
+        ("orbitar", json!(1e-10)),
+        ("qe", Value::Null),
+        ("abinit", Value::Null),
+    ] {
+        for b in blocks(&record, code) {
+            assert_eq!(b["reference_stop"], expected, "{code}: {b}");
+        }
+    }
+    let root = rivals_tree("rival-reference-stop-input", INPUT, TUNED, PW, ABINIT);
+    let (_, record) = claim(&root, true);
+    let ours = blocks(&record, "orbitar");
+    assert!(!ours.is_empty(), "{record}");
+    for b in ours {
+        assert_eq!(b["reference_stop"], Value::Null, "an input stop: {b}");
+    }
+}

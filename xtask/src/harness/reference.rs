@@ -360,7 +360,7 @@ impl Pair {
     fn decade(&self, code: Rival) -> bool {
         self.policy == POLICY
             && self.budget_gpa.is_finite()
-            && self.tight.stop.value() > 0.0
+            && self.tight.stop.value().is_sign_positive()
             && speed::same_stop(
                 speed::tighter_stop(self.coarse.stop.value()),
                 self.tight.stop.value(),

@@ -352,3 +352,22 @@ fn every_certified_calibration_row_of_the_committed_tuned_toml_stays_certified()
         assert_eq!(lost, &Vec::<String>::new(), "{code}");
     }
 }
+
+#[test]
+fn a_calibration_row_counts_as_certified_or_lost_only_when_both_its_pressure_terms_are_finite() {
+    let tuned = super::rival::TUNED.replace(
+        "[[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]",
+        "[[10.0, 1e-6, 0.0, 2e-6, 0.0], [11.0, 1e-6, nan, 2e-6, 0.0], [12.0, 1e-6, 0.0, 2e-6, nan]]",
+    );
+    assert_ne!(tuned, super::rival::TUNED);
+    let root = rivals_tree("certified-rows-finite", INPUT, &tuned, PW, ABINIT);
+    let rows = xtask::harness::certified_calibration_rows(&root).unwrap();
+    assert_eq!(
+        rows["abinit"],
+        [
+            vec!["benchmarks/1_a/input.toml at 10 Ha".to_owned()],
+            Vec::new()
+        ]
+    );
+    assert_eq!(rows["qe"], [Vec::<String>::new(), Vec::new()]);
+}
