@@ -2941,7 +2941,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
                 b.atoms
             ));
         }
-        speed::samples_hold(root, b)?;
+        speed::samples_hold(root, b, speed::ExitRows::Proven)?;
     }
     speed::one_stop_source(&blocks)?;
     if let Some((code, input, p)) = wanted.iter().find(|k| !seen.contains(*k)) {

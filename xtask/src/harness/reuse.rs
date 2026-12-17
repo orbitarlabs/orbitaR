@@ -312,7 +312,7 @@ impl Claimant<'_> {
         if let Some((_, why)) = holes.iter().find(|(hole, _)| *hole) {
             return Err((*why).to_owned());
         }
-        speed::samples_hold(self.root, &block)?;
+        speed::samples_hold(self.root, &block, speed::ExitRows::Proven)?;
         let settings = rival::settings(self.root).ok();
         let judged = record::block_findings(
             Tier::Claim,

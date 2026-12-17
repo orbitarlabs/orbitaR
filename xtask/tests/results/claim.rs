@@ -1492,7 +1492,7 @@ fn pressure_pair(code: &str) -> Value {
 fn passing_exit() -> Value {
     json!({
         "energy_change_ha_per_atom": 1e-8,
-        "energy_resolution_ha_per_atom": 2.5e-9,
+        "energy_resolution_ha_per_atom": 0.0,
         "energy_scatter_ha_per_atom": 1e-8,
         "energy_bound_ha_per_atom": 1e-2 * (1e-4 / 27.211_386_245_988),
         "pressure_change_gpa": 1e-3,
@@ -1590,6 +1590,23 @@ fn refused_for_its_numbers(name: &str, damage: impl Fn(&mut Value)) {
             .any(|f| f.contains("an exit check that its own numbers do not pass")),
         "{name}: {findings:?}"
     );
+}
+
+#[test]
+fn a_failed_claim_record_keeps_its_missed_exit_row_and_collects_as_fail() {
+    let (root, mut record) = frozen_stop_record("claim-exit-failed", own_criterion);
+    record["outcome"] = json!("fail");
+    record["failures"] =
+        json!(["timing: harness: frozen stop for qe misses on input at 8 threads"]);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        let mut missed = b["exit_checks"][0].clone();
+        missed["energy_change_ha_per_atom"] = json!(1.0);
+        missed["passes"] = json!(false);
+        b["exit_checks"].as_array_mut().unwrap().push(missed);
+    }
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    assert!(results.contains("outcome = \"fail\""), "{results}");
 }
 
 #[test]

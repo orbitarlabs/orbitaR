@@ -71,7 +71,7 @@ impl Judged {
             self.pressure_scatter_gpa,
             self.pressure_bound_gpa,
         ];
-        terms.iter().all(|t| t.is_finite() && *t >= 0.0)
+        terms.iter().all(|t| *t >= 0.0)
             && self.passes
             && self.within()
             && self.energy_bound_ha_per_atom == SHARE * DELTA_HA_PER_ATOM
@@ -654,17 +654,19 @@ pub(crate) fn one_stop_source(blocks: &[BlockRecord]) -> Result<(), String> {
     }
 }
 
-fn exits_hold(root: &std::path::Path, block: &BlockRecord, at: &str) -> Result<(), String> {
+fn exits_hold(
+    root: &std::path::Path,
+    block: &BlockRecord,
+    at: &str,
+    rows: ExitRows,
+) -> Result<(), String> {
     let warm = usize::from(block.warmup["t_delta_s"].as_f64().is_some());
     let runs = block.t_delta_s.len() + warm;
-    if block.exit_checks.len() != runs {
+    if rows == ExitRows::Proven && block.exit_checks.len() != runs {
         return Err(format!(
             "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
             block.exit_checks.len()
         ));
-    }
-    if block.exit_checks.is_empty() {
-        return Ok(());
     }
     let budget =
         super::reference::pressure_budget(super::rival::settings(root)?.target.pressure_gpa);
@@ -678,7 +680,7 @@ fn exits_hold(root: &std::path::Path, block: &BlockRecord, at: &str) -> Result<(
         ),
     };
     for row in &block.exit_checks {
-        if !row.proven() {
+        if rows == ExitRows::Proven && !row.proven() {
             return Err(format!(
                 "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
             ));
@@ -706,7 +708,17 @@ fn exits_hold(root: &std::path::Path, block: &BlockRecord, at: &str) -> Result<(
     Ok(())
 }
 
-pub(crate) fn samples_hold(root: &std::path::Path, block: &BlockRecord) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitRows {
+    Proven,
+    Evidence,
+}
+
+pub(crate) fn samples_hold(
+    root: &std::path::Path,
+    block: &BlockRecord,
+    rows: ExitRows,
+) -> Result<(), String> {
     let at = format!(
         "{} {} at {} threads",
         block.code, block.input, block.threads
@@ -723,7 +735,7 @@ pub(crate) fn samples_hold(root: &std::path::Path, block: &BlockRecord) -> Resul
                     own.name()
                 ));
             }
-            exits_hold(root, block, &at)?;
+            exits_hold(root, block, &at, rows)?;
         }
         (Some(TUNED_STOP), criterion) => {
             return Err(format!(

@@ -30,8 +30,12 @@ pub(super) fn refusal(root: &Path, record: &Value) -> Option<String> {
 fn checked(root: &Path, record: &Value) -> Result<(), String> {
     digests(record)?;
     let blocks = parsed(record)?;
+    let rows = match record["outcome"] == "pass" {
+        true => speed::ExitRows::Proven,
+        false => speed::ExitRows::Evidence,
+    };
     for b in &blocks {
-        speed::samples_hold(root, b)?;
+        speed::samples_hold(root, b, rows)?;
     }
     speed::one_stop_source(&blocks)?;
     if let Some(b) = (blocks.iter()).find(|b| b.refused.is_some() && record["outcome"] == "pass") {

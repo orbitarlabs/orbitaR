@@ -2890,6 +2890,22 @@ fn a_rival_exit_row_divides_its_energy_terms_by_the_cells_atoms() {
 }
 
 #[test]
+fn a_rival_without_a_certified_pressure_pair_at_its_frozen_stop_fails_the_claim_by_name() {
+    let pw = "p=$(awk '/conv_thr/ {print -log($3) / log(10)}' pw.in)";
+    let (outcome, record) = calibrated("rival-exit-no-pair", (pw, "", "step -2"));
+    let Outcome::Fail(why) = &outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(
+        why.contains("qe: input at 8 threads: no exit check at the frozen stop: no certified pressure reference; recalibrate, then claim on new held-out variants"),
+        "{why}"
+    );
+    for code in ["orbitar", "qe", "abinit"] {
+        assert!(lost(&record, code).is_empty(), "{code}: {record}");
+    }
+}
+
+#[test]
 fn a_rival_exit_past_delta_at_its_frozen_stop_fails_the_claim_by_that_stop_not_a_loss() {
     let pw = "if grep -q 'conv_thr = 6e-5' pw.in; then e=-4.01; fi";
     let (outcome, record) = calibrated("rival-exit-past-delta", (pw, "", "step -2"));
