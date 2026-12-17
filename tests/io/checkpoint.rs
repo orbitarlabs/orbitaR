@@ -402,35 +402,57 @@ fn an_unrepresentable_next_step_or_seed_leaves_the_last_save_intact() {
     reason = "write a non-finite value into an otherwise valid sealed save"
 )]
 #[test]
-fn a_non_finite_saved_vector_or_mixing_step_ends_the_run_with_its_cause() {
-    let root = fixture("checkpoint-non-finite");
-    let path = save(&root);
-    let valid = std::fs::read(&path).unwrap();
-    let start = HEADER.len() + 32;
-    let (_, vectors) = offsets(&valid);
-    let first_vector_value = start + vectors + 33;
-    let last_mixing_value = valid.len() - 32 - 1 - 8;
-    for (at, cause) in [
-        (
-            first_vector_value,
-            "the band solve met a non-finite start vector",
-        ),
-        (
-            last_mixing_value,
-            "the density mixing met a non-finite value",
-        ),
-    ] {
-        for value in [f64::NAN, f64::INFINITY] {
-            let mut bytes = valid.clone();
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            reseal(&mut bytes);
-            std::fs::write(&path, bytes).unwrap();
-            let (result, _) = execute(&root, &(settings(100, 3600) + OUTPUTS));
-            let Err(Failure::Unconverged(message)) = result else {
-                panic!("{cause}: {result:?}");
-            };
-            assert!(message.starts_with("scf: step 3: "), "{message}");
-            assert!(message.contains(cause), "{message}");
+fn a_non_finite_saved_vector_density_or_mixing_step_ends_the_run_with_its_cause() {
+    for solver in ["lobpcg", "dense"] {
+        let root = fixture(&format!("checkpoint-non-finite-{solver}"));
+        let bands = format!("[bands]\nsolver = \"{solver}\"\n");
+        let (result, steps) = execute(&root, &(settings(2, 0) + OUTPUTS + &bands));
+        assert!(matches!(result, Err(Failure::Unconverged(_))));
+        assert_eq!(steps, [1, 2]);
+        let path = root.join("ckpt/scf.save");
+        let valid = std::fs::read(&path).unwrap();
+        let start = HEADER.len() + 32;
+        let (_, vectors) = offsets(&valid);
+        let get = |at: usize| word(&valid, start + vectors + at);
+        let (rows, columns) = (get(17), get(25));
+        let width = if valid[start + vectors + 16] == 1 {
+            8
+        } else {
+            16
+        };
+        let first_vector_value = start + vectors + 33;
+        let first_density_value = first_vector_value + width * rows * columns + 16;
+        let last_mixing_value = valid.len() - 32 - 1 - 8;
+        let mut cases = vec![
+            (
+                first_density_value,
+                "the band solve met a non-finite H x image",
+            ),
+            (
+                last_mixing_value,
+                "the density mixing met a non-finite value",
+            ),
+        ];
+        if solver == "lobpcg" {
+            cases.push((
+                first_vector_value,
+                "the band solve met a non-finite start vector",
+            ));
+        }
+        for (at, cause) in cases {
+            for value in [f64::NAN, f64::INFINITY] {
+                let mut bytes = valid.clone();
+                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+                reseal(&mut bytes);
+                std::fs::write(&path, bytes).unwrap();
+                let options = settings(100, 3600) + OUTPUTS + &bands;
+                let (result, _) = execute(&root, &options);
+                let Err(Failure::Unconverged(message)) = result else {
+                    panic!("{solver}, {cause}: {result:?}");
+                };
+                assert!(message.starts_with("scf: step 3: "), "{solver}: {message}");
+                assert!(message.contains(cause), "{solver}: {message}");
+            }
         }
     }
 }

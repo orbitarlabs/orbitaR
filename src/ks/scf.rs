@@ -3,10 +3,10 @@ use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
 use super::profile::{Counts, Mark, Preconditioner, Profile, Seconds, StepProfile};
 use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
-use super::{Discretization, Failure, Mixer, NonFiniteMixing, Occupied, Scf, Weight, occupy};
+use super::{Discretization, Failure, Mixer, MixingFailure, Occupied, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
-use crate::pw::{BandStop, Pool, timed};
+use crate::pw::{BandStop, NonFinite, Pool, timed};
 use std::num::NonZeroUsize;
 use std::ops::RangeFrom;
 use std::time::Instant;
@@ -311,25 +311,20 @@ impl Iteration<Start> {
 }
 
 impl ScfProblem<'_> {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a diverged band solve names its SCF step, beside the solve's inputs and tallies"
-    )]
     fn solved(
         &self,
-        step: usize,
         field: &Field,
         guesses: Vec<Vec<Start>>,
         stop: BandStop,
         input: &Density,
         seconds: &mut Seconds,
         counts: &mut Counts,
-    ) -> Result<Solved, Failure> {
+    ) -> Result<Solved, SolveFailure> {
         let (crystal, pool) = (self.crystal, self.pool.as_ref());
         let bands = timed(Some(&mut seconds.bands), || {
             crystal.bands(pool, field, guesses, stop)
         })
-        .map_err(|cause| diverged(step, &format!("the band solve met a non-finite {cause}")))?;
+        .map_err(SolveFailure::NonFinite)?;
         for b in bands.iter().flatten() {
             *counts += b.counts;
             seconds.band_tasks += b.tasks;
@@ -348,7 +343,7 @@ impl ScfProblem<'_> {
             self.weights,
             crystal.electrons,
         )
-        .map_err(Failure::Invalid)?;
+        .map_err(SolveFailure::Occupations)?;
         let counted = occupied.counted();
         let (output, kinetic_ha) = timed(Some(&mut seconds.output_density), || {
             on(pool, || crystal.output(&bands, &counted))
@@ -415,7 +410,9 @@ impl ScfProblem<'_> {
             open,
             tolerance,
         };
-        let first = self.solved(step, &field, guesses, stop, &input, seconds, &mut counts)?;
+        let first = self
+            .solved(&field, guesses, stop, &input, seconds, &mut counts)
+            .map_err(|failure| failure.at(step))?;
         let open_solves = first.open_solves();
         let stop_resolves = usize::from(needs_strict_solve(&first, self.stops));
         let solved = match stop_resolves {
@@ -423,7 +420,8 @@ impl ScfProblem<'_> {
             _ => {
                 let strict = BandStop { open: 0, ..stop };
                 let warm = first.into_warm_starts();
-                self.solved(step, &field, warm, strict, &input, seconds, &mut counts)?
+                self.solved(&field, warm, strict, &input, seconds, &mut counts)
+                    .map_err(|failure| failure.at(step))?
             }
         };
         let converged = solved.settled().all(|s| s == Settled::Strict);
@@ -644,8 +642,18 @@ impl ScfProblem<'_> {
                     mixed.map(|mixed| crystal.density(&mixed))
                 })
             })
-            .map_err(|NonFiniteMixing| {
-                diverged(step, "the density mixing met a non-finite value")
+            .map_err(|failure| {
+                at_step(
+                    step,
+                    match failure {
+                        MixingFailure::NonFinite => {
+                            "the density mixing met a non-finite value; the SCF diverged"
+                        }
+                        MixingFailure::NoConvergence => {
+                            "the density mixing's singular value or eigenvalue solve did not converge"
+                        }
+                    },
+                )
             })?;
         }
         record(counts, preconditioner);
@@ -764,8 +772,25 @@ impl Iteration<Vectors> {
     }
 }
 
-fn diverged(step: usize, cause: &str) -> Failure {
-    Failure::Unconverged(format!("scf: step {step}: {cause}; the SCF diverged"))
+enum SolveFailure {
+    NonFinite(NonFinite),
+    Occupations(String),
+}
+
+impl SolveFailure {
+    fn at(self, step: usize) -> Failure {
+        match self {
+            Self::NonFinite(cause) => at_step(
+                step,
+                &format!("the band solve met a non-finite {cause}; the SCF diverged"),
+            ),
+            Self::Occupations(message) => Failure::Invalid(message),
+        }
+    }
+}
+
+fn at_step(step: usize, cause: &str) -> Failure {
+    Failure::Unconverged(format!("scf: step {step}: {cause}"))
 }
 
 fn has_band_gap(bands: &[Vec<f64>], valence: usize, width: f64) -> bool {

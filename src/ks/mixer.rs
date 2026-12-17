@@ -51,7 +51,10 @@ impl Weight {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NonFiniteMixing;
+pub enum MixingFailure {
+    NonFinite,
+    NoConvergence,
+}
 
 struct ResidualWeight {
     damping: f64,
@@ -96,7 +99,7 @@ impl Mixer {
             && removed_and_retained_powers().is_some_and(|(removed, retained)| removed > retained)
     }
 
-    pub fn next(&mut self, input: &[f64], output: &[f64]) -> Result<Vec<f64>, NonFiniteMixing> {
+    pub fn next(&mut self, input: &[f64], output: &[f64]) -> Result<Vec<f64>, MixingFailure> {
         let n = self.weights.len();
         assert!(
             input.len() == n && output.len() == n,
@@ -112,10 +115,10 @@ impl Mixer {
         &mut self,
         input: &[f64],
         damped_residual: Vec<f64>,
-    ) -> Result<Vec<f64>, NonFiniteMixing> {
+    ) -> Result<Vec<f64>, MixingFailure> {
         let n = self.weights.len();
         if !input.iter().chain(&damped_residual).all(|v| v.is_finite()) {
-            return Err(NonFiniteMixing);
+            return Err(MixingFailure::NonFinite);
         }
         if self.history.len() > OLDER_RESIDUAL_STEPS {
             self.history.pop_front();
@@ -155,10 +158,13 @@ impl Mixer {
                     .sum::<f64>();
             next[c] -= cut * mixed;
         }
-        Ok(next)
+        match next.iter().all(|v| v.is_finite()) {
+            true => Ok(next),
+            false => Err(MixingFailure::NonFinite),
+        }
     }
 
-    fn residual_step_factor(&self) -> Result<f64, NonFiniteMixing> {
+    fn residual_step_factor(&self) -> Result<f64, MixingFailure> {
         if self.history.iter().any(|step| step.stalled) {
             Ok(1.0 / self.largest_real_dielectric_eigenvalue()?.max(1.0))
         } else {
@@ -173,7 +179,7 @@ impl Mixer {
             .sqrt()
     }
 
-    fn largest_real_dielectric_eigenvalue(&self) -> Result<f64, NonFiniteMixing> {
+    fn largest_real_dielectric_eigenvalue(&self) -> Result<f64, MixingFailure> {
         let n = self.weights.len();
         let k = self.history.len().saturating_sub(1);
         let MixingStep {
@@ -187,7 +193,9 @@ impl Mixer {
             -w(c) * (self.history[i].damped_residual[c] - p[c])
         });
         let model = pseudoinverse(dx.as_ref())? * dp;
-        let values = model.eigenvalues().map_err(|_| NonFiniteMixing)?;
+        let values = model
+            .eigenvalues()
+            .map_err(|_| MixingFailure::NoConvergence)?;
         Ok(values
             .iter()
             .map(|z| z.re)
@@ -195,12 +203,12 @@ impl Mixer {
     }
 }
 
-fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Result<Mat<f64>, NonFiniteMixing> {
+fn pseudoinverse(a: faer::MatRef<'_, f64>) -> Result<Mat<f64>, MixingFailure> {
     if !a.is_all_finite() {
-        return Err(NonFiniteMixing);
+        return Err(MixingFailure::NonFinite);
     }
     let (n, k) = (a.nrows(), a.ncols());
-    let factors = a.thin_svd().map_err(|_| NonFiniteMixing)?;
+    let factors = a.thin_svd().map_err(|_| MixingFailure::NoConvergence)?;
     let mut pinv = Mat::zeros(k, n);
     let mut buffer = MemBuffer::new(svd::pseudoinverse_from_svd_scratch::<f64>(n, k, Par::Seq));
     svd::pseudoinverse_from_svd_with_tolerance(

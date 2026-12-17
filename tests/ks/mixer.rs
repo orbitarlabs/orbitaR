@@ -1,4 +1,4 @@
-use orbitar::ks::{Mixer, NonFiniteMixing, Weight};
+use orbitar::ks::{Mixer, MixingFailure, Weight};
 
 #[test]
 fn a_density_norm_equal_to_its_minimum_does_not_evaluate_hartree_powers() {
@@ -357,10 +357,10 @@ fn a_non_finite_step_is_refused_and_leaves_the_history_unchanged() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut bad_out = out.clone();
             bad_out[step] = value;
-            assert_eq!(refused.next(&x, &bad_out), Err(NonFiniteMixing));
+            assert_eq!(refused.next(&x, &bad_out), Err(MixingFailure::NonFinite));
             let mut bad_x = x.clone();
             bad_x[5 - step] = value;
-            assert_eq!(refused.next(&bad_x, &out), Err(NonFiniteMixing));
+            assert_eq!(refused.next(&bad_x, &out), Err(MixingFailure::NonFinite));
         }
         let next = clean.next(&x, &out).unwrap();
         assert_eq!(refused.next(&x, &out).unwrap(), next);

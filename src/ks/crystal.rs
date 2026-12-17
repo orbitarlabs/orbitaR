@@ -1171,6 +1171,12 @@ impl<'a> Crystal<'a> {
                 meter.h(rows, || h.h(identity.as_ref())),
                 meter.s(rows, || h.s(identity.as_ref())),
             );
+            if !h_full.is_all_finite() {
+                return Err(NonFinite::H);
+            }
+            if !s_full.is_all_finite() {
+                return Err(NonFinite::S);
+            }
             let mut work = profiled.then(Work::default);
             let (values, vectors) = timed(work.as_mut().map(|w| &mut w.eigensolve), || {
                 dense(h_full.as_ref(), s_full.as_ref())
