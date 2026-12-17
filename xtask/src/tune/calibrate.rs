@@ -1,6 +1,6 @@
 use super::{Cells, STOP_HA, TIMEOUT, TuningCell, failed};
 use crate::harness::reference::{
-    Measured, Rung, pressure_budget, printed_energy, printed_pressure,
+    Measured, Rung, StopKind, pressure_budget, printed_energy, printed_pressure,
 };
 use crate::harness::speed::{DELTA_HA_PER_ATOM, SHARE};
 use crate::harness::{Block, engine, pressure_gpa, reuse::sha256};
@@ -428,10 +428,14 @@ fn meets(r: &Row, (energy, pressure): (f64, f64)) -> bool {
     r[1] <= energy && r[2] <= pressure
 }
 
-pub(crate) const STOP_DECADES_HA: [f64; 9] =
-    [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11];
-const STOP_RULE: &str = "the loosest decade from which every tighter decade passes on every tuning cell; each code \
-     runs every decade from 1e-3 Ha down to its floor; a row passes when |ΔE| per atom plus both runs' printed \
+const STOP_DECADES_HA: [f64; 9] = [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11];
+const TOLVRS_DECADES: [f64; 13] = [
+    1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11, 1e-12, 1e-13, 1e-14, 1e-15, 1e-16, 1e-17, 1e-18,
+];
+const ORBITAR_CRITERION: &str = "energy_tolerance_ha";
+const STOP_RULE: &str = "the loosest decade from which every tighter decade passes on every tuning cell, and which is \
+     not the loosest decade run; each code runs every decade of its own residual stop criterion down to its floor \
+     (orbitaR energy_tolerance_ha and QE conv_thr in Ha from 1e-3, ABINIT tolvrs from 1e-6); a row passes when |ΔE| per atom plus both runs' printed \
      resolution plus the scatter of the two deepest runs ≤ SHARE · δ, and |ΔP| plus both resolutions plus their \
      pressure scatter ≤ the pressure budget, each against the deepest run of the same code";
 
@@ -446,10 +450,12 @@ pub(crate) struct Exit {
     pub(crate) output_sha256: String,
 }
 
-pub(crate) fn ladder(floor_ha: f64) -> Vec<f64> {
-    (STOP_DECADES_HA.into_iter())
-        .filter(|&d| d >= floor_ha)
-        .collect()
+fn ladder(kind: Option<StopKind>, floor: f64) -> Vec<f64> {
+    let decades: &[f64] = match kind {
+        Some(StopKind::Tolvrs) => &TOLVRS_DECADES,
+        _ => &STOP_DECADES_HA,
+    };
+    decades.iter().copied().filter(|&d| d >= floor).collect()
 }
 
 pub(crate) fn stop_rows(
@@ -466,7 +472,7 @@ pub(crate) fn stop_rows(
     let pressure_scatter_gpa = (second.pressure_gpa - deepest.pressure_gpa).abs();
     let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM;
     (ladder.iter().zip(exits))
-        .map(|(&stop_ha, at)| {
+        .map(|(&stop, at)| {
             let energy_change_ha_per_atom = (at.energy_ha - deepest.energy_ha).abs() / n;
             let energy_resolution_ha_per_atom =
                 (at.energy_resolution_ha + deepest.energy_resolution_ha) / n;
@@ -475,7 +481,7 @@ pub(crate) fn stop_rows(
                 at.pressure_resolution_gpa + deepest.pressure_resolution_gpa;
             StopRow {
                 cell: cell.to_owned(),
-                stop_ha,
+                stop,
                 steps: at.steps,
                 seconds: at.seconds,
                 energy_change_ha_per_atom,
@@ -499,31 +505,36 @@ pub(crate) fn stop_rows(
         .collect()
 }
 
-pub(crate) fn loosest_stop(rows: &[StopRow]) -> Result<f64, String> {
+pub(crate) fn loosest_stop(ladder: &[f64], rows: &[StopRow]) -> Result<f64, String> {
     if let Some(r) = rows.iter().find(|r| {
         r.energy_resolution_ha_per_atom > r.energy_bound_ha_per_atom
             || r.pressure_resolution_gpa > r.pressure_bound_gpa
     }) {
         return Err(format!(
-            "{} at {:e} Ha: the printed digits alone ({:e} Ha per atom, {:e} GPa) exceed the bounds ({:e} Ha per atom, \
+            "{} at {:e}: the printed digits alone ({:e} Ha per atom, {:e} GPa) exceed the bounds ({:e} Ha per atom, \
              {:e} GPa), so no stop is shown below that print floor",
             r.cell,
-            r.stop_ha,
+            r.stop,
             r.energy_resolution_ha_per_atom,
             r.pressure_resolution_gpa,
             r.energy_bound_ha_per_atom,
             r.pressure_bound_gpa
         ));
     }
-    STOP_DECADES_HA
-        .into_iter()
+    let stop = (ladder.iter().copied())
         .find(|&d| {
-            let tighter: Vec<&StopRow> = rows.iter().filter(|r| r.stop_ha <= d).collect();
+            let tighter: Vec<&StopRow> = rows.iter().filter(|r| r.stop <= d).collect();
             !tighter.is_empty() && tighter.iter().all(|r| r.passes)
         })
         .ok_or_else(|| {
             "no decade passes on every tuning cell with every tighter decade passing too".to_owned()
-        })
+        })?;
+    match ladder.first() {
+        Some(&loosest) if loosest == stop => Err(format!(
+            "the loosest decade run, {stop:e}, passes on every tuning cell, so the ladder does not show where the stop lies"
+        )),
+        _ => Ok(stop),
+    }
 }
 
 pub(super) fn timed_stops(
@@ -546,10 +557,13 @@ pub(super) fn timed_stops(
     let mut failures = Vec::new();
     for code in std::iter::once(None).chain(codes.iter().copied().map(Some)) {
         let name = code.map_or("orbitar", |c| c.adapter().name());
+        let kind = code.map(|c| c.stop_kind(Mode::TimedStress));
+        let criterion = kind.map_or(ORBITAR_CRITERION, StopKind::criterion);
         let floor = code.map_or(0.0, |c| {
-            rivals.settings.setup(c).stop_floor_ha.unwrap_or(0.0)
+            let kind = c.stop_kind(Mode::TimedStress);
+            kind.floor(rivals.settings.setup(c).stop_floor_ha.unwrap_or(0.0))
         });
-        let ladder = ladder(floor);
+        let ladder = ladder(kind, floor);
         let exit = |cell: &TuningCell, stop: f64| match code {
             Some(code) => rival_exit(rivals, code, cell, threads.get(), stop),
             None => orbitar_exit(root, rivals, bin, cell, threads, stop),
@@ -563,7 +577,8 @@ pub(super) fn timed_stops(
         let measured: Result<(), String> = calibrated.iter().try_for_each(|cell| {
             let exits = (ladder.iter())
                 .map(|&stop| {
-                    exit(cell, stop).map_err(|e| format!("{} at {stop:e} Ha: {e}", cell.path))
+                    exit(cell, stop)
+                        .map_err(|e| format!("{} at {criterion} {stop:e}: {e}", cell.path))
                 })
                 .collect::<Result<Vec<Exit>, String>>()?;
             for row in stop_rows((&cell.path, cell.cell.atoms()), &ladder, &exits, budget) {
@@ -572,16 +587,17 @@ pub(super) fn timed_stops(
             }
             Ok(())
         });
-        let chosen = measured.and_then(|()| loosest_stop(&rows));
+        let chosen = measured.and_then(|()| loosest_stop(&ladder, &rows));
         match &chosen {
-            Ok(stop_ha) => println!("rivals stop: {name}: timed stop {stop_ha:e} Ha"),
+            Ok(stop) => println!("rivals stop: {name}: timed stop {criterion} {stop:e}"),
             Err(e) => failures.push(format!("rivals stop: {name}: {e}")),
         }
         let frozen = Some(TimedStop {
-            stop_ha: chosen.as_ref().ok().copied(),
+            criterion: criterion.to_owned(),
+            stop: chosen.as_ref().ok().copied(),
             refused: chosen.err(),
             rule: STOP_RULE.to_owned(),
-            reference_stop_ha: ladder.last().copied().unwrap_or(floor),
+            reference_stop: ladder.last().copied().unwrap_or(floor),
             engine_sha256: code.is_none().then(|| {
                 engine_sha256
                     .as_ref()
@@ -608,7 +624,7 @@ fn rival_exit(
     stop: f64,
 ) -> Result<Exit, String> {
     let job = rivals.job(code, cell.cell.clone(), threads, &cell.jth_files)?;
-    let mode = Mode::EnergyStress;
+    let mode = Mode::TimedStress;
     let deck = rivals.input_text(&job, &cell.jth_files, stop, mode)?;
     let run = (rivals.run(&job, &cell.jth_files, stop, mode, Clocks::Warning, TIMEOUT))
         .map_err(failed)?;

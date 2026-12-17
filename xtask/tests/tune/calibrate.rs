@@ -896,7 +896,7 @@ fn a_reference_refuses_a_magnetic_moment_that_only_matches_in_one_direction() {
 
 const BUMP: &str = "p=$(awk -v s=\"$s\" 'BEGIN {print 1 + ((s > 5e-5 && s < 5e-4) ? 0.1 : 0)}')";
 const AFM_PW: &str = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in)";
-const AFM_ABINIT: &str = "s=$(awk '/^toldfe/ {print $2}' run.abi)";
+const AFM_ABINIT: &str = "s=$(awk '/^tolvrs/ {print $2 * 1000}' run.abi)";
 const AFM_ENGINE: &str = "s=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)";
 const ENGINE_OUTPUT: &str = "printf '{\"eigenvalues_ha\": [[[0.5]]], \"basis_sizes\": [1], \"free_energy_ha\": -1.0, \"scf_steps\": 3, \"stress_ha_bohr3\": [[%s, 0, 0], [0, %s, 0], [0, 0, %s]]}' $sig $sig $sig";
 
@@ -929,7 +929,7 @@ fn afm_tree(name: &str, qe_energy: &str, qe_deepest: &str, tuned: &str) -> Tree 
     rivals_tree(name, INPUT, tuned, &pw, &abinit)
 }
 
-const OLD_QE_STOP: &str = "\n[qe.timed_stop]\nstop_ha = 1e-6\nrule = \"r\"\nreference_stop_ha = 1e-11\ncells = []\nrows = []\n";
+const OLD_QE_STOP: &str = "\n[qe.timed_stop]\ncriterion = \"conv_thr\"\nstop = 1e-6\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n";
 
 fn frozen<'a>(tuned: &'a toml::Table, code: &str) -> Option<&'a toml::Value> {
     tuned.get(code)?.get("timed_stop")
@@ -956,13 +956,14 @@ fn two_cell_tree(name: &str) -> Tree {
         &INPUT.replace("[0.0, 0.0, 0.25]", "[0.0, 0.0, 0.3]"),
     );
     let settings = RIVALS
+        .replace("density_ratio = 8.0\n", "density_ratio = 8.0\nstop_floor_ha = 1e-10\n")
         .replace(
             "layout_cells = [\"benchmarks/1_a/input.toml\"]",
             &format!("layout_cells = [\"benchmarks/1_a/input.toml\", \"{CELL_B}\"]"),
         )
         .replace(
             "density_ratio = 2.0\n",
-            &format!("density_ratio = 2.0\nstop_floor_ha = 1e-10\nskip_cells = [{{ cell = \"{CELL_B}\", reason = \"no dataset\" }}]\n"),
+            &format!("density_ratio = 2.0\nskip_cells = [{{ cell = \"{CELL_B}\", reason = \"no dataset\" }}]\n"),
         );
     crate::write(&root, "benchmarks/RIVALS.toml", &settings);
     root
@@ -994,15 +995,27 @@ fn every_tighter_decade_on_every_calibrated_cell_decides_the_stop_and_a_skipped_
     let (findings, tuned) = stop_two_cells(&root);
     assert!(findings.is_empty(), "{findings:?}");
     let a = "benchmarks/1_a/input.toml";
-    for (code, stop, reference, cells, rungs) in [
-        ("orbitar", 1e-8, 1e-11, vec![a, CELL_B], 9),
-        ("qe", 1e-8, 1e-11, vec![a, CELL_B], 9),
-        ("abinit", 1e-4, 1e-10, vec![a], 8),
+    for (code, criterion, stop, reference, cells, rungs) in [
+        (
+            "orbitar",
+            "energy_tolerance_ha",
+            1e-8,
+            1e-11,
+            vec![a, CELL_B],
+            9,
+        ),
+        ("qe", "conv_thr", 1e-8, 1e-10, vec![a, CELL_B], 8),
+        ("abinit", "tolvrs", 1e-7, 1e-18, vec![a], 13),
     ] {
         let frozen = frozen(&tuned, code).unwrap_or_else(|| panic!("{code}: {tuned}"));
-        assert_eq!(frozen["stop_ha"].as_float(), Some(stop), "{code}: {frozen}");
         assert_eq!(
-            frozen["reference_stop_ha"].as_float(),
+            frozen["criterion"].as_str(),
+            Some(criterion),
+            "{code}: {frozen}"
+        );
+        assert_eq!(frozen["stop"].as_float(), Some(stop), "{code}: {frozen}");
+        assert_eq!(
+            frozen["reference_stop"].as_float(),
             Some(reference),
             "{code}: {frozen}"
         );
@@ -1015,7 +1028,7 @@ fn every_tighter_decade_on_every_calibrated_cell_decides_the_stop_and_a_skipped_
         assert_eq!(rows.len(), rungs * cells.len(), "{code}: {frozen}");
         assert!(
             rows.iter()
-                .all(|r| r["stop_ha"].as_float().unwrap() >= reference
+                .all(|r| r["stop"].as_float().unwrap() >= reference
                     && r["deck_sha256"].as_str().unwrap().len() == 64
                     && r["output_sha256"].as_str().unwrap().len() == 64),
             "{code}: {frozen}"
@@ -1033,9 +1046,9 @@ fn every_tighter_decade_on_every_calibrated_cell_decides_the_stop_and_a_skipped_
                 [true, false, true, true, false, true],
                 "{code}: {frozen}"
             );
-            let energy_only = rows.iter().find(|r| {
-                r["cell"].as_str() == Some(CELL_B) && r["stop_ha"].as_float() == Some(1e-4)
-            });
+            let energy_only = rows
+                .iter()
+                .find(|r| r["cell"].as_str() == Some(CELL_B) && r["stop"].as_float() == Some(1e-4));
             assert!(
                 energy_only.is_some_and(|r| r["pressure_change_gpa"].as_float().unwrap() < 1e-4),
                 "{code}: {frozen}"
@@ -1066,7 +1079,7 @@ fn a_code_whose_two_deepest_runs_scatter_past_the_budget_loses_its_stop_and_keep
         "{findings:?}"
     );
     let qe = frozen(&tuned, "qe").unwrap();
-    assert!(qe.get("stop_ha").is_none(), "{qe}");
+    assert!(qe.get("stop").is_none(), "{qe}");
     assert!(
         qe["refused"].as_str().unwrap().contains("no decade passes"),
         "{qe}"
@@ -1085,17 +1098,17 @@ fn a_code_whose_two_deepest_runs_scatter_past_the_budget_loses_its_stop_and_keep
 fn a_code_whose_printed_energy_is_coarser_than_the_bound_gets_no_stop_but_its_rows() {
     let root = afm_tree("tune-stop-floor", "-4.0", "0", TUNED);
     let (findings, tuned) = stop(&root, &["qe"]);
-    let floor = "benchmarks/1_a/input.toml at 1e-3 Ha: the printed digits alone";
+    let floor = "benchmarks/1_a/input.toml at 1e-3: the printed digits alone";
     assert!(
         has(&findings, &format!("rivals stop: qe: {floor}")),
         "{findings:?}"
     );
     let qe = frozen(&tuned, "qe").unwrap();
-    assert!(qe.get("stop_ha").is_none(), "{qe}");
+    assert!(qe.get("stop").is_none(), "{qe}");
     assert!(qe["refused"].as_str().unwrap().contains(floor), "{qe}");
     assert_eq!(qe["rows"].as_array().unwrap().len(), 9, "{qe}");
     assert!(
-        frozen(&tuned, "orbitar").unwrap()["stop_ha"].is_float(),
+        frozen(&tuned, "orbitar").unwrap()["stop"].is_float(),
         "{tuned}"
     );
 }
@@ -1106,10 +1119,10 @@ fn qe_tree(name: &str, input: &str, pw: &str) -> Tree {
     rivals_tree(name, input, TUNED, &format!("{AFM_PW}\n{pw}"), ABINIT)
 }
 
-fn qe_row(qe: &toml::Value, stop_ha: f64) -> &toml::Value {
+fn qe_row(qe: &toml::Value, stop: f64) -> &toml::Value {
     (qe["rows"].as_array().unwrap().iter())
-        .find(|r| r["stop_ha"].as_float() == Some(stop_ha))
-        .unwrap_or_else(|| panic!("{stop_ha:e}: {qe}"))
+        .find(|r| r["stop"].as_float() == Some(stop))
+        .unwrap_or_else(|| panic!("{stop:e}: {qe}"))
 }
 
 #[test]
@@ -1125,7 +1138,7 @@ fn energy_change_resolution_and_scatter_each_count_per_atom_and_each_can_fail_a_
     let (findings, tuned) = stop(&root, &["qe"]);
     assert!(findings.is_empty(), "{findings:?}");
     let qe = frozen(&tuned, "qe").unwrap();
-    assert_eq!(qe["stop_ha"].as_float(), Some(1e-4), "{qe}");
+    assert_eq!(qe["stop"].as_float(), Some(1e-4), "{qe}");
     let loosest = qe_row(qe, 1e-3);
     for (key, per_atom) in [
         ("energy_change_ha_per_atom", 19.0 * 0.5e-8 / 4.0),
@@ -1162,7 +1175,7 @@ fn the_printed_pressure_digits_of_both_runs_count_against_the_pressure_budget() 
     let (findings, tuned) = stop(&root, &["qe"]);
     assert!(findings.is_empty(), "{findings:?}");
     let qe = frozen(&tuned, "qe").unwrap();
-    assert_eq!(qe["stop_ha"].as_float(), Some(1e-4), "{qe}");
+    assert_eq!(qe["stop"].as_float(), Some(1e-4), "{qe}");
     let loosest = qe_row(qe, 1e-3);
     let half_digit_gpa = 0.5e-7 * 29_421.015_697 / 2.0;
     let got = loosest["pressure_resolution_gpa"].as_float().unwrap();
@@ -1177,13 +1190,13 @@ fn a_code_whose_printed_stress_is_coarser_than_the_budget_gets_no_stop_but_its_r
         &coarse_stress("0.000068"),
     );
     let (findings, tuned) = stop(&root, &["qe"]);
-    let floor = "benchmarks/1_a/input.toml at 1e-3 Ha: the printed digits alone";
+    let floor = "benchmarks/1_a/input.toml at 1e-3: the printed digits alone";
     assert!(
         has(&findings, &format!("rivals stop: qe: {floor}")),
         "{findings:?}"
     );
     let qe = frozen(&tuned, "qe").unwrap();
-    assert!(qe.get("stop_ha").is_none(), "{qe}");
+    assert!(qe.get("stop").is_none(), "{qe}");
     assert_eq!(qe["rows"].as_array().unwrap().len(), 9, "{qe}");
 }
 
@@ -1195,7 +1208,7 @@ fn orbitars_stop_runs_at_the_claim_cutoff_not_its_inputs_cutoff() {
     let (findings, tuned) = stop_gated(&root, &["qe"], gate);
     assert!(findings.is_empty(), "{findings:?}");
     assert_eq!(
-        frozen(&tuned, "orbitar").unwrap()["stop_ha"].as_float(),
+        frozen(&tuned, "orbitar").unwrap()["stop"].as_float(),
         Some(1e-5),
         "{tuned}"
     );
@@ -1231,4 +1244,20 @@ fn a_tuned_file_without_an_orbitar_stop_writes_no_orbitar_table() {
     assert!(findings.is_empty(), "{findings:?}");
     let text = std::fs::read_to_string(root.join("benchmarks/TUNED.toml")).unwrap();
     assert!(!text.contains("[orbitar"), "{text}");
+}
+
+#[test]
+fn a_code_whose_loosest_decade_already_passes_everywhere_gets_no_stop() {
+    let pw = format!("e=-4.00000000\n{PW}\nqe_stress 1");
+    let root = qe_tree("tune-stop-loosest-passes", INPUT, &pw);
+    let (findings, tuned) = stop(&root, &["qe"]);
+    let why = "the loosest decade run, 1e-3, passes on every tuning cell";
+    assert!(
+        has(&findings, &format!("rivals stop: qe: {why}")),
+        "{findings:?}"
+    );
+    let qe = frozen(&tuned, "qe").unwrap();
+    assert!(qe.get("stop").is_none(), "{qe}");
+    assert!(qe["refused"].as_str().unwrap().contains(why), "{qe}");
+    assert_eq!(qe["rows"].as_array().unwrap().len(), 9, "{qe}");
 }

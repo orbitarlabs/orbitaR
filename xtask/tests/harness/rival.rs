@@ -2632,7 +2632,7 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
 fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
     let stop = |code: &&str| {
         format!(
-            "\n[{code}.timed_stop]\nstop_ha = 1e-5\nrule = \"r\"\nreference_stop_ha = 1e-11\ncells = []\nrows = []\n"
+            "\n[{code}.timed_stop]\ncriterion = \"c\"\nstop = 1e-5\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
         )
     };
     let tuned = format!("{TUNED}{}", codes.iter().map(stop).collect::<String>());

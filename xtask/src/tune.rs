@@ -30,7 +30,7 @@ pub enum Job {
     #[value(help = "Each thread count's layout, from RIVALS.toml's layout cells")]
     Layout,
     #[value(
-        help = "Each code's timed SCF stop, orbitaR's too: the loosest decade whose energy and pressure hold on every tuning cell"
+        help = "Each code's timed SCF stop, orbitaR's too, on its own residual criterion: the loosest decade whose energy and pressure hold on every tuning cell"
     )]
     Stop,
 }
