@@ -43,7 +43,7 @@ fn checked(root: &Path, record: &Value) -> Result<(), String> {
     }
     let measured = blocks.iter().any(|b| b.code != Code::Orbitar);
     for (raw, b) in raws(record).iter().zip(&blocks) {
-        kept(record, raw, b, measured)?;
+        kept(record, raw, b, measured, rows)?;
     }
     accuracies(root, record, &blocks)
 }
@@ -83,8 +83,15 @@ fn at(b: &BlockRecord) -> String {
     format!("{} {} at {} threads", b.code, b.input, b.threads)
 }
 
-fn kept(record: &Value, raw: &Value, b: &BlockRecord, measured: bool) -> Result<(), String> {
-    if b.refused.is_some() {
+fn kept(
+    record: &Value,
+    raw: &Value,
+    b: &BlockRecord,
+    measured: bool,
+    rows: speed::ExitRows,
+) -> Result<(), String> {
+    let evidence = rows == speed::ExitRows::Evidence && b.accuracy.is_none();
+    if b.refused.is_some() || evidence {
         return Ok(());
     }
     let rival = b.code != Code::Orbitar;

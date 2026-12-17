@@ -71,10 +71,7 @@ impl Judged {
             self.pressure_scatter_gpa,
             self.pressure_bound_gpa,
         ];
-        terms.iter().all(|t| *t >= 0.0)
-            && self.passes
-            && self.within()
-            && self.energy_bound_ha_per_atom == SHARE * DELTA_HA_PER_ATOM
+        terms.iter().all(|t| *t >= 0.0) && self.passes && self.within()
     }
 }
 
@@ -683,6 +680,13 @@ fn exits_hold(
         if rows == ExitRows::Proven && !row.proven() {
             return Err(format!(
                 "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
+            ));
+        }
+        if row.energy_bound_ha_per_atom != SHARE * DELTA_HA_PER_ATOM {
+            return Err(format!(
+                "holds for {at} an exit check on a {:e} Ha per atom energy bound, but SHARE · δ is {:e} Ha per atom",
+                row.energy_bound_ha_per_atom,
+                SHARE * DELTA_HA_PER_ATOM
             ));
         }
         if row.pressure_bound_gpa != budget {

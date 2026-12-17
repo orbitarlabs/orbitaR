@@ -2964,3 +2964,83 @@ fn a_qe_stop_frozen_in_hartree_runs_and_is_labelled_as_conv_thr_in_rydberg() {
         "{labels:?}: {record}"
     );
 }
+
+fn collected_live(name: &str, (pw, body): (&str, &str)) -> (Outcome, Value, Vec<String>, String) {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{pw}\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let root = rivals_tree(name, INPUT, &tuned, &pw, &abinit);
+    write(
+        &root,
+        ".gitignore",
+        "records/\ntarget/\nfake-engine\ncount\n",
+    );
+    write(
+        &root,
+        "benchmarks/results-what.toml",
+        "[1]\nwhat = \"speed vs rivals\"\nmetric = [\"error\"]\nunit = \"Ha\"\n",
+    );
+    crate::git(&root, &["init", "-q"]);
+    crate::git(&root, &["add", "-A"]);
+    crate::git(&root, &["commit", "-q", "-m", "tree"]);
+    let body = body.replace("{root}", &root.display().to_string());
+    let (outcome, record) = claim_by(&root, true, &body);
+    write(
+        &root,
+        "target/benchmarks/claim/1_a.json",
+        &record.to_string(),
+    );
+    let findings = crate::lever(&["results", "collect"], &root);
+    let results = std::fs::read_to_string(root.join("benchmarks/RESULTS.toml")).unwrap();
+    (outcome, record, findings, results)
+}
+
+fn collects_as_fail(outcome: &Outcome, record: &Value, findings: &[String], results: &str) {
+    assert!(matches!(outcome, Outcome::Fail(_)), "{outcome:?}");
+    assert_eq!(findings, Vec::<String>::new());
+    assert!(results.contains("outcome = \"fail\""), "{results}");
+    for code in ["qe", "abinit"] {
+        for b in blocks(record, code) {
+            if !b["exit_checks"]
+                .as_array()
+                .is_some_and(|rows| rows.is_empty())
+            {
+                assert!(b["pressure_reference"].is_object(), "{code}: {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_live_claim_that_fails_on_a_rival_exit_miss_collects_as_a_fail_row_with_its_pair() {
+    let pw = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in); p=$(awk -v s=\"$s\" 'BEGIN {print (s > 5e-6 ? 1.1 : 1)}')";
+    let (outcome, record, findings, results) =
+        collected_live("rival-exit-live-qe", (pw, "step -2"));
+    let qe = blocks(&record, "qe");
+    assert!(
+        (qe.iter())
+            .any(|b| (b["exit_checks"].as_array().unwrap().iter()).any(|r| r["passes"] == false)),
+        "{record}"
+    );
+    collects_as_fail(&outcome, &record, &findings, &results);
+}
+
+#[test]
+fn a_live_claim_that_fails_on_an_orbitar_exit_miss_after_rival_warm_ups_collects_as_a_fail_row() {
+    let body = "if grep -qx 'energy_tolerance_ha = 0.00001' input.toml; then\n\
+                n=$(($(cat '{root}/count' 2>/dev/null || echo 0) + 1)); echo $n > '{root}/count'\n\
+                if [ $n -ge 2 ]; then step -2.0000001; else step -2; fi\n\
+                else step -2; fi";
+    let (outcome, record, findings, results) =
+        collected_live("rival-exit-live-orbitar", ("", body));
+    let Outcome::Fail(why) = &outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(why.contains("frozen stop for orbitar misses"), "{why}");
+    let abinit = blocks(&record, "abinit");
+    assert!(
+        (abinit.iter()).any(|b| !b["exit_checks"].as_array().unwrap().is_empty()),
+        "{record}"
+    );
+    collects_as_fail(&outcome, &record, &findings, &results);
+}

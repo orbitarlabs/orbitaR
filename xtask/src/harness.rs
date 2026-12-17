@@ -1868,6 +1868,12 @@ impl Session {
                         {
                             t.record.refused_pairs = events;
                         }
+                        if b.rival.is_some() && t.record.reused.is_none() {
+                            let at = (b.code(), b.index);
+                            t.record.pressure_reference = pairs.borrow().get(&at).cloned();
+                            t.record.p_ref_gpa =
+                                pressures.borrow().get(&at).and_then(|p| p.clone().ok());
+                        }
                     }
                     blocks = all;
                     (timed, fatal)
@@ -1930,9 +1936,6 @@ impl Session {
                             if b.rival.is_some() && t.record.reused.is_none() {
                                 let at = (b.code(), b.index);
                                 t.record.e_v2_ha = compressed.get(&at).and_then(|e| e.clone().ok());
-                                t.record.pressure_reference = pairs.borrow().get(&at).cloned();
-                                t.record.p_ref_gpa =
-                                    pressures.borrow().get(&at).and_then(|p| p.clone().ok());
                                 t.record.reuse_key = keys[i].clone().and_then(Result::ok);
                             }
                         }

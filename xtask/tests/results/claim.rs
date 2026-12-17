@@ -1631,9 +1631,25 @@ fn a_frozen_stop_record_whose_exit_check_fails_against_its_numbers_is_refused() 
 
 #[test]
 fn a_frozen_stop_record_whose_exit_check_loosens_the_energy_bound_is_refused() {
-    refused_for_its_numbers("claim-exit-loose-bound", |row| {
-        row["energy_bound_ha_per_atom"] = json!(1.0)
-    });
+    for outcome in ["pass", "fail"] {
+        let (root, mut record) = frozen_stop_record("claim-exit-loose-bound", own_criterion);
+        if outcome == "fail" {
+            record["outcome"] = json!("fail");
+            record["failures"] = json!(["timing: harness: frozen stop for qe misses"]);
+        }
+        for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe")
+        {
+            b["exit_checks"][0]["energy_bound_ha_per_atom"] = json!(1.0);
+        }
+        let findings = collected(&root, &record);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f
+                    .contains("an exit check on a 1e0 Ha per atom energy bound, but SHARE · δ is")),
+            "{outcome}: {findings:?}"
+        );
+    }
 }
 
 #[test]
