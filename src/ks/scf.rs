@@ -409,20 +409,17 @@ impl ScfProblem<'_> {
             open,
             tolerance,
         };
-        let mut solved = self.solved(&field, guesses, stop, &input, seconds, &mut counts)?;
-        let open_solves = solved.open_solves();
-        let stop_resolves = usize::from(needs_strict_solve(&solved, self.stops));
-        if stop_resolves > 0 {
-            let warm = (solved.bands.iter())
-                .map(|spin| {
-                    spin.iter()
-                        .map(|b| Start::Warm(b.vectors.clone()))
-                        .collect()
-                })
-                .collect();
-            let strict = BandStop { open: 0, ..stop };
-            solved = self.solved(&field, warm, strict, &input, seconds, &mut counts)?;
-        }
+        let first = self.solved(&field, guesses, stop, &input, seconds, &mut counts)?;
+        let open_solves = first.open_solves();
+        let stop_resolves = usize::from(needs_strict_solve(&first, self.stops));
+        let solved = match stop_resolves {
+            0 => first,
+            _ => {
+                let strict = BandStop { open: 0, ..stop };
+                let warm = first.into_warm_starts();
+                self.solved(&field, warm, strict, &input, seconds, &mut counts)?
+            }
+        };
         let converged = solved.settled().all(|s| s == Settled::Strict);
         let Solved {
             bands,
@@ -724,6 +721,12 @@ struct Solved {
 impl Solved {
     fn settled(&self) -> impl Iterator<Item = Settled> + '_ {
         self.bands.iter().flatten().map(|b| b.settled)
+    }
+
+    fn into_warm_starts(self) -> Vec<Vec<Start>> {
+        (self.bands.into_iter())
+            .map(|spin| spin.into_iter().map(|b| Start::Warm(b.vectors)).collect())
+            .collect()
     }
 
     fn open_solves(&self) -> usize {
