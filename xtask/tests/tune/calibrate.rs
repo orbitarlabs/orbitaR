@@ -1352,3 +1352,32 @@ fn a_residual_criterion_without_a_timed_floor_is_refused_by_name() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn abinits_rows_are_judged_against_its_retried_reference_runs_not_its_deepest_rung() {
+    let abinit = format!(
+        "{CAPS_BELOW_1E_12}\nr=0; grep -q '^tolrde ' run.abi && r=1\n\
+         p=$(awk -v r=$r '/^tolvrs / {{print 1 + (r ? 0.01 + ($2 < 5e-14 ? 0.001 : 0) : 0)}}' run.abi)\n\
+         e=-2.000000000000\n{ABINIT}\nabinit_stress $p"
+    );
+    let pw = format!("e=-4.00000000\n{PW}\nqe_stress 1");
+    let root = rivals_tree("tune-stop-abinit-reference", INPUT, TUNED, &pw, &abinit);
+    let (findings, tuned) = stop(&root, &["abinit"]);
+    assert!(
+        has(
+            &findings,
+            "rivals stop: abinit: no decade passes on every tuning cell"
+        ),
+        "{findings:?}"
+    );
+    let abinit = frozen(&tuned, "abinit").unwrap();
+    let rows = abinit["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 7, "{abinit}");
+    for row in rows {
+        let near = |key: &str, want: f64| (row[key].as_float().unwrap() - want).abs() < 1e-9;
+        assert!(
+            near("pressure_change_gpa", 0.011) && near("pressure_scatter_gpa", 0.001),
+            "{row}"
+        );
+    }
+}
