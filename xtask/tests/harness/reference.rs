@@ -339,3 +339,16 @@ fn a_qe_reference_at_zero_energy_stop_has_no_tighter_check() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn every_certified_calibration_row_of_the_committed_tuned_toml_stays_certified() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let rows = xtask::harness::certified_calibration_rows(repo).unwrap();
+    for code in ["qe", "abinit"] {
+        let [kept, lost] = &rows[code];
+        assert!(!kept.is_empty(), "{code}: no certified row read");
+        assert_eq!(lost, &Vec::<String>::new(), "{code}");
+    }
+}

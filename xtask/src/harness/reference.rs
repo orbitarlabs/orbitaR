@@ -126,7 +126,7 @@ impl Stop {
     fn valid(self, kind: StopKind, residual: Option<f64>) -> bool {
         match (kind.fixed_ladder(), self) {
             (Some((start, floor)), Self::Tolvrs(limit)) => {
-                stops(start, floor).any(|s| s == limit)
+                stops(start, floor).any(|s| speed::same_stop(s, limit))
                     && residual.is_some_and(|r| (0.0..=limit).contains(&r))
             }
             (None, Self::Energy(_)) => true,
@@ -361,7 +361,10 @@ impl Pair {
         self.policy == POLICY
             && self.budget_gpa.is_finite()
             && self.tight.stop.value() > 0.0
-            && speed::tighter_stop(self.coarse.stop.value()) == self.tight.stop.value()
+            && speed::same_stop(
+                speed::tighter_stop(self.coarse.stop.value()),
+                self.tight.stop.value(),
+            )
             && self.tight.deck_sha256 != self.coarse.deck_sha256
             && [&self.coarse, &self.tight].iter().all(|s| {
                 s.stop.valid(code.stop_kind(Mode::Stress), s.residual)

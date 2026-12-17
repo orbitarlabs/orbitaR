@@ -418,18 +418,9 @@ impl Tuned {
             let Some((t, stop)) = t.as_ref().and_then(|t| t.stop.map(|s| (t, s))) else {
                 return Ok(None);
             };
-            let pair = FrozenStop {
-                stop,
-                reference: t.reference_stop,
-            };
-            match pair.coarse() <= stop {
-                true => Ok(Some(pair)),
-                false => Err(format!(
-                    "{TUNED}: {name}'s pressure pair starts at {:e}, looser than its frozen stop {stop:e}: an exit check \
-                     never judges a stop against a looser reference",
-                    pair.coarse()
-                )),
-            }
+            FrozenStop::new(stop, t.reference_stop)
+                .map(Some)
+                .map_err(|e| format!("{TUNED}: {name}'s {e}"))
         };
         let orbitar = frozen("orbitaR", &self.orbitar.timed_stop)?;
         let rivals: Vec<(Rival, Option<FrozenStop>)> = (codes.iter())
@@ -457,13 +448,33 @@ impl Tuned {
     }
 }
 
+pub(crate) fn pair_fits(coarse: f64, stop: f64) -> bool {
+    coarse <= stop
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FrozenStop {
-    pub(crate) stop: f64,
-    pub(crate) reference: f64,
+    stop: f64,
+    reference: f64,
 }
 
 impl FrozenStop {
+    pub(crate) fn new(stop: f64, reference: f64) -> Result<FrozenStop, String> {
+        let frozen = FrozenStop { stop, reference };
+        match reference > 0.0 && pair_fits(frozen.coarse(), stop) {
+            true => Ok(frozen),
+            false => Err(format!(
+                "pressure pair starts at {:e} from reference_stop {reference:e}, not a positive stop at or below its \
+                 frozen stop {stop:e}: an exit check never judges a stop against a looser reference",
+                frozen.coarse()
+            )),
+        }
+    }
+
+    pub(crate) fn stop(self) -> f64 {
+        self.stop
+    }
+
     pub(crate) fn coarse(self) -> f64 {
         super::speed::decades(self.reference, 1)
     }

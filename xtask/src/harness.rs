@@ -727,7 +727,7 @@ impl<'a> Block<'a> {
     fn stop(&self) -> Option<f64> {
         match self.stop {
             Timed::Input(stop) => stop,
-            Timed::Frozen(frozen) => Some(frozen.stop),
+            Timed::Frozen(frozen) => Some(frozen.stop()),
         }
     }
 
@@ -865,6 +865,27 @@ fn compressed(table: &toml::Table, volume_scale: f64) -> Result<toml::Table, Str
         }
     }
     Ok(table)
+}
+
+pub fn certified_calibration_rows(
+    root: &Path,
+) -> Result<BTreeMap<String, [Vec<String>; 2]>, String> {
+    let rivals = rival::Rivals::load(root, &root.join("rivals"))?;
+    let mut by_code = BTreeMap::new();
+    for &code in rival::Rival::all() {
+        let [mut kept, mut lost] = [Vec::new(), Vec::new()];
+        for (path, rows) in &rivals.tuned.of(code).calibration {
+            for row in rows.iter().filter(|r| r[2].is_finite() && r[4].is_finite()) {
+                let name = format!("{path} at {} Ha", row[0]);
+                match rivals.certified_row(code, path, *row)[4].is_finite() {
+                    true => kept.push(name),
+                    false => lost.push(name),
+                }
+            }
+        }
+        by_code.insert(code.adapter().name().to_owned(), [kept, lost]);
+    }
+    Ok(by_code)
 }
 
 pub fn rival_layout_policies(root: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -1818,13 +1839,6 @@ impl Session {
                 });
                 let exit = |b: &Block, run: &engine::Run| -> Result<speed::ExitReading, String> {
                     let at = (b.code(), b.index);
-                    let not_looser = |coarse: f64| match b.stop() {
-                        Some(stop) if coarse <= stop => Ok(()),
-                        stop => Err(format!(
-                            "its pressure pair starts at {coarse:e}, looser than its frozen stop {}",
-                            stop.map_or("(none)".to_owned(), |s| format!("{s:e}"))
-                        )),
-                    };
                     let energy_ha = (run.steps.last()).ok_or("no SCF step line")?.free_energy_ha;
                     let (energy_resolution_ha, pressure_gpa, pressure_resolution_gpa, reference) =
                         match &b.rival {
@@ -1838,14 +1852,9 @@ impl Session {
                                 let pairs = pairs.borrow();
                                 let pair =
                                     pairs.get(&at).ok_or("no certified pressure reference")?;
-                                not_looser(pair.coarse_stop())?;
                                 (resolution, p, p_resolution, pair.pressure_reference())
                             }
                             None => {
-                                let coarse = speed::reference_stop(b).map_err(|f| match f {
-                                    engine::Failure::Harness(e) | engine::Failure::Engine(e) => e,
-                                })?;
-                                not_looser(coarse)?;
                                 let p_ref = (pressures.borrow().get(&at).cloned())
                                     .ok_or("no pressure reference")??;
                                 let p_check = (check_pressures.borrow().get(&at).copied())

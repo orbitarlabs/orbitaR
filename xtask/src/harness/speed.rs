@@ -192,6 +192,8 @@ pub(crate) struct BlockRecord {
     pub(crate) timed_stop_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) exit_checks: Vec<Judged>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference_stop: Option<f64>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -586,6 +588,9 @@ pub(crate) fn time(
                     }
                     .to_owned()
                 }),
+                reference_stop: (b.rival.is_none() && b.exit_checked())
+                    .then(|| reference_stop(b).ok())
+                    .flatten(),
                 exit_checks,
                 timing: timing(&t, &rss, &pss),
                 peak_rss_bytes: rss,
@@ -688,6 +693,19 @@ fn exits_hold(
     let energy_scatter = block
         .e_ref_shift_ha
         .map(|shift| shift.abs() / block.atoms as f64);
+    let pair_start = match block.code {
+        Code::Orbitar => block.reference_stop,
+        Code::Rival(_) => (block.pressure_reference.as_ref()).map(|pair| pair.coarse_stop()),
+    };
+    if let Some(stop) = block.timed_stop.filter(|_| !block.exit_checks.is_empty()) {
+        let written = (pair_start.zip(block.timed_criterion)).map(|(p, c)| c.as_written(p));
+        if !written.is_some_and(|p| super::rival::pair_fits(p, stop)) {
+            return Err(format!(
+                "holds for {at} exit checks against a pressure pair that starts at {written:?}, not at or below its \
+                 frozen stop {stop:e}"
+            ));
+        }
+    }
     let pressure_scatter = match block.code {
         Code::Orbitar => None,
         Code::Rival(_) => Some(
@@ -1324,7 +1342,13 @@ pub(crate) fn decades(stop: f64, shift: i32) -> f64 {
     let shifted = (written.split_once('e'))
         .and_then(|(mantissa, exp)| Some((mantissa, exp.parse::<i32>().ok()? + shift)))
         .and_then(|(mantissa, exp)| format!("{mantissa}e{exp}").parse().ok());
-    shifted.unwrap_or(stop * TIGHTER.powi(shift))
+    shifted.unwrap_or(stop)
+}
+
+pub(crate) const DECADE_ROUNDING: f64 = 1e-12;
+
+pub(crate) fn same_stop(a: f64, b: f64) -> bool {
+    (a / b - 1.0).abs() <= DECADE_ROUNDING
 }
 
 pub(crate) fn reference_stop(b: &Block) -> Result<f64, Failure> {

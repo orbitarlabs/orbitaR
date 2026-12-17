@@ -2960,6 +2960,11 @@ fn a_qe_stop_frozen_in_hartree_runs_and_is_labelled_as_conv_thr_in_rydberg() {
     );
     for b in blocks(&record, "qe") {
         assert_eq!(b["timed_stop"], json!(2e-10), "{b}");
+        assert_eq!(
+            b["pressure_reference"]["coarse"]["stop_ha"],
+            json!(1e-10),
+            "a pair that starts at the frozen stop runs: {b}"
+        );
     }
     let labels: Vec<&str> = (record["versus"].as_array().unwrap().iter())
         .filter_map(|v| v["wall_stop"].as_str())
@@ -2987,26 +2992,30 @@ fn an_exit_checked_rival_measures_its_pressure_pair_at_tuneds_reference_stop_and
             assert_eq!(pair["tight"][stop], json!(tight), "{code}: {b}");
         }
     }
+    for b in blocks(&record, "orbitar") {
+        assert_eq!(b["reference_stop"], json!(1e-10), "{b}");
+    }
 }
 
 #[test]
 fn tuned_refuses_for_every_code_a_pressure_pair_that_starts_looser_than_its_frozen_stop() {
-    for (code, name, looser) in [
-        ("orbitar", "orbitaR", "1e-4"),
-        ("qe", "qe", "3e-4"),
-        ("abinit", "abinit", "2e-4"),
+    for (code, name, reference, looser) in [
+        ("orbitar", "orbitaR", "1e-5", "1e-4"),
+        ("qe", "qe", "3e-5", "3e-4"),
+        ("abinit", "abinit", "2e-5", "2e-4"),
+        ("qe", "qe", "0e0", "0e0"),
     ] {
         let (_, _, stop, _) = FROZEN_STOPS.iter().find(|f| f.0 == code).unwrap();
         let tuned = frozen(&["orbitar", "qe", "abinit"]);
         let (head, tail) = tuned.split_once(&format!("[{code}.timed_stop]")).unwrap();
         let tail = tail.replacen(
             &format!("reference_stop = {}", reference_stop(code)),
-            &format!("reference_stop = {stop:e}"),
+            &format!("reference_stop = {reference}"),
             1,
         );
         let tuned = format!("{head}[{code}.timed_stop]{tail}");
         let root = rivals_tree(
-            &format!("rival-pair-looser-{code}"),
+            &format!("rival-pair-looser-{code}-{reference}"),
             INPUT,
             &tuned,
             PW,
@@ -3015,7 +3024,8 @@ fn tuned_refuses_for_every_code_a_pressure_pair_that_starts_looser_than_its_froz
         let (outcome, _) = claim(&root, true);
         assert!(
             matches!(&outcome, Outcome::Fail(f) if f.contains(&format!(
-                "benchmarks/TUNED.toml: {name}'s pressure pair starts at {looser}, looser than its frozen stop {stop:e}"
+                "benchmarks/TUNED.toml: {name}'s pressure pair starts at {looser} from reference_stop {reference}, not a \
+                 positive stop at or below its frozen stop {stop:e}"
             ))),
             "{code}: {outcome:?}"
         );
