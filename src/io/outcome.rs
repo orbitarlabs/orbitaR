@@ -83,6 +83,8 @@ fn profile(p: &Profile) -> Value {
                 ("free_energy_ha", json!(s.free_energy_ha)),
                 ("density_residual", json!(s.density_residual)),
                 ("eigensolver_tolerance", json!(s.eigensolver_tolerance)),
+                ("open_solves", json!(s.open_solves)),
+                ("stop_resolves", json!(s.stop_resolves)),
                 (
                     "preconditioner",
                     json!(s.preconditioner.map(|p| match p {

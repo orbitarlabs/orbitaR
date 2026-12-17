@@ -26,17 +26,18 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
                 .ok_or_else(|| format!("profile step {i}: {path:?} must be a count"))
         };
         let h = n(&["h_columns"])?;
+        let densities = DENSITIES_PER_STEP_WITHOUT_SMEARING + n(&["stop_resolves"])?;
         let starts = if i == 0 { KPOINTS } else { 0 };
         let builds = if i == last { 2 } else { 1 };
         let identities = [
             (n(&["s_columns"])?, h),
             (
                 n(&["ffts", "coarse", "forward"])?,
-                h + DENSITY_SPECTRA_PER_STEP,
+                h + DENSITY_SPECTRA_PER_STEP * densities,
             ),
             (
                 n(&["ffts", "coarse", "inverse"])?,
-                h + OCCUPIED_BANDS
+                h + OCCUPIED_BANDS * densities
                     + FIRST_ORDER_SYNTHESES_PER_STEP
                     + COARSE_POTENTIAL_TRANSFERS_PER_BUILD * builds,
             ),
@@ -44,10 +45,7 @@ pub fn measure(evidence: &Evidence) -> Result<Metrics, String> {
                 n(&["rayleigh_ritz", "solves"])?,
                 n(&["eigensolver_iterations"])? + starts,
             ),
-            (
-                n(&["density_evaluations"])?,
-                DENSITIES_PER_STEP_WITHOUT_SMEARING,
-            ),
+            (n(&["density_evaluations"])?, densities),
         ];
         for (gap, (measured, derived)) in gaps.iter_mut().zip(identities) {
             *gap = (*gap).max(measured.abs_diff(derived));

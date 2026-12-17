@@ -7,6 +7,7 @@ use faer::traits::ComplexField;
 use faer::traits::math_utils::{abs2, conj, real, zero};
 use faer::{Mat, MatMut, MatRef, Par, Side, c64};
 use rustfft::num_complex::ComplexFloat;
+use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 use std::ops::{DivAssign, Mul, MulAssign};
 use std::time::Instant;
@@ -44,6 +45,7 @@ pub struct Eigenpairs<T> {
     values: Vec<f64>,
     vectors: Mat<T>,
     residuals: Vec<f64>,
+    open_bands: usize,
 }
 
 impl<T> Eigenpairs<T> {
@@ -57,6 +59,10 @@ impl<T> Eigenpairs<T> {
 
     pub fn residuals(&self) -> &[f64] {
         &self.residuals
+    }
+
+    pub fn open_bands(&self) -> usize {
+        self.open_bands
     }
 
     pub fn into_parts(self) -> (Vec<f64>, Mat<T>) {
@@ -154,14 +160,37 @@ impl<T: Scalar> Applied<T> {
     }
 }
 
+const OPEN_RESIDUAL_FACTOR: f64 = 5.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct BandStop {
+    pub converged: usize,
+    pub open: usize,
+    pub tolerance: f64,
+}
+
+impl BandStop {
+    pub fn strict(converged: usize, tolerance: f64) -> Self {
+        Self {
+            converged,
+            open: 0,
+            tolerance,
+        }
+    }
+}
+
 pub fn lowest<T: Scalar>(
     pencil: &Pencil<T>,
     guess: impl Into<Guess<T>>,
-    converged: usize,
-    tolerance: f64,
+    stop: BandStop,
     max_iterations: usize,
     work: &mut Workspace<T>,
 ) -> Result<Eigenpairs<T>, Eigenpairs<T>> {
+    let BandStop {
+        converged,
+        open: open_bands,
+        tolerance,
+    } = stop;
     let guess = guess.into();
     let (n, m) = match &guess {
         Guess::Vectors(x) => (x.nrows(), x.ncols()),
@@ -270,7 +299,10 @@ pub fn lowest<T: Scalar>(
                 .take_while(|&&r| r < tolerance)
                 .count();
         }
-        let done = locked >= converged || iteration >= max_iterations;
+        let settled = locked >= converged
+            || (iteration > 0
+                && nearly_settled(&residuals[locked..converged], open_bands, tolerance));
+        let done = settled || iteration >= max_iterations;
         let newly = locked - before;
         let next = active - newly;
         let rotation = tally.is_some().then(Instant::now);
@@ -307,12 +339,9 @@ pub fn lowest<T: Scalar>(
             if let Some(w) = tally.as_mut() {
                 w.iterations += iteration;
             }
-            let pairs = sorted(values, y[0].subcols(0, m), residuals);
-            return if locked >= converged {
-                Ok(pairs)
-            } else {
-                Err(pairs)
-            };
+            let open = open_residuals(&residuals[..converged], tolerance).count();
+            let pairs = sorted(values, y[0].subcols(0, m), residuals, open);
+            return if settled { Ok(pairs) } else { Err(pairs) };
         }
         timed(clock(tally, |w| &mut w.residual_preconditioner), || {
             precondition(
@@ -354,6 +383,15 @@ pub fn lowest<T: Scalar>(
         parts = if searched { 3 } else { 2 };
         iteration += 1;
     }
+}
+
+fn open_residuals(residuals: &[f64], tolerance: f64) -> impl Iterator<Item = f64> + '_ {
+    (residuals.iter().copied()).filter(move |r| r.partial_cmp(&tolerance) != Some(Ordering::Less))
+}
+
+fn nearly_settled(residuals: &[f64], open_bands: usize, tolerance: f64) -> bool {
+    let open: Vec<f64> = open_residuals(residuals, tolerance).collect();
+    open.len() <= open_bands && open.iter().all(|&r| r < OPEN_RESIDUAL_FACTOR * tolerance)
 }
 
 fn s_reorthonormalize<T: Scalar>(y: &mut [Mat<T>; 3], from: usize, to: usize) {
@@ -427,13 +465,19 @@ fn quotient<T: Scalar>(y: &[Mat<T>; 3], j: usize) -> f64 {
     dot(&y[1]) / dot(&y[2])
 }
 
-fn sorted<T: Scalar>(values: Vec<f64>, x: MatRef<'_, T>, residuals: Vec<f64>) -> Eigenpairs<T> {
+fn sorted<T: Scalar>(
+    values: Vec<f64>,
+    x: MatRef<'_, T>,
+    residuals: Vec<f64>,
+    open_bands: usize,
+) -> Eigenpairs<T> {
     let mut order: Vec<usize> = (0..values.len()).collect();
     order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
     Eigenpairs {
         values: order.iter().map(|&j| values[j]).collect(),
         vectors: Mat::from_fn(x.nrows(), order.len(), |i, j| x[(i, order[j])]),
         residuals: order.iter().map(|&j| residuals[j]).collect(),
+        open_bands,
     }
 }
 

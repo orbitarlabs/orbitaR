@@ -12,9 +12,9 @@ use super::{
 use crate::model::{KPoints, Solver, Spec, operations};
 use crate::paw::{Dataset, FormFactors, Projectors, Sampled, Species, Sphere, total_occupancies};
 use crate::pw::{
-    Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool, Ritz,
-    Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense, exchange_correlation, grid_points,
-    hartree, kinetic_strain, lowest, per_point, pool_threads, random, ritz_start,
+    BandStop, Basis, Complex64, Grid, Guess, Hartree, Kinetic, Mat, MatRef, Pairs, Pencil, Pool,
+    Ritz, Scalar, SphereFft, Spins, Work, Workspace, Xc, c64, dense, exchange_correlation,
+    grid_points, hartree, kinetic_strain, lowest, per_point, pool_threads, random, ritz_start,
     ritz_start_paired, timed,
 };
 use crate::xc::Variable;
@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const LDOS_DAMPING: f64 = 0.5;
 const ITERATIONS: usize = 100;
+
 const BANDS_PER_THREAD: usize = 4;
 const SOLVES_IN_FLIGHT: usize = 2;
 
@@ -172,10 +173,17 @@ impl Vectors {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settled {
+    Strict,
+    Open,
+    Unconverged,
+}
+
 pub(super) struct Bands {
     pub(super) values: Vec<f64>,
     pub(super) vectors: Vectors,
-    pub(super) converged: bool,
+    pub(super) settled: Settled,
     pub(super) counts: Counts,
     pub(super) tasks: BandTasks,
 }
@@ -658,11 +666,9 @@ impl<'a> Crystal<'a> {
         pool: Option<&Pool>,
         field: &Field,
         starts: Vec<Vec<Start>>,
-        converged: usize,
-        tolerance: f64,
+        stop: BandStop,
     ) -> Vec<Vec<Bands>> {
-        let solve =
-            |spin, point, start| self.solve(field, spin, point, start, converged, tolerance);
+        let solve = |spin, point, start| self.solve(field, spin, point, start, stop);
         let Some(pool) = pool else {
             return (starts.into_iter().enumerate())
                 .map(|(spin, starts)| {
@@ -1105,9 +1111,8 @@ impl<'a> Crystal<'a> {
         free_workspaces: &Mutex<Vec<Workspace<T>>>,
         pencil: &Pencil<T>,
         guess: Guess<T>,
-        converged: usize,
-        tolerance: f64,
-    ) -> (Vec<f64>, Mat<T>, bool, Option<Work>) {
+        stop: BandStop,
+    ) -> (Vec<f64>, Mat<T>, Settled, Option<Work>) {
         let lock_workspace_list = || {
             free_workspaces
                 .lock()
@@ -1118,12 +1123,16 @@ impl<'a> Crystal<'a> {
             false => Workspace::default(),
         };
         let mut space = lock_workspace_list().pop().unwrap_or_else(fresh);
-        let solved = lowest(pencil, guess, converged, tolerance, ITERATIONS, &mut space);
+        let solved = lowest(pencil, guess, stop, ITERATIONS, &mut space);
         let work = space.take_work();
         lock_workspace_list().push(space);
-        let converged = solved.is_ok();
+        let settled = match &solved {
+            Ok(pairs) if pairs.open_bands() == 0 => Settled::Strict,
+            Ok(_) => Settled::Open,
+            Err(_) => Settled::Unconverged,
+        };
         let (values, vectors) = solved.unwrap_or_else(|pairs| pairs).into_parts();
-        (values, vectors, converged, work)
+        (values, vectors, settled, work)
     }
 
     fn solve(
@@ -1132,8 +1141,7 @@ impl<'a> Crystal<'a> {
         spin: usize,
         point: &Point,
         start: Start,
-        converged: usize,
-        tolerance: f64,
+        stop: BandStop,
     ) -> Bands {
         let projectors = self.projectors(point);
         let atoms = (self.atoms.iter().zip(&projectors).zip(&field.d))
@@ -1169,7 +1177,7 @@ impl<'a> Crystal<'a> {
             return Bands {
                 values: values[..m].to_vec(),
                 vectors: Vectors::Complex(vectors.subcols(0, m).to_owned()),
-                converged: true,
+                settled: Settled::Strict,
                 counts,
                 tasks,
             };
@@ -1199,18 +1207,13 @@ impl<'a> Crystal<'a> {
                     (guess, start)
                 }
             };
-            let (values, vectors, converged, work) = self.lowest(
-                &self.paired_workspaces,
-                &pencil,
-                guess,
-                converged,
-                tolerance,
-            );
+            let (values, vectors, settled, work) =
+                self.lowest(&self.paired_workspaces, &pencil, guess, stop);
             let (counts, tasks) = meter.tally(&h, work, start);
             return Bands {
                 values,
                 vectors: Vectors::Real(vectors),
-                converged,
+                settled,
                 counts,
                 tasks,
             };
@@ -1236,13 +1239,12 @@ impl<'a> Crystal<'a> {
                 (guess, start)
             }
         };
-        let (values, vectors, converged, work) =
-            self.lowest(&self.workspaces, &pencil, guess, converged, tolerance);
+        let (values, vectors, settled, work) = self.lowest(&self.workspaces, &pencil, guess, stop);
         let (counts, tasks) = meter.tally(&h, work, start);
         Bands {
             values,
             vectors: Vectors::Complex(vectors),
-            converged,
+            settled,
             counts,
             tasks,
         }

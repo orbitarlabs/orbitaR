@@ -1,4 +1,4 @@
-use super::scf::{ONE, input, solve, synthetic};
+use super::scf::{ONE, TWO, input, solve, synthetic};
 use orbitar::io::{read_spec, to_json};
 use orbitar::ks::run;
 use serde_json::Value;
@@ -332,4 +332,42 @@ fn a_kerker_step_evaluates_only_the_output_density() {
 fn every_profile_reports_its_file_reading_seconds_even_without_a_file() {
     let outcome = dense();
     assert_eq!(number(&outcome["profile"]["seconds"]["io"]), 0.0);
+}
+
+fn carbon(atoms: &[[f64; 3]], extra: &str) -> Value {
+    let text = format!("{extra}\n[outputs]\nprofile = true\n");
+    serde_json::from_str(&to_json(&solve(&input(atoms, &text)).unwrap())).unwrap()
+}
+
+fn stop_resolves_and_open_solves(outcome: &Value) -> Vec<(u64, u64)> {
+    (steps(outcome).iter())
+        .map(|s| (count(&s["stop_resolves"]), count(&s["open_solves"])))
+        .collect()
+}
+
+#[test]
+fn a_stop_on_open_bands_solves_them_again_and_evaluates_one_more_density() {
+    let outcome = carbon(&TWO, "");
+    let record = stop_resolves_and_open_solves(&outcome);
+    let (&(resolves, open), before) = record.split_last().unwrap();
+    assert!(open > 0, "the last step's first solves leave a band open");
+    assert_eq!(resolves, 1);
+    assert!(before.iter().any(|&(_, open)| open > 0));
+    assert!(before.iter().all(|&(resolves, _)| resolves == 0));
+    for step in steps(&outcome) {
+        assert_eq!(
+            count(&step["density_evaluations"]),
+            1 + count(&step["stop_resolves"]),
+            "a Kerker step evaluates its output density, again after a strict re-solve"
+        );
+    }
+}
+
+#[test]
+fn a_run_whose_last_step_left_no_band_open_solves_nothing_again() {
+    let outcome = carbon(&TWO, "\n[spin]\nmoments = [-1.5, -1.0]\n");
+    let record = stop_resolves_and_open_solves(&outcome);
+    assert_eq!(record.last().unwrap().1, 0);
+    assert!(record.iter().any(|&(_, open)| open > 0));
+    assert!(record.iter().all(|&(resolves, _)| resolves == 0));
 }

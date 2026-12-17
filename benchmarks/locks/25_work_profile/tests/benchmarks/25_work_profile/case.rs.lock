@@ -1,3 +1,3 @@
-sha256 = "b552c6dbfea788c48f06d0d18d595f8f94089abdc65b767b53a71020cb2cd007"
-reviewer = "fable-review-83-cd492f8"
-reason = "New case 25 measure: derives each step's S columns, coarse transforms, Rayleigh-Ritz solves and density evaluations from H columns, 8 occupied bands and 2 k-points, and reports the largest gap."
+sha256 = "d31edf02056bb7a548735359fbee3a966cfb6ad1d81a51ea8456383a3edaaeaf"
+reviewer = "fable-review-90-1c340e5"
+reason = "Case 25's identities stay exact: a step that solves open bands again strictly at the stop evaluates one more density, with its spectrum and one inverse per occupied band, and the profile names it in the new per-step count stop_resolves (0 or 1); densities evaluated = steps + stop re-solves."

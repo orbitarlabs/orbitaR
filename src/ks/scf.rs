@@ -1,16 +1,18 @@
-use super::crystal::{Crystal, Density, Field, Start, Vectors};
+use super::crystal::{Bands, Crystal, Density, Field, Settled, Start, Vectors};
 use super::diagnosis::Diagnosis;
 use super::mixer::MIXING_DAMPING;
 use super::profile::{Counts, Mark, Preconditioner, Profile, Seconds, StepProfile};
 use super::snapshot::{CheckpointFiles, OpenCheckpoint, Snapshot};
-use super::{Discretization, Failure, Mixer, Scf, Weight, occupy};
+use super::{Discretization, Failure, Mixer, Occupied, Scf, Weight, occupy};
 use crate::model::{Draft, KPoints, Smearing, Spec};
 use crate::paw::Dataset;
-use crate::pw::{Pool, timed};
+use crate::pw::{BandStop, Pool, timed};
 use std::num::NonZeroUsize;
 use std::ops::RangeFrom;
 use std::time::Instant;
 
+const SCF_OPEN_BANDS: usize = 5;
+const BANDS_PER_OPEN_BAND: usize = 4;
 const FIRST_EIGENSOLVER_RESIDUAL_TOLERANCE: f64 = 2.5e-2;
 const EIGENSOLVER_TOLERANCE_PER_DENSITY_CHANGE: f64 = 0.02;
 const EIGENSOLVER_TOLERANCE_BOUNDS: [f64; 2] = [1e-13, 5e-3];
@@ -309,6 +311,54 @@ impl Iteration<Start> {
 }
 
 impl ScfProblem<'_> {
+    fn solved(
+        &self,
+        field: &Field,
+        guesses: Vec<Vec<Start>>,
+        stop: BandStop,
+        input: &Density,
+        seconds: &mut Seconds,
+        counts: &mut Counts,
+    ) -> Result<Solved, Failure> {
+        let (crystal, pool) = (self.crystal, self.pool.as_ref());
+        let bands = timed(Some(&mut seconds.bands), || {
+            crystal.bands(pool, field, guesses, stop)
+        });
+        for b in bands.iter().flatten() {
+            *counts += b.counts;
+            seconds.band_tasks += b.tasks;
+        }
+        let eigenvalues: Vec<Vec<Vec<f64>>> = (bands.iter())
+            .map(|spin| {
+                (spin.iter())
+                    .map(|b| b.values[..stop.converged].to_vec())
+                    .collect()
+            })
+            .collect();
+        let occupied = occupy(
+            self.smearing,
+            self.width,
+            &eigenvalues,
+            self.weights,
+            crystal.electrons,
+        )
+        .map_err(Failure::Invalid)?;
+        let counted = occupied.counted();
+        let (output, kinetic_ha) = timed(Some(&mut seconds.output_density), || {
+            on(pool, || crystal.output(&bands, &counted))
+        });
+        let change = crystal.change(input, &output);
+        Ok(Solved {
+            bands,
+            eigenvalues,
+            occupied,
+            counted,
+            output,
+            kinetic_ha,
+            change,
+        })
+    }
+
     fn density_values(&self, density: &Density) -> Vec<f64> {
         self.crystal
             .components(density)
@@ -350,30 +400,37 @@ impl ScfProblem<'_> {
                 crystal.field(&input, &crystal.fine(&input))
             })
         });
-        let bands = timed(Some(&mut seconds.bands), || {
-            crystal.bands(pool.as_ref(), &field, guesses, reported, tolerance)
-        });
-        for b in bands.iter().flatten() {
-            counts += b.counts;
-            seconds.band_tasks += b.tasks;
-        }
-        let eigenvalues: Vec<Vec<Vec<f64>>> = (bands.iter())
-            .map(|spin| {
-                (spin.iter())
-                    .map(|b| b.values[..reported].to_vec())
-                    .collect()
-            })
-            .collect();
-        let occupied = occupy(
-            self.smearing,
-            self.width,
-            &eigenvalues,
-            self.weights,
-            crystal.electrons,
-        )
-        .map_err(Failure::Invalid)?;
+        let open = match step {
+            1 => 0,
+            _ => SCF_OPEN_BANDS.min(reported / BANDS_PER_OPEN_BAND),
+        };
+        let stop = BandStop {
+            converged: reported,
+            open,
+            tolerance,
+        };
+        let first = self.solved(&field, guesses, stop, &input, seconds, &mut counts)?;
+        let open_solves = first.open_solves();
+        let stop_resolves = usize::from(needs_strict_solve(&first, self.stops));
+        let solved = match stop_resolves {
+            0 => first,
+            _ => {
+                let strict = BandStop { open: 0, ..stop };
+                let warm = first.into_warm_starts();
+                self.solved(&field, warm, strict, &input, seconds, &mut counts)?
+            }
+        };
+        let converged = solved.settled().all(|s| s == Settled::Strict);
+        let Solved {
+            bands,
+            eigenvalues,
+            occupied,
+            counted,
+            output,
+            kinetic_ha,
+            change,
+        } = solved;
         let top = top_share(&occupied.occupations, crystal.spins);
-        let counted = occupied.counted();
         let short = self.smeared && holds_charge(top);
         let grown = match short && self.adaptive && step > 1 {
             true => (reported
@@ -381,11 +438,6 @@ impl ScfProblem<'_> {
             .min(self.most),
             false => reported,
         };
-        let (output, kinetic_ha) = timed(Some(&mut seconds.output_density), || {
-            on(pool.as_ref(), || crystal.output(&bands, &counted))
-        });
-        let change = crystal.change(&input, &output);
-        let converged = bands.iter().flatten().all(|b| b.converged);
         let growing = self.adaptive && short && reported < self.most;
         let done = below(change, self.stops) && converged && !growing;
         let terms = |of: &Field| Energies {
@@ -425,6 +477,8 @@ impl ScfProblem<'_> {
                     density_residual: change.0,
                     eigensolver_tolerance: used_tolerance,
                     preconditioner,
+                    open_solves,
+                    stop_resolves,
                     counts,
                 });
             }
@@ -652,6 +706,36 @@ impl State {
         }
         Failure::Unconverged(message)
     }
+}
+
+struct Solved {
+    bands: Vec<Vec<Bands>>,
+    eigenvalues: Vec<Vec<Vec<f64>>>,
+    occupied: Occupied,
+    counted: Vec<Vec<Vec<f64>>>,
+    output: Density,
+    kinetic_ha: f64,
+    change: (f64, f64, f64),
+}
+
+impl Solved {
+    fn settled(&self) -> impl Iterator<Item = Settled> + '_ {
+        self.bands.iter().flatten().map(|b| b.settled)
+    }
+
+    fn into_warm_starts(self) -> Vec<Vec<Start>> {
+        (self.bands.into_iter())
+            .map(|spin| spin.into_iter().map(|b| Start::Warm(b.vectors)).collect())
+            .collect()
+    }
+
+    fn open_solves(&self) -> usize {
+        self.settled().filter(|&s| s == Settled::Open).count()
+    }
+}
+
+fn needs_strict_solve(solved: &Solved, stops: (f64, f64, f64)) -> bool {
+    solved.open_solves() > 0 && below(solved.change, stops)
 }
 
 fn strongly_damped(weight: &Weight) -> bool {
