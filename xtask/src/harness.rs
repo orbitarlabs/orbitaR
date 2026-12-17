@@ -622,7 +622,7 @@ impl Output<'_> {
 #[derive(Clone, Copy)]
 enum Timed {
     Input(Option<f64>),
-    Frozen(f64),
+    Frozen(rival::FrozenStop),
 }
 
 pub(crate) struct Block<'a> {
@@ -727,7 +727,7 @@ impl<'a> Block<'a> {
     fn stop(&self) -> Option<f64> {
         match self.stop {
             Timed::Input(stop) => stop,
-            Timed::Frozen(stop) => Some(stop),
+            Timed::Frozen(frozen) => Some(frozen.stop),
         }
     }
 
@@ -740,6 +740,18 @@ impl<'a> Block<'a> {
 
     fn exit_checked(&self) -> bool {
         self.criterion().is_some()
+    }
+
+    fn pair_start(&self) -> Option<f64> {
+        match self.stop {
+            Timed::Input(_) => None,
+            Timed::Frozen(frozen) => Some(frozen.coarse()),
+        }
+    }
+
+    fn stress_start(&self, code: rival::Rival, energy_stop: f64) -> f64 {
+        (self.pair_start())
+            .unwrap_or_else(|| code.stop_kind(rival::Mode::Stress).start_or(energy_stop))
     }
 
     fn step_cap(&self) -> Option<usize> {
@@ -1648,7 +1660,7 @@ impl Session {
                                 let checked = rivals.measure_reference(
                                     job,
                                     b.datasets,
-                                    job.code.stop_kind(rival::Mode::Stress).start_or(stop),
+                                    b.stress_start(job.code, stop),
                                     rivals.pressure_observable(),
                                     (rival::Clocks::Loss, timeout),
                                 );
@@ -1806,6 +1818,13 @@ impl Session {
                 });
                 let exit = |b: &Block, run: &engine::Run| -> Result<speed::ExitReading, String> {
                     let at = (b.code(), b.index);
+                    let not_looser = |coarse: f64| match b.stop() {
+                        Some(stop) if coarse <= stop => Ok(()),
+                        stop => Err(format!(
+                            "its pressure pair starts at {coarse:e}, looser than its frozen stop {}",
+                            stop.map_or("(none)".to_owned(), |s| format!("{s:e}"))
+                        )),
+                    };
                     let energy_ha = (run.steps.last()).ok_or("no SCF step line")?.free_energy_ha;
                     let (energy_resolution_ha, pressure_gpa, pressure_resolution_gpa, reference) =
                         match &b.rival {
@@ -1819,9 +1838,14 @@ impl Session {
                                 let pairs = pairs.borrow();
                                 let pair =
                                     pairs.get(&at).ok_or("no certified pressure reference")?;
+                                not_looser(pair.coarse_stop())?;
                                 (resolution, p, p_resolution, pair.pressure_reference())
                             }
                             None => {
+                                let coarse = speed::reference_stop(b).map_err(|f| match f {
+                                    engine::Failure::Harness(e) | engine::Failure::Engine(e) => e,
+                                })?;
+                                not_looser(coarse)?;
                                 let p_ref = (pressures.borrow().get(&at).cloned())
                                     .ok_or("no pressure reference")??;
                                 let p_check = (check_pressures.borrow().get(&at).copied())
@@ -1846,6 +1870,10 @@ impl Session {
                 let checks = speed::Checks {
                     guard,
                     exit: stops.is_some().then_some(&exit as speed::ExitCheck),
+                    misses: match self.pilot {
+                        true => speed::Misses::Collected,
+                        false => speed::Misses::Fatal,
+                    },
                 };
                 let ran = guarded.and_then(|()| {
                     speed::time(

@@ -326,6 +326,10 @@ pub(crate) struct Pair {
 }
 
 impl Pair {
+    pub(crate) fn coarse_stop(&self) -> f64 {
+        self.coarse.stop.value()
+    }
+
     pub(crate) fn pressure_reference(&self) -> PressureReference {
         PressureReference {
             pressure_gpa: self.tight.pressure(),

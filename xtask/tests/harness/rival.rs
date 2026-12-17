@@ -2634,6 +2634,12 @@ const FROZEN_STOPS: [(&str, &str, f64, &str); 3] = [
     ("qe", "conv_thr", 3e-5, "6e-5"),
     ("abinit", "tolvrs", 2e-5, "2e-5"),
 ];
+const REFERENCE_STOPS: [(&str, &str); 3] =
+    [("orbitar", "1e-11"), ("qe", "1e-11"), ("abinit", "1e-14")];
+
+fn reference_stop(code: &str) -> &'static str {
+    REFERENCE_STOPS.iter().find(|r| r.0 == code).unwrap().1
+}
 pub(crate) const STRESSED_PW: &str =
     "if grep -q 'tstress = .true.' pw.in; then qe_stress ${p:-1}; fi";
 pub(crate) const STRESSED_ABINIT: &str =
@@ -2643,7 +2649,8 @@ pub(crate) fn frozen(codes: &[&str]) -> String {
     let stop = |code: &&str| {
         let (_, criterion, stop, _) = FROZEN_STOPS.iter().find(|f| f.0 == *code).unwrap();
         format!(
-            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = {stop:e}\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
+            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = {stop:e}\nrule = \"r\"\nreference_stop = {}\ncells = []\nrows = []\n",
+            reference_stop(code)
         )
     };
     format!("{TUNED}{}", codes.iter().map(stop).collect::<String>())
@@ -2823,7 +2830,7 @@ fn a_calibrated_claim_times_each_rival_on_its_own_criterion_at_its_frozen_stop_w
 #[test]
 fn orbitars_exit_pressure_scatter_is_its_check_runs_distance_from_its_reference_run() {
     let body = "tol=$(sed -n 's/^energy_tolerance_ha = //p' input.toml)\n\
-                p=$(awk -v t=\"$tol\" 'BEGIN {print 0.01 + (t < 1e-9 ? 0.001 : 0)}')\n\
+                p=$(awk -v t=\"$tol\" 'BEGIN {print 0.01 + (t < 1e-10 ? 0.001 : 0)}')\n\
                 sig=$(awk -v p=\"$p\" 'BEGIN {print -p / 29421.015697}')\nstep -2";
     let (outcome, record) = calibrated("rival-exit-orbitar-scatter", ("", "", body));
     assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
@@ -2840,7 +2847,7 @@ fn orbitars_exit_pressure_scatter_is_its_check_runs_distance_from_its_reference_
 fn exit_terms(name: &str, input: &str, atoms: f64) {
     let pw = "c=$(awk '/conv_thr/ {print $3}' pw.in)\n\
               e=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? \"-4.00000003\" : (c < 4e-9) ? \"-4.00000002\" : \"-4.00000000\"}')\n\
-              p=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? 1.002 : (c < 4e-9) ? 1.001 : 1}')\n\
+              p=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? 1.002 : (c < 1e-10) ? 1.001 : 1}')\n\
               qe_stress() {\n\
                   awk -v p=\"$1\" 'BEGIN {\n\
                       print \"total   stress  (Ry/bohr**3)                   (kbar)     P= \" p\n\
@@ -2963,6 +2970,98 @@ fn a_qe_stop_frozen_in_hartree_runs_and_is_labelled_as_conv_thr_in_rydberg() {
             .any(|l| l.contains("2e-10 Ry conv_thr from TUNED.toml timed_stop")),
         "{labels:?}: {record}"
     );
+}
+
+#[test]
+fn an_exit_checked_rival_measures_its_pressure_pair_at_tuneds_reference_stop_and_the_decade_looser()
+{
+    let (outcome, record) = calibrated("rival-exit-pair-stops", ("", "", "step -2"));
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    for (code, stop, coarse, tight) in [
+        ("qe", "stop_ha", 1e-10, 1e-11),
+        ("abinit", "tolvrs", 1e-13, 1e-14),
+    ] {
+        for b in blocks(&record, code) {
+            let pair = &b["pressure_reference"];
+            assert_eq!(pair["coarse"][stop], json!(coarse), "{code}: {b}");
+            assert_eq!(pair["tight"][stop], json!(tight), "{code}: {b}");
+        }
+    }
+}
+
+#[test]
+fn tuned_refuses_for_every_code_a_pressure_pair_that_starts_looser_than_its_frozen_stop() {
+    for (code, name, looser) in [
+        ("orbitar", "orbitaR", "1e-4"),
+        ("qe", "qe", "3e-4"),
+        ("abinit", "abinit", "2e-4"),
+    ] {
+        let (_, _, stop, _) = FROZEN_STOPS.iter().find(|f| f.0 == code).unwrap();
+        let tuned = frozen(&["orbitar", "qe", "abinit"]);
+        let (head, tail) = tuned.split_once(&format!("[{code}.timed_stop]")).unwrap();
+        let tail = tail.replacen(
+            &format!("reference_stop = {}", reference_stop(code)),
+            &format!("reference_stop = {stop:e}"),
+            1,
+        );
+        let tuned = format!("{head}[{code}.timed_stop]{tail}");
+        let root = rivals_tree(
+            &format!("rival-pair-looser-{code}"),
+            INPUT,
+            &tuned,
+            PW,
+            ABINIT,
+        );
+        let (outcome, _) = claim(&root, true);
+        assert!(
+            matches!(&outcome, Outcome::Fail(f) if f.contains(&format!(
+                "benchmarks/TUNED.toml: {name}'s pressure pair starts at {looser}, looser than its frozen stop {stop:e}"
+            ))),
+            "{code}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pilot_runs_past_each_exit_miss_records_every_blocks_rows_and_fails_naming_every_miss() {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in); p=$(awk -v s=\"$s\" 'BEGIN {print (s > 5e-6 ? 1.1 : 1)}')";
+    let pw = format!("e=-4.00000000\n{pw}\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let root = rivals_tree("rival-exit-pilot", INPUT, &tuned, &pw, &abinit);
+    let body = "if grep -qx 'energy_tolerance_ha = 0.00001' input.toml; then step -2.0000001; else step -2; fi";
+    let bin = fake(&root, body);
+    let session = Session::new(&root, &bin, Tier::Claim, &root.join("records"))
+        .with_rivals(&root.join("rivals"))
+        .with_pilot();
+    let outcome = session.evaluate("1_a", both);
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("records/1_a.json")).unwrap())
+            .unwrap();
+    let Outcome::Fail(why) = &outcome else {
+        panic!("{outcome:?}")
+    };
+    for code in ["qe", "orbitar"] {
+        assert!(
+            why.contains(&format!(
+                "frozen stop for {code} misses on input at 8 threads: recalibrate"
+            )),
+            "{code}: {why}"
+        );
+    }
+    for code in ["orbitar", "qe", "abinit"] {
+        let found = blocks(&record, code);
+        assert!(!found.is_empty(), "{code}: {record}");
+        for b in found {
+            let rows = b["exit_checks"].as_array().unwrap();
+            assert_eq!(rows.len(), 2, "{code}: one warm-up and one timed run: {b}");
+            assert_eq!(
+                rows.iter().all(|r| r["passes"] == true),
+                code == "abinit",
+                "{code}: {b}"
+            );
+        }
+    }
 }
 
 fn collected_live(name: &str, (pw, body): (&str, &str)) -> (Outcome, Value, Vec<String>, String) {

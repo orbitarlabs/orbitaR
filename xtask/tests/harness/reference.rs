@@ -67,10 +67,11 @@ fn a_reference_still_drifting_through_the_six_tolvrs_decades_is_unmeasured() {
     );
     let runs = std::fs::read_to_string(log).unwrap();
     let stops: Vec<f64> = runs.lines().map(|line| line.parse().unwrap()).collect();
-    assert_eq!(stops.len(), 7, "{stops:?}");
-    for pair in stops.windows(2) {
-        assert_eq!(pair[1], pair[0] / 10.0);
-    }
+    assert_eq!(
+        stops,
+        [1e-12, 1e-13, 1e-14, 1e-15, 1e-16, 1e-17, 1e-18],
+        "{stops:?}"
+    );
     assert_eq!(
         stops[0], 1e-12,
         "ABINIT accuracy level 6 sets tolvrs to 1.0d-12: https://docs.abinit.org/variables/basic/#accuracy"
