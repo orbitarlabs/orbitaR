@@ -211,6 +211,20 @@ impl Ours {
     }
 }
 
+pub(crate) struct RivalRun {
+    pub(crate) run: Run,
+    pub(crate) deck_sha256: String,
+    pub(crate) retried: bool,
+}
+
+impl std::ops::Deref for RivalRun {
+    type Target = Run;
+
+    fn deref(&self) -> &Run {
+        &self.run
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Criterion {
@@ -264,6 +278,8 @@ pub(crate) struct TimedStop {
 pub(crate) struct ReferenceRun {
     pub(crate) cell: String,
     pub(crate) stop: f64,
+    pub(crate) retried: bool,
+    pub(crate) deck_sha256: String,
     pub(crate) steps: usize,
     pub(crate) seconds: f64,
     pub(crate) energy_ha: f64,
@@ -287,6 +303,7 @@ pub(crate) struct StopRow {
     pub(crate) energy_scatter_ha_per_atom: f64,
     pub(crate) pressure_scatter_gpa: f64,
     pub(crate) passes: bool,
+    pub(crate) retried: bool,
     pub(crate) deck_sha256: String,
     pub(crate) output_sha256: String,
 }
@@ -1365,7 +1382,7 @@ impl Rivals {
         mode: Mode,
         clocks: Clocks,
         timeout: Duration,
-    ) -> Result<Run, Failure> {
+    ) -> Result<RivalRun, Failure> {
         let (code, adapter) = (job.code, job.code.adapter());
         let (datasets, mut text) = self
             .input(job, jth, stop_ha, mode)
@@ -1378,14 +1395,10 @@ impl Rivals {
                 .chain((datasets.iter()).map(|(_, path, bytes)| (path.clone(), bytes.as_slice())))
                 .collect();
             let build = |_: &Path| Ok(self.command(job));
+            let deck_sha256 = super::reuse::sha256(text.as_bytes());
             let capture = (mode == Mode::Stress)
                 .then(|| {
-                    engine::ColdDir::new(
-                        self.evidence_dir(),
-                        &self.runs,
-                        super::reuse::sha256(text.as_bytes()),
-                    )
-                    .map(std::rc::Rc::new)
+                    engine::ColdDir::new(self.evidence_dir(), &self.runs).map(std::rc::Rc::new)
                 })
                 .transpose()
                 .map_err(Failure::Harness)?;
@@ -1421,7 +1434,11 @@ impl Rivals {
                 retried = true;
                 text = retry;
             } else {
-                return result;
+                return result.map(|run| RivalRun {
+                    run,
+                    deck_sha256,
+                    retried,
+                });
             }
         }
     }

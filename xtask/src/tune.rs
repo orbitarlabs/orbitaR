@@ -209,12 +209,12 @@ fn energy_run(
         job.mixing = mixing.to_vec();
     }
     let fitted = job.layout.added_to(layout);
-    (rivals.run(&job, jth, STOP_HA, Mode::Energy, Clocks::Loss, timeout)).map_err(|f| match fitted
-        .is_empty()
-    {
-        true => f,
-        false => f.map(|e| format!("with {}: {e}", fitted.join(", "))),
-    })
+    (rivals.run(&job, jth, STOP_HA, Mode::Energy, Clocks::Loss, timeout))
+        .map(|ran| ran.run)
+        .map_err(|f| match fitted.is_empty() {
+            true => f,
+            false => f.map(|e| format!("with {}: {e}", fitted.join(", "))),
+        })
 }
 
 fn on_cell(

@@ -869,6 +869,8 @@ fn replay_pressure(name: &str, cap_tight: bool, damage: impl FnOnce(&mut Value))
         "stress_1e-13"
     };
     assert_eq!(decks[tight], pair["tight"]["deck_sha256"]);
+    assert_eq!(pair["coarse"]["retried"], false, "{pair}");
+    assert_eq!(pair["tight"]["retried"], cap_tight, "{pair}");
     assert_ne!(decks["check"], decks["stress_1e-13"]);
     assert_ne!(decks["check"], decks["reference"]);
     damage(block);
@@ -926,5 +928,52 @@ fn a_pair_with_a_cold_retry_is_reused_with_its_actual_deck() {
         replayed_pressure(&second)["reused"].is_object(),
         "{:?}",
         why_of(&second, "abinit")
+    );
+}
+
+#[test]
+fn a_retry_flag_that_disagrees_with_its_deck_requires_a_fresh_run() {
+    let second = replay_pressure("reuse-retry-flag-disagrees", true, |block| {
+        block["pressure_reference"]["tight"]["retried"] = json!(false);
+    });
+    let block = replayed_pressure(&second);
+    assert!(block["reused"].is_null(), "{block}");
+    let reasons = why_of(&second, "abinit");
+    assert!(
+        reasons
+            .iter()
+            .any(|s| s.ends_with("it holds no reference pressure")),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn a_pair_recorded_before_the_retry_flag_is_reused_by_either_deck() {
+    let second = replay_pressure("reuse-retry-flag-absent", true, |block| {
+        let pair = &mut block["pressure_reference"];
+        for sample in ["coarse", "tight"] {
+            pair[sample].as_object_mut().unwrap().remove("retried");
+        }
+    });
+    assert!(
+        replayed_pressure(&second)["reused"].is_object(),
+        "{:?}",
+        why_of(&second, "abinit")
+    );
+}
+
+#[test]
+fn a_plain_pair_flagged_retried_requires_a_fresh_run() {
+    let second = replay_pressure("reuse-retry-flag-on-plain", false, |block| {
+        block["pressure_reference"]["tight"]["retried"] = json!(true);
+    });
+    let block = replayed_pressure(&second);
+    assert!(block["reused"].is_null(), "{block}");
+    let reasons = why_of(&second, "abinit");
+    assert!(
+        reasons
+            .iter()
+            .any(|s| s.ends_with("it holds no reference pressure")),
+        "{reasons:?}"
     );
 }
