@@ -37,7 +37,7 @@ pub(crate) struct Checks<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ExitRow {
+pub(crate) struct Judged {
     pub(crate) energy_change_ha_per_atom: f64,
     pub(crate) energy_resolution_ha_per_atom: f64,
     pub(crate) energy_scatter_ha_per_atom: f64,
@@ -49,32 +49,54 @@ pub(crate) struct ExitRow {
     pub(crate) passes: bool,
 }
 
-fn exit_row(at: &Exit, (e_ref, shift): (f64, f64), atoms: usize) -> ExitRow {
+pub(crate) struct Gap<'a> {
+    pub(crate) change: f64,
+    pub(crate) resolutions: &'a [f64],
+    pub(crate) scatter: f64,
+}
+
+pub(crate) fn judged(atoms: usize, energy_ha: Gap, pressure_gpa: Gap, budget_gpa: f64) -> Judged {
     let n = atoms as f64;
-    let reference = at.reference;
-    let energy_change_ha_per_atom = (at.energy_ha - e_ref).abs() / n;
-    let energy_resolution_ha_per_atom = at.energy_resolution_ha / n;
-    let energy_scatter_ha_per_atom = shift.abs() / n;
+    let energy_change_ha_per_atom = energy_ha.change.abs() / n;
+    let energy_resolution_ha_per_atom = energy_ha.resolutions.iter().sum::<f64>() / n;
+    let energy_scatter_ha_per_atom = energy_ha.scatter.abs() / n;
     let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM;
-    let pressure_change_gpa = (at.pressure_gpa - reference.pressure_gpa).abs();
-    let pressure_resolution_gpa = at.pressure_resolution_gpa + reference.resolution_gpa;
-    let pressure_bound_gpa = at.budget_gpa;
-    ExitRow {
+    let pressure_change_gpa = pressure_gpa.change.abs();
+    let pressure_resolution_gpa = pressure_gpa.resolutions.iter().sum::<f64>();
+    let pressure_scatter_gpa = pressure_gpa.scatter.abs();
+    Judged {
         energy_change_ha_per_atom,
         energy_resolution_ha_per_atom,
         energy_scatter_ha_per_atom,
         energy_bound_ha_per_atom,
         pressure_change_gpa,
         pressure_resolution_gpa,
-        pressure_scatter_gpa: reference.scatter_gpa,
-        pressure_bound_gpa,
+        pressure_scatter_gpa,
+        pressure_bound_gpa: budget_gpa,
         passes: energy_change_ha_per_atom
             + energy_resolution_ha_per_atom
             + energy_scatter_ha_per_atom
             <= energy_bound_ha_per_atom
-            && pressure_change_gpa + pressure_resolution_gpa + reference.scatter_gpa
-                <= pressure_bound_gpa,
+            && pressure_change_gpa + pressure_resolution_gpa + pressure_scatter_gpa <= budget_gpa,
     }
+}
+
+fn exit_row(at: &Exit, (e_ref, shift): (f64, f64), atoms: usize) -> Judged {
+    let reference = at.reference;
+    judged(
+        atoms,
+        Gap {
+            change: at.energy_ha - e_ref,
+            resolutions: &[at.energy_resolution_ha],
+            scatter: shift,
+        },
+        Gap {
+            change: at.pressure_gpa - reference.pressure_gpa,
+            resolutions: &[at.pressure_resolution_gpa, reference.resolution_gpa],
+            scatter: reference.scatter_gpa,
+        },
+        at.budget_gpa,
+    )
 }
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&Block, f64, Pass) -> Result<Run, Failure>;
@@ -138,7 +160,7 @@ pub(crate) struct BlockRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timed_stop_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) exit_checks: Vec<ExitRow>,
+    pub(crate) exit_checks: Vec<Judged>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -369,7 +391,7 @@ pub(crate) fn time(
         during.borrow_mut()[i].push(gate.after(&at, speed, start)?);
         out
     };
-    let exits: RefCell<Vec<Vec<ExitRow>>> =
+    let exits: RefCell<Vec<Vec<Judged>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
     let judged = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
         let out = judged(i)?;
