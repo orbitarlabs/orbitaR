@@ -622,7 +622,7 @@ impl Output<'_> {
 #[derive(Clone, Copy)]
 enum Timed {
     Input(Option<f64>),
-    Frozen(rival::FrozenStop),
+    Frozen(f64),
 }
 
 pub(crate) struct Block<'a> {
@@ -727,14 +727,14 @@ impl<'a> Block<'a> {
     fn stop(&self) -> Option<f64> {
         match self.stop {
             Timed::Input(stop) => stop,
-            Timed::Frozen(frozen) => Some(frozen.stop),
+            Timed::Frozen(stop) => Some(stop),
         }
     }
 
     fn criterion(&self) -> Option<rival::Criterion> {
         match self.stop {
             Timed::Input(_) => None,
-            Timed::Frozen(frozen) => Some(frozen.criterion),
+            Timed::Frozen(_) => Some(rival::Criterion::timed(self.rival.as_ref().map(|j| j.code))),
         }
     }
 
@@ -1589,8 +1589,16 @@ impl Session {
                     }
                     match ours.rival(code, rivals) {
                         Ok(mut block) => {
-                            if let Some(stop) = stops.as_ref().and_then(|s| s.rivals.get(&code)) {
-                                block.stop = Timed::Frozen(*stop);
+                            if let Some(stops) = &stops {
+                                let Some(&stop) = stops.rivals.get(&code) else {
+                                    let why = format!(
+                                        "{} holds no {} timed stop",
+                                        rival::TUNED,
+                                        code.adapter().name()
+                                    );
+                                    return vec![trace.failed(name, engine::Failure::Harness(why))];
+                                };
+                                block.stop = Timed::Frozen(stop);
                             }
                             blocks.push(block)
                         }
@@ -1882,6 +1890,7 @@ impl Session {
                                 .filter(|t| {
                                     matches!(failure, engine::Failure::Engine(_))
                                         || !t.record.refused_pairs.is_empty()
+                                        || !t.record.exit_checks.is_empty()
                                 })
                                 .map(|t| json!(t.record)),
                         );

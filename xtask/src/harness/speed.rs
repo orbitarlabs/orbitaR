@@ -49,6 +49,21 @@ pub(crate) struct Judged {
     pub(crate) passes: bool,
 }
 
+impl Judged {
+    fn within(&self) -> bool {
+        self.energy_change_ha_per_atom
+            + self.energy_resolution_ha_per_atom
+            + self.energy_scatter_ha_per_atom
+            <= self.energy_bound_ha_per_atom
+            && self.pressure_change_gpa + self.pressure_resolution_gpa + self.pressure_scatter_gpa
+                <= self.pressure_bound_gpa
+    }
+
+    fn proven(&self) -> bool {
+        self.passes && self.within() && self.energy_bound_ha_per_atom == SHARE * DELTA_HA_PER_ATOM
+    }
+}
+
 pub(crate) struct Gap<'a> {
     pub(crate) change: f64,
     pub(crate) resolutions: &'a [f64],
@@ -64,7 +79,7 @@ pub(crate) fn judged(atoms: usize, energy_ha: Gap, pressure_gpa: Gap, budget_gpa
     let pressure_change_gpa = pressure_gpa.change.abs();
     let pressure_resolution_gpa = pressure_gpa.resolutions.iter().sum::<f64>();
     let pressure_scatter_gpa = pressure_gpa.scatter.abs();
-    Judged {
+    let mut row = Judged {
         energy_change_ha_per_atom,
         energy_resolution_ha_per_atom,
         energy_scatter_ha_per_atom,
@@ -73,12 +88,10 @@ pub(crate) fn judged(atoms: usize, energy_ha: Gap, pressure_gpa: Gap, budget_gpa
         pressure_resolution_gpa,
         pressure_scatter_gpa,
         pressure_bound_gpa: budget_gpa,
-        passes: energy_change_ha_per_atom
-            + energy_resolution_ha_per_atom
-            + energy_scatter_ha_per_atom
-            <= energy_bound_ha_per_atom
-            && pressure_change_gpa + pressure_resolution_gpa + pressure_scatter_gpa <= budget_gpa,
-    }
+        passes: false,
+    };
+    row.passes = row.within();
+    row
 }
 
 fn exit_row(at: &Exit, (e_ref, shift): (f64, f64), atoms: usize) -> Judged {
@@ -401,21 +414,24 @@ pub(crate) fn time(
         let b = &blocks[i];
         let reference = references.get(&key(b)).and_then(|r| r.as_ref().ok());
         let row = (reference.ok_or("no E_ref".to_owned()))
-            .and_then(|&(e_ref, shift, _)| Ok(exit_row(&exit(b, run)?, (e_ref, shift), b.atoms)));
-        let verdict = match &row {
-            Ok(row) if row.passes => Ok(()),
-            Ok(row) => Err(format!("exit check: {row:?}")),
-            Err(e) => Err(format!("exit check: {e}")),
-        };
-        if let Ok(row) = row {
-            exits.borrow_mut()[i].push(row);
-        }
-        match verdict {
-            Ok(()) => Ok(out),
-            Err(loss) => {
-                println!("speed: {}: lost: {loss}", b.at());
-                Ok(Err(loss))
-            }
+            .and_then(|&(e_ref, shift, _)| Ok(exit_row(&exit(b, run)?, (e_ref, shift), b.atoms)))
+            .map_err(|e| {
+                Failure::Harness(format!(
+                    "{}: no exit check at the frozen stop: {e}; recalibrate",
+                    b.at()
+                ))
+            })?;
+        let passes = row.passes;
+        let missed = format!(
+            "frozen stop for {} misses on {} at {} threads: recalibrate; exit check {row:?}",
+            b.code(),
+            b.input,
+            b.threads.unwrap_or(NonZeroUsize::MIN)
+        );
+        exits.borrow_mut()[i].push(row);
+        match passes {
+            true => Ok(out),
+            false => Err(Failure::Harness(missed)),
         }
     };
     let mut warmups = vec![Value::Null; blocks.len()];
@@ -524,7 +540,7 @@ pub(crate) fn time(
                 steps: runs.iter().map(|r| r.steps.len()).collect(),
                 e_ref_steps,
                 wall_s: runs.iter().map(|r| r.seconds).collect(),
-                timed_stop: b.stop(),
+                timed_stop: (b.stop()).map(|s| b.criterion().map_or(s, |c| c.as_written(s))),
                 timed_criterion: b.criterion(),
                 timed_stop_source: (b.stop()).map(|_| {
                     match b.exit_checked() {
@@ -612,7 +628,27 @@ pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
         Code::Rival(code) => Some(code),
     });
     match (block.timed_stop_source.as_deref(), block.timed_criterion) {
-        (Some(TUNED_STOP), Some(criterion)) if criterion == own && block.timed_stop.is_some() => {}
+        (Some(TUNED_STOP), Some(criterion)) if criterion == own => {
+            if block.timed_stop.is_none() {
+                return Err(format!(
+                    "holds for {at} a TUNED.toml timed stop on {} without its value",
+                    own.name()
+                ));
+            }
+            let warm = usize::from(block.warmup["t_delta_s"].as_f64().is_some());
+            let runs = block.t_delta_s.len() + warm;
+            if block.exit_checks.len() != runs {
+                return Err(format!(
+                    "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
+                    block.exit_checks.len()
+                ));
+            }
+            if let Some(row) = block.exit_checks.iter().find(|row| !row.proven()) {
+                return Err(format!(
+                    "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
+                ));
+            }
+        }
         (Some(TUNED_STOP), criterion) => {
             return Err(format!(
                 "holds for {at} a TUNED.toml timed stop on {}, but its code's timed criterion is {}",
@@ -624,6 +660,11 @@ pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
             return Err(format!(
                 "holds for {at} a timed criterion {} without a TUNED.toml timed stop",
                 criterion.name()
+            ));
+        }
+        _ if !block.exit_checks.is_empty() => {
+            return Err(format!(
+                "holds for {at} exit checks without a TUNED.toml timed stop"
             ));
         }
         _ => {}
@@ -992,7 +1033,7 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             for b in [timed[r], timed[o]] {
                 match (b.timed_stop, &b.timed_stop_source) {
                     (Some(stop), Some(source)) => {
-                        let unit = b.timed_criterion.map_or("Ha", Criterion::name);
+                        let unit = b.timed_criterion.map_or("Ha", Criterion::unit);
                         _ = stops.insert((source.clone(), unit, stop.to_bits()))
                     }
                     _ => unproven = true,

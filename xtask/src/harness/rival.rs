@@ -249,6 +249,21 @@ impl Criterion {
             Self::Tolvrs => "tolvrs",
         }
     }
+
+    pub(crate) fn as_written(self, stop: f64) -> f64 {
+        match self {
+            Self::ConvThr => qe::RY_PER_HA * stop,
+            Self::EnergyToleranceHa | Self::Tolvrs => stop,
+        }
+    }
+
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::EnergyToleranceHa => "Ha energy_tolerance_ha",
+            Self::ConvThr => "Ry conv_thr",
+            Self::Tolvrs => "tolvrs",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -399,15 +414,8 @@ impl Tuned {
     }
 
     pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
-        let stop = |t: &Option<TimedStop>| {
-            t.as_ref().and_then(|t| {
-                t.stop.map(|stop| FrozenStop {
-                    stop,
-                    criterion: t.criterion,
-                })
-            })
-        };
-        let held: Vec<(&str, Option<FrozenStop>)> =
+        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
+        let held: Vec<(&str, Option<f64>)> =
             std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
                 .chain(
                     codes
@@ -450,15 +458,9 @@ impl Tuned {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FrozenStop {
-    pub(crate) stop: f64,
-    pub(crate) criterion: Criterion,
-}
-
 pub(crate) struct Stops {
-    pub(crate) orbitar: FrozenStop,
-    pub(crate) rivals: BTreeMap<Rival, FrozenStop>,
+    pub(crate) orbitar: f64,
+    pub(crate) rivals: BTreeMap<Rival, f64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

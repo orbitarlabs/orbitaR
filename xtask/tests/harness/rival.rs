@@ -2629,19 +2629,21 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
     assert_ne!(samples[0]["output_dir"], samples[1]["output_dir"]);
 }
 
-const FROZEN_STOP_HA: f64 = 1e-5;
-const STRESSED_PW: &str = "if grep -q 'tstress = .true.' pw.in; then qe_stress ${p:-1}; fi";
-const STRESSED_ABINIT: &str = "if grep -q 'optstress 1' run.abi; then abinit_stress ${p:-1}; fi";
+const FROZEN_STOPS: [(&str, &str, f64, &str); 3] = [
+    ("orbitar", "energy_tolerance_ha", 1e-5, "1e-5"),
+    ("qe", "conv_thr", 3e-5, "6e-5"),
+    ("abinit", "tolvrs", 2e-5, "2e-5"),
+];
+pub(crate) const STRESSED_PW: &str =
+    "if grep -q 'tstress = .true.' pw.in; then qe_stress ${p:-1}; fi";
+pub(crate) const STRESSED_ABINIT: &str =
+    "if grep -q 'optstress 1' run.abi; then abinit_stress ${p:-1}; fi";
 
-fn frozen(codes: &[&str]) -> String {
+pub(crate) fn frozen(codes: &[&str]) -> String {
     let stop = |code: &&str| {
-        let criterion = match *code {
-            "orbitar" => "energy_tolerance_ha",
-            "qe" => "conv_thr",
-            _ => "tolvrs",
-        };
+        let (_, criterion, stop, _) = FROZEN_STOPS.iter().find(|f| f.0 == *code).unwrap();
         format!(
-            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = {FROZEN_STOP_HA:e}\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
+            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = {stop:e}\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
         )
     };
     format!("{TUNED}{}", codes.iter().map(stop).collect::<String>())
@@ -2667,14 +2669,10 @@ fn a_calibrated_claim_checks_each_timed_runs_exit_energy_and_pressure_against_it
 {
     let (outcome, record) = calibrated("rival-exit-pass", ("", "", "step -2"));
     assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
-    for code in ["orbitar", "qe", "abinit"] {
+    for (code, criterion, _, as_written) in FROZEN_STOPS {
         for b in blocks(&record, code) {
-            assert_eq!(b["timed_stop"], json!(FROZEN_STOP_HA), "{b}");
-            let criterion = match code {
-                "orbitar" => "energy_tolerance_ha",
-                "qe" => "conv_thr",
-                _ => "tolvrs",
-            };
+            let written: f64 = as_written.parse().unwrap();
+            assert_eq!(b["timed_stop"], json!(written), "{b}");
             assert_eq!(b["timed_criterion"], criterion, "{b}");
             assert_eq!(b["timed_stop_source"], "TUNED.toml timed_stop", "{b}");
             let rows = b["exit_checks"].as_array().unwrap();
@@ -2686,30 +2684,56 @@ fn a_calibrated_claim_checks_each_timed_runs_exit_energy_and_pressure_against_it
     }
 }
 
-#[test]
-fn a_rival_run_whose_exit_pressure_misses_its_reference_is_a_loss() {
-    let pw = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in); p=$(awk -v s=\"$s\" 'BEGIN {print (s > 5e-6 ? 1.1 : 1)}')";
-    let (_, record) = calibrated("rival-exit-pressure", (pw, "", "step -2"));
-    let losses = lost(&record, "qe");
-    assert!(!losses.is_empty(), "{record}");
+fn failed_by_its_frozen_stop(outcome: &Outcome, record: &Value, code: &str) {
+    let Outcome::Fail(why) = outcome else {
+        panic!("{outcome:?}")
+    };
     assert!(
-        losses.iter().all(|l| l.starts_with("exit check: ")),
-        "{losses:?}"
+        why.contains(&format!(
+            "frozen stop for {code} misses on input at 8 threads: recalibrate"
+        )),
+        "{why}"
     );
-    assert!(lost(&record, "abinit").is_empty(), "{record}");
+    let rows: Vec<&Value> = (blocks(record, code).into_iter())
+        .flat_map(|b| b["exit_checks"].as_array().unwrap())
+        .collect();
+    assert!(rows.iter().any(|r| r["passes"] == false), "{record}");
+    for code in ["orbitar", "qe", "abinit"] {
+        assert!(lost(record, code).is_empty(), "{code}: {record}");
+    }
 }
 
 #[test]
-fn an_orbitar_run_whose_exit_energy_misses_its_reference_is_a_loss_not_a_crash() {
+fn a_rival_run_whose_exit_pressure_misses_its_reference_fails_the_claim_by_its_frozen_stop() {
+    let pw = "s=$(awk '/conv_thr/ {print $3 / 2}' pw.in); p=$(awk -v s=\"$s\" 'BEGIN {print (s > 5e-6 ? 1.1 : 1)}')";
+    let (outcome, record) = calibrated("rival-exit-pressure", (pw, "", "step -2"));
+    failed_by_its_frozen_stop(&outcome, &record, "qe");
+}
+
+#[test]
+fn an_orbitar_run_whose_exit_energy_misses_its_reference_fails_the_claim_by_its_frozen_stop() {
     let body = "if grep -qx 'energy_tolerance_ha = 0.00001' input.toml; then step -2.0000001; else step -2; fi";
-    let (_, record) = calibrated("rival-exit-energy", ("", "", body));
-    let losses = lost(&record, "orbitar");
-    assert!(!losses.is_empty(), "{:?}", blocks(&record, "orbitar"));
+    let (outcome, record) = calibrated("rival-exit-energy", ("", "", body));
+    failed_by_its_frozen_stop(&outcome, &record, "orbitar");
+}
+
+#[test]
+fn a_rival_exit_without_a_printed_stress_fails_the_claim_as_an_unmade_check_not_a_loss() {
+    let abinit = "if grep -q '^tolvrs 2e-5' run.abi; then STRESSED=no; fi";
+    let stressed = STRESSED_ABINIT.replace("; then", " && [ \"$STRESSED\" != no ]; then");
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{abinit}\n{ABINIT}\n{stressed}");
+    let root = rivals_tree("rival-exit-unmade", INPUT, &tuned, &pw, &abinit);
+    let (outcome, record) = claim_by(&root, true, "step -2");
+    let Outcome::Fail(why) = &outcome else {
+        panic!("{outcome:?}")
+    };
     assert!(
-        losses.iter().all(|l| l.starts_with("exit check: ")),
-        "{losses:?}"
+        why.contains("abinit: input at 8 threads: no exit check at the frozen stop: no printed stress tensor; recalibrate"),
+        "{why}"
     );
-    assert!(lost(&record, "qe").is_empty(), "{record}");
+    assert!(lost(&record, "abinit").is_empty(), "{record}");
 }
 
 fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
@@ -2791,17 +2815,17 @@ fn a_calibrated_claim_times_each_rival_on_its_own_criterion_at_its_frozen_stop_w
     assert!(
         abinit
             .iter()
-            .any(|d| holds(d, &["tolvrs 1e-5", "optstress 1"])),
+            .any(|d| holds(d, &["tolvrs 2e-5", "optstress 1"])),
         "{abinit:?}"
     );
     assert!(
-        !abinit.iter().any(|d| holds(d, &["toldfe 1e-5"])),
+        !abinit.iter().any(|d| holds(d, &["toldfe 2e-5"])),
         "{abinit:?}"
     );
     let qe = kept_decks(&qe);
     assert!(
         qe.iter()
-            .any(|d| holds(d, &["conv_thr = 2e-5", "tstress = .true."])),
+            .any(|d| holds(d, &["conv_thr = 6e-5", "tstress = .true."])),
         "{qe:?}"
     );
 }
@@ -2821,4 +2845,42 @@ fn orbitars_exit_pressure_scatter_is_its_check_runs_distance_from_its_reference_
         }
     }
     assert!(lost(&record, "orbitar").is_empty(), "{record}");
+}
+
+#[test]
+fn a_rival_exit_row_counts_the_e_ref_shift_both_printed_resolutions_and_its_pairs_scatter() {
+    let pw = "c=$(awk '/conv_thr/ {print $3}' pw.in)\n\
+              e=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? \"-4.00000003\" : (c < 1e-9) ? \"-4.00000002\" : \"-4.00000000\"}')\n\
+              p=$(awk -v c=\"$c\" 'BEGIN {print (c > 1e-6) ? 1.002 : (c < 1e-9) ? 1.001 : 1}')\n\
+              qe_stress() {\n\
+                  awk -v p=\"$1\" 'BEGIN {\n\
+                      print \"total   stress  (Ry/bohr**3)                   (kbar)     P= \" p\n\
+                      for(i=1;i<=3;i++) {for(k=1;k<=3;k++) printf \" %.6e\",(i==k?p/(5*29421.015697):0); print \"  0 0 0\"}\n\
+                  }'\n\
+              }";
+    let (outcome, record) = calibrated("rival-exit-terms", (pw, "", "step -2"));
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    let rows: Vec<&Value> = (blocks(&record, "qe").into_iter())
+        .flat_map(|b| b["exit_checks"].as_array().unwrap())
+        .collect();
+    assert!(!rows.is_empty(), "{record}");
+    let ry_bohr3_gpa = 14_710.507_848;
+    let expected = [
+        ("energy_change_ha_per_atom", 1.5e-8, 1e-15),
+        ("energy_resolution_ha_per_atom", 2.5e-9, 1e-15),
+        ("energy_scatter_ha_per_atom", 1e-8, 1e-15),
+        ("pressure_change_gpa", 1e-4, 1e-7),
+        ("pressure_resolution_gpa", 2.0 * 5e-13 * ry_bohr3_gpa, 1e-12),
+        ("pressure_scatter_gpa", 1e-4, 1e-7),
+    ];
+    for row in rows {
+        for (term, value, tolerance) in expected {
+            let got = row[term].as_f64().unwrap();
+            assert!(
+                (got - value).abs() < tolerance,
+                "{term}: {got} against {value}: {row}"
+            );
+        }
+        assert_eq!(row["passes"], true, "{row}");
+    }
 }

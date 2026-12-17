@@ -1443,12 +1443,37 @@ fn frozen_stop_record(name: &str, criterion: fn(&str) -> &'static str) -> (Tree,
     measured["schema"] = json!(6);
     for b in measured["speed"].as_array_mut().unwrap() {
         let code = b["code"].as_str().unwrap().to_owned();
-        b["timed_stop"] = json!(1e-8);
+        b["timed_stop"] = json!(if code == "qe" { 2e-8 } else { 1e-8 });
         b["timed_criterion"] = json!(criterion(&code));
         b["timed_stop_source"] = json!("TUNED.toml timed_stop");
+        let warm = usize::from(b["warmup"]["t_delta_s"].is_f64());
+        let runs = b["t_delta_s"].as_array().unwrap().len() + warm;
+        b["exit_checks"] = json!(vec![passing_exit(); runs]);
     }
     let record = summed(&root, measured);
     (root, record)
+}
+
+fn passing_exit() -> Value {
+    json!({
+        "energy_change_ha_per_atom": 1e-8,
+        "energy_resolution_ha_per_atom": 2.5e-9,
+        "energy_scatter_ha_per_atom": 1e-8,
+        "energy_bound_ha_per_atom": 1e-2 * (1e-4 / 27.211_386_245_988),
+        "pressure_change_gpa": 1e-3,
+        "pressure_resolution_gpa": 1e-4,
+        "pressure_scatter_gpa": 1e-3,
+        "pressure_bound_gpa": 0.0025,
+        "passes": true,
+    })
+}
+
+fn frozen_stop_findings(name: &str, damage: impl Fn(&mut Value)) -> Vec<String> {
+    let (root, mut record) = frozen_stop_record(name, own_criterion);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        damage(b);
+    }
+    collected(&root, &record)
 }
 
 fn own_criterion(code: &str) -> &'static str {
@@ -1464,11 +1489,15 @@ fn a_record_of_frozen_stops_names_each_stops_criterion_in_its_wall_label() {
     let (root, record) = frozen_stop_record("claim-wall-frozen", own_criterion);
     assert_eq!(collected(&root, &record), Vec::<String>::new());
     let results = read(&root, "benchmarks/RESULTS.toml");
+    assert!(
+        results.contains("g_wall_stop = \"1e-8 Ha energy_tolerance_ha from TUNED.toml timed_stop; 1e-8 tolvrs from TUNED.toml timed_stop\""),
+        "{results}"
+    );
     let label = results.split_once("\ng_wall_stop = ").expect(&results).1;
     let label = label.lines().next().unwrap();
     assert_eq!(
         label,
-        "\"1e-8 conv_thr from TUNED.toml timed_stop; 1e-8 energy_tolerance_ha from TUNED.toml timed_stop\"",
+        "\"1e-8 Ha energy_tolerance_ha from TUNED.toml timed_stop; 2e-8 Ry conv_thr from TUNED.toml timed_stop\"",
         "{results}"
     );
 }
@@ -1499,6 +1528,75 @@ fn a_frozen_stop_without_its_criterion_is_refused() {
         findings.iter().any(|f| f.contains(
             "a TUNED.toml timed stop on no criterion, but its code's timed criterion is"
         )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_record_with_an_exit_check_short_of_its_runs_is_refused() {
+    for (name, dropped) in [("claim-exit-none", usize::MAX), ("claim-exit-short", 1)] {
+        let findings = frozen_stop_findings(name, |b| {
+            let rows = b["exit_checks"].as_array_mut().unwrap();
+            rows.truncate(rows.len().saturating_sub(dropped));
+        });
+        assert!(
+            findings.iter().any(|f| f.contains("exit checks for")
+                && f.contains("runs to accuracy at a TUNED.toml stop")),
+            "{name}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_misses_or_contradicts_its_numbers_is_refused() {
+    type Damage = fn(&mut Value);
+    let damages: [(&str, Damage); 3] = [
+        ("claim-exit-missed", |row| {
+            row["energy_change_ha_per_atom"] = json!(1.0);
+            row["passes"] = json!(false);
+        }),
+        ("claim-exit-contradicted", |row| {
+            row["pressure_change_gpa"] = json!(5.0);
+        }),
+        ("claim-exit-loose-bound", |row| {
+            row["energy_bound_ha_per_atom"] = json!(1.0);
+        }),
+    ];
+    for (name, damage) in damages {
+        let findings = frozen_stop_findings(name, |b| damage(&mut b["exit_checks"][0]));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("an exit check that its own numbers do not pass")),
+            "{name}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn an_input_stop_record_that_holds_exit_checks_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-input-stop", |b| {
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+        b.as_object_mut().unwrap().remove("timed_criterion");
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("exit checks without a TUNED.toml timed stop")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_timed_criterion_without_a_tuned_stop_is_refused() {
+    let findings = frozen_stop_findings("claim-criterion-input-stop", |b| {
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+        b.as_object_mut().unwrap().remove("exit_checks");
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("a timed criterion conv_thr without a TUNED.toml timed stop")),
         "{findings:?}"
     );
 }
