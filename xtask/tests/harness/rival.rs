@@ -24,7 +24,7 @@ pub(crate) const CLOCK: &str = clocked!("");
 mod abinit;
 mod qe;
 
-pub(crate) const RIVALS: &str = "calibration_cells = [\"benchmarks/1_a/input.toml\"]\nlayout_cells = [\"benchmarks/1_a/input.toml\"]\nbudget_s = 1000.0\nthreads = [8]\n\n[target]\nenergy_difference_ha_per_atom = 3.674932217565499e-5\nvolume_scale = 0.94\npressure_gpa = 0.1\n\n[qe]\nladder_ha = [10.0, 12.5, 15.0, 17.5, 20.0]\nconverged_ha = 30.0\ndensity_ratio = 8.0\nmpiexec = [\"--bind-to\", \"none\"]\n\n[abinit]\nladder_ha = [6.0, 8.0, 10.0, 12.0]\nconverged_ha = 20.0\ndensity_ratio = 2.0\n";
+pub(crate) const RIVALS: &str = "calibration_cells = [\"benchmarks/1_a/input.toml\"]\nlayout_cells = [\"benchmarks/1_a/input.toml\"]\nbudget_s = 1000.0\nthreads = [8]\n\n[target]\nenergy_difference_ha_per_atom = 3.674932217565499e-5\nvolume_scale = 0.94\npressure_gpa = 0.1\n\n[qe]\nladder_ha = [10.0, 12.5, 15.0, 17.5, 20.0]\nconverged_ha = 30.0\ndensity_ratio = 8.0\nmpiexec = [\"--bind-to\", \"none\"]\n\n[abinit]\nladder_ha = [6.0, 8.0, 10.0, 12.0]\nconverged_ha = 20.0\ndensity_ratio = 2.0\ntimed_stop_floor = 1e-12\nreference_stop = 1e-14\n";
 pub(crate) const TUNED: &str = "[qe.cutoff_ha]\nAl = 10.0\nSi = 10.0\n\n[qe.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }\n\n[abinit.cutoff_ha]\nAl = 10.0\nSi = 10.0\n\n[abinit]\nvolume_scale = 0.94\n\n[abinit.calibration]\n\"benchmarks/1_a/input.toml\" = [[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]\n\n[abinit.layout]\n1 = { ranks = 1, threads = 1 }\n2 = { ranks = 1, threads = 2 }\n4 = { ranks = 1, threads = 4 }\n8 = { ranks = 1, threads = 8 }\n";
 pub(crate) const CASE: &str = "[case]\ntier = \"claim\"\nstatus = \"active\"\nclaims = [\"speed\", \"correctness\"]\nreference = \"analytic\"\nrivals = [\"qe\", \"abinit\"]\n\n[tolerance]\nerror_max = 1e-12\n";
 pub(crate) const INPUT: &str = "schema = 1\n\n[structure]\ncell_bohr = [[0.0, 5.0, 5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 0.0]]\nspecies = [\"Si\"]\npositions_fractional = [[0.0, 0.0, 0.25]]\n\n[basis]\ncutoff_ha = 1.0\n\n[kpoints]\nmesh = [2, 2, 2]\nshift = [0.5, 0.5, 0.5]\nsymmetry = false\n\n[occupations]\nsmearing = \"fermi-dirac\"\nwidth_ha = 0.01\n\n[scf]\nenergy_tolerance_ha = 0.001\n\n[bands]\ncount = 8\n";
@@ -2631,8 +2631,13 @@ fn a_claim_whose_tighter_pressure_run_exits_keeps_both_stops_in_one_refusal() {
 
 fn frozen_stops(name: &str, codes: &[&str]) -> Outcome {
     let stop = |code: &&str| {
+        let criterion = match *code {
+            "orbitar" => "energy_tolerance_ha",
+            "qe" => "conv_thr",
+            _ => "tolvrs",
+        };
         format!(
-            "\n[{code}.timed_stop]\ncriterion = \"c\"\nstop = 1e-5\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
+            "\n[{code}.timed_stop]\ncriterion = \"{criterion}\"\nstop = 1e-5\nrule = \"r\"\nreference_stop = 1e-11\ncells = []\nrows = []\n"
         )
     };
     let tuned = format!("{TUNED}{}", codes.iter().map(stop).collect::<String>());

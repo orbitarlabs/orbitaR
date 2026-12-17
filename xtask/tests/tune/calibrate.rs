@@ -963,7 +963,7 @@ fn two_cell_tree(name: &str) -> Tree {
         )
         .replace(
             "density_ratio = 2.0\n",
-            &format!("density_ratio = 2.0\nskip_cells = [{{ cell = \"{CELL_B}\", reason = \"no dataset\" }}]\n"),
+            &format!("density_ratio = 2.0\nstop_floor_ha = 1e-10\nskip_cells = [{{ cell = \"{CELL_B}\", reason = \"no dataset\" }}]\n"),
         );
     crate::write(&root, "benchmarks/RIVALS.toml", &settings);
     root
@@ -1005,7 +1005,7 @@ fn every_tighter_decade_on_every_calibrated_cell_decides_the_stop_and_a_skipped_
             9,
         ),
         ("qe", "conv_thr", 1e-8, 1e-10, vec![a, CELL_B], 8),
-        ("abinit", "tolvrs", 1e-7, 1e-18, vec![a], 13),
+        ("abinit", "tolvrs", 1e-7, 1e-14, vec![a], 7),
     ] {
         let frozen = frozen(&tuned, code).unwrap_or_else(|| panic!("{code}: {tuned}"));
         assert_eq!(
@@ -1260,4 +1260,95 @@ fn a_code_whose_loosest_decade_already_passes_everywhere_gets_no_stop() {
     assert!(qe.get("stop").is_none(), "{qe}");
     assert!(qe["refused"].as_str().unwrap().contains(why), "{qe}");
     assert_eq!(qe["rows"].as_array().unwrap().len(), 9, "{qe}");
+}
+
+#[test]
+fn a_tuned_stop_on_another_codes_criterion_is_refused() {
+    let foreign = OLD_QE_STOP.replace("conv_thr", "tolvrs");
+    let root = qe_tree(
+        "tune-stop-foreign-criterion",
+        INPUT,
+        &format!("e=-4.00000000\n{PW}\nqe_stress 1"),
+    );
+    let tuned = std::fs::read_to_string(root.join("benchmarks/TUNED.toml")).unwrap();
+    crate::write(&root, "benchmarks/TUNED.toml", &format!("{tuned}{foreign}"));
+    let (findings, _) = stop(&root, &["qe"]);
+    assert!(
+        has(
+            &findings,
+            "benchmarks/TUNED.toml: [qe.timed_stop] holds a tolvrs stop, but its timed criterion is conv_thr"
+        ),
+        "{findings:?}"
+    );
+}
+
+const CAPS_BELOW_1E_12: &str = "awk '/^tolvrs / {exit !($2 < 5e-13)}' run.abi && ! grep -q '^tolrde ' run.abi && \
+     echo ' nstep=500 was not enough SCF cycles to converge'";
+
+fn capping_abinit_tree(name: &str, floor: &str) -> Tree {
+    let abinit = format!(
+        "{AFM_ABINIT}\n{BUMP}\ne=-2.000000000000\n{CAPS_BELOW_1E_12}\n{ABINIT}\nabinit_stress $p"
+    );
+    let pw = format!("e=-4.00000000\n{PW}\nqe_stress 1");
+    let root = rivals_tree(name, INPUT, TUNED, &pw, &abinit);
+    let settings = RIVALS.replace(
+        "timed_stop_floor = 1e-12",
+        &format!("timed_stop_floor = {floor}"),
+    );
+    crate::write(&root, "benchmarks/RIVALS.toml", &settings);
+    root
+}
+
+#[test]
+fn abinit_times_its_plain_deck_to_its_floor_against_a_reference_that_may_retry() {
+    let root = capping_abinit_tree("tune-stop-abinit-floor", "1e-12");
+    let (findings, tuned) = stop(&root, &["abinit"]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let abinit = frozen(&tuned, "abinit").unwrap();
+    assert_eq!(abinit["stop"].as_float(), Some(1e-8), "{abinit}");
+    let stops: Vec<f64> = (abinit["rows"].as_array().unwrap().iter())
+        .map(|r| r["stop"].as_float().unwrap())
+        .collect();
+    assert_eq!(
+        stops,
+        [1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11, 1e-12],
+        "{abinit}"
+    );
+    let references: Vec<f64> = (abinit["references"].as_array().unwrap().iter())
+        .map(|r| r["stop"].as_float().unwrap())
+        .collect();
+    assert_eq!(references, [1e-13, 1e-14], "{abinit}");
+}
+
+#[test]
+fn a_timed_decade_that_runs_unconverged_fails_the_code_by_name() {
+    let root = capping_abinit_tree("tune-stop-abinit-capped", "1e-13");
+    let (findings, tuned) = stop(&root, &["abinit"]);
+    assert!(
+        findings.iter().any(|f| f
+            .starts_with("rivals stop: abinit: benchmarks/1_a/input.toml at tolvrs 1e-13: ")
+            && f.contains("nstep=500 was not enough SCF cycles to converge")),
+        "{findings:?}"
+    );
+    let abinit = frozen(&tuned, "abinit").unwrap();
+    assert!(abinit.get("stop").is_none(), "{abinit}");
+}
+
+#[test]
+fn a_residual_criterion_without_a_timed_floor_is_refused_by_name() {
+    let root = capping_abinit_tree("tune-stop-abinit-no-floor", "1e-12");
+    let settings = std::fs::read_to_string(root.join("benchmarks/RIVALS.toml")).unwrap();
+    crate::write(
+        &root,
+        "benchmarks/RIVALS.toml",
+        &settings.replace("timed_stop_floor = 1e-12\n", ""),
+    );
+    let (findings, _) = stop(&root, &["abinit"]);
+    assert!(
+        has(
+            &findings,
+            "rivals stop: abinit: benchmarks/RIVALS.toml names no timed_stop_floor"
+        ),
+        "{findings:?}"
+    );
 }

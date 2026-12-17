@@ -80,5 +80,11 @@ density_ratio = 2.0
 # Case 11's Si2 meets toldfe 1e-10 but not 1e-11: its energy moves by about 1.9e-11 Ha per step to nstep 100
 # (runner-jobs run 42462059638).
 stop_floor_ha = 1e-10
+# The timed deck (tolvrs, no retry) converges on all 8 stop cells down to tolvrs 1e-12; at 1e-13 case 11's Si2 runs 500
+# steps unconverged (node job 239-x3-abinit-probe2-39d4524).
+timed_stop_floor = 1e-12
+# The pressure-reference deck at tolvrs 1e-14 converges on all 8 stop cells, Si2 by its capped retry (node job
+# 239-x3-abinit-probe2-39d4524).
+reference_stop = 1e-14
 # The conda-forge build links no OpenMP runtime: its "openMP support :" line is empty (runner-jobs run 42287351628).
 openmp = false
