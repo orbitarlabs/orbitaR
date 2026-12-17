@@ -1,5 +1,5 @@
 use super::{
-    rival::{ABINIT, INPUT, PW, TUNED, rivals_tree, script},
+    rival::{ABINIT, INPUT, PW, STRESSED_ABINIT, STRESSED_PW, TUNED, frozen, rivals_tree, script},
     speed::{both, fake},
 };
 use crate::{Tree, git, has, write};
@@ -23,7 +23,11 @@ fn holding(body: &str) -> String {
 }
 
 fn reusable(name: &str) -> (Tree, PathBuf) {
-    let root = rivals_tree(name, INPUT, TUNED, PW, ABINIT);
+    reusable_from(name, TUNED, (PW, ABINIT))
+}
+
+fn reusable_from(name: &str, tuned: &str, (pw, abinit): (&str, &str)) -> (Tree, PathBuf) {
+    let root = rivals_tree(name, INPUT, tuned, pw, abinit);
     for (code, bin) in [
         ("qe", "rivals/qe/bin/pw.x"),
         ("abinit", "rivals/abinit/bin/abinit"),
@@ -345,11 +349,7 @@ fn a_changed_timed_stop_changes_only_the_timed_deck_and_runs_the_rival_again() {
             .filter(|k| was[k.as_str()] != now[k.as_str()])
             .collect();
         assert_eq!(changed, ["timed"], "{code}: {was} {now}");
-        assert_eq!(
-            of(&second, code)["timed_stop_ha"],
-            json!(0.0001),
-            "{second}"
-        );
+        assert_eq!(of(&second, code)["timed_stop"], json!(0.0001), "{second}");
     }
 }
 
@@ -774,6 +774,64 @@ fn a_fresh_rival_key_names_the_decks_the_runtime_and_the_node_that_its_rival_ran
         for field in ["e_v2_ha", "p_ref_gpa", "reuse_key"] {
             assert!(b[field].is_null(), "{field}: {b}");
         }
+    }
+}
+
+#[test]
+fn under_frozen_stops_each_rivals_keyed_timed_deck_is_the_stress_printing_deck_that_ran() {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let (root, _) = reusable_from("reuse-frozen-key", &tuned, (&pw, &abinit));
+    let rivals = [
+        (
+            "qe",
+            "pw.x",
+            "pw.in",
+            ["conv_thr = 6e-5", "tstress = .true."],
+        ),
+        (
+            "abinit",
+            "abinit",
+            "run.abi",
+            ["tolvrs 2e-5", "optstress 1"],
+        ),
+    ];
+    for (code, program, deck, _) in rivals {
+        let kept = root.join(format!("pace/decks-{code}"));
+        std::fs::create_dir_all(&kept).unwrap();
+        let bin = root.join(format!("rivals/{code}/bin/{program}"));
+        let body = std::fs::read_to_string(&bin).unwrap();
+        script(
+            &bin,
+            &format!(
+                "cp {deck} \"$(mktemp '{}/deck.XXXXXX')\"\n{}",
+                kept.display(),
+                body.trim_start_matches("#!/bin/sh\n")
+            ),
+        );
+    }
+    git(&root, &["add", "-A"]);
+    git(
+        &root,
+        &["commit", "-q", "-m", "rivals that keep their decks"],
+    );
+    let (_, first) = claim(&root, None);
+    for (code, _, _, lines) in rivals {
+        let timed: std::collections::BTreeSet<String> =
+            (std::fs::read_dir(root.join(format!("pace/decks-{code}"))).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    let deck = std::fs::read_to_string(path).unwrap();
+                    lines.iter().all(|l| deck.lines().any(|d| d.trim() == *l))
+                })
+                .map(|path| file_sha256(&path))
+                .collect();
+        let keyed = of(&first, code)["reuse_key"]["decks"]["timed"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(timed, [keyed].into(), "{code}: {first}");
     }
 }
 

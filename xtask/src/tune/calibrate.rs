@@ -2,7 +2,7 @@ use super::{Cells, STOP_HA, TIMEOUT, TuningCell, failed};
 use crate::harness::reference::{
     Measured, Rung, pressure_budget, printed_energy, printed_pressure,
 };
-use crate::harness::speed::{DELTA_HA_PER_ATOM, SHARE};
+use crate::harness::speed::{Gap, Judged, judged};
 use crate::harness::{Block, engine, pressure_gpa, reuse::sha256};
 use crate::{
     harness::rival::Rival,
@@ -487,18 +487,32 @@ pub(crate) fn stop_rows(
     [second, deepest]: [&Exit; 2],
     budget_gpa: f64,
 ) -> Vec<StopRow> {
-    let n = atoms as f64;
-    let energy_scatter_ha_per_atom = (second.energy_ha - deepest.energy_ha).abs() / n;
-    let pressure_scatter_gpa = (second.pressure_gpa - deepest.pressure_gpa).abs();
-    let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM;
     (ladder.iter().zip(exits))
         .map(|(&stop, at)| {
-            let energy_change_ha_per_atom = (at.energy_ha - deepest.energy_ha).abs() / n;
-            let energy_resolution_ha_per_atom =
-                (at.energy_resolution_ha + deepest.energy_resolution_ha) / n;
-            let pressure_change_gpa = (at.pressure_gpa - deepest.pressure_gpa).abs();
-            let pressure_resolution_gpa =
-                at.pressure_resolution_gpa + deepest.pressure_resolution_gpa;
+            let Judged {
+                energy_change_ha_per_atom,
+                energy_resolution_ha_per_atom,
+                energy_scatter_ha_per_atom,
+                energy_bound_ha_per_atom,
+                pressure_change_gpa,
+                pressure_resolution_gpa,
+                pressure_scatter_gpa,
+                pressure_bound_gpa,
+                passes,
+            } = judged(
+                atoms,
+                Gap {
+                    change: at.energy_ha - deepest.energy_ha,
+                    resolutions: &[at.energy_resolution_ha, deepest.energy_resolution_ha],
+                    scatter: second.energy_ha - deepest.energy_ha,
+                },
+                Gap {
+                    change: at.pressure_gpa - deepest.pressure_gpa,
+                    resolutions: &[at.pressure_resolution_gpa, deepest.pressure_resolution_gpa],
+                    scatter: second.pressure_gpa - deepest.pressure_gpa,
+                },
+                budget_gpa,
+            );
             StopRow {
                 cell: cell.to_owned(),
                 stop,
@@ -509,15 +523,10 @@ pub(crate) fn stop_rows(
                 energy_bound_ha_per_atom,
                 pressure_change_gpa,
                 pressure_resolution_gpa,
-                pressure_bound_gpa: budget_gpa,
+                pressure_bound_gpa,
                 energy_scatter_ha_per_atom,
                 pressure_scatter_gpa,
-                passes: energy_change_ha_per_atom
-                    + energy_resolution_ha_per_atom
-                    + energy_scatter_ha_per_atom
-                    <= energy_bound_ha_per_atom
-                    && pressure_change_gpa + pressure_resolution_gpa + pressure_scatter_gpa
-                        <= budget_gpa,
+                passes,
                 retried: at.retried,
                 deck_sha256: at.deck_sha256.clone(),
                 output_sha256: at.output_sha256.clone(),

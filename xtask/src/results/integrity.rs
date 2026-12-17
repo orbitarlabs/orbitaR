@@ -30,15 +30,20 @@ pub(super) fn refusal(root: &Path, record: &Value) -> Option<String> {
 fn checked(root: &Path, record: &Value) -> Result<(), String> {
     digests(record)?;
     let blocks = parsed(record)?;
+    let rows = match record["outcome"] == "pass" {
+        true => speed::ExitRows::Proven,
+        false => speed::ExitRows::Evidence,
+    };
     for b in &blocks {
-        speed::samples_hold(b)?;
+        speed::samples_hold(root, b, rows)?;
     }
+    speed::one_stop_source(&blocks)?;
     if let Some(b) = (blocks.iter()).find(|b| b.refused.is_some() && record["outcome"] == "pass") {
         return Err(format!("passes with a refused block for {}", at(b)));
     }
     let measured = blocks.iter().any(|b| b.code != Code::Orbitar);
     for (raw, b) in raws(record).iter().zip(&blocks) {
-        kept(record, raw, b, measured)?;
+        kept(record, raw, b, measured, rows)?;
     }
     accuracies(root, record, &blocks)
 }
@@ -78,8 +83,15 @@ fn at(b: &BlockRecord) -> String {
     format!("{} {} at {} threads", b.code, b.input, b.threads)
 }
 
-fn kept(record: &Value, raw: &Value, b: &BlockRecord, measured: bool) -> Result<(), String> {
-    if b.refused.is_some() {
+fn kept(
+    record: &Value,
+    raw: &Value,
+    b: &BlockRecord,
+    measured: bool,
+    rows: speed::ExitRows,
+) -> Result<(), String> {
+    let evidence = rows == speed::ExitRows::Evidence && b.accuracy.is_none();
+    if b.refused.is_some() || evidence {
         return Ok(());
     }
     let rival = b.code != Code::Orbitar;

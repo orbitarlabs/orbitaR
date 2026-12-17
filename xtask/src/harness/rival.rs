@@ -249,6 +249,21 @@ impl Criterion {
             Self::Tolvrs => "tolvrs",
         }
     }
+
+    pub(crate) fn as_written(self, stop: f64) -> f64 {
+        match self {
+            Self::ConvThr => qe::RY_PER_HA * stop,
+            Self::EnergyToleranceHa | Self::Tolvrs => stop,
+        }
+    }
+
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::EnergyToleranceHa => "Ha energy_tolerance_ha",
+            Self::ConvThr => "Ry conv_thr",
+            Self::Tolvrs => "tolvrs",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -398,41 +413,42 @@ impl Tuned {
         self.codes.entry(code).or_default()
     }
 
-    pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<(), String> {
+    pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
         let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
-        let held: Vec<(&str, Option<f64>)> =
-            std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
-                .chain(
-                    codes
-                        .iter()
-                        .map(|&c| (c.adapter().name(), stop(&self.of(c).timed_stop))),
-                )
-                .collect();
-        let frozen: Vec<&str> = held
-            .iter()
-            .filter(|(_, s)| s.is_some())
-            .map(|(n, _)| *n)
+        let orbitar = stop(&self.orbitar.timed_stop);
+        let rivals: Vec<(Rival, Option<f64>)> = (codes.iter())
+            .map(|&c| (c, stop(&self.of(c).timed_stop)))
             .collect();
+        let all: Option<BTreeMap<Rival, f64>> =
+            (rivals.iter()).map(|&(c, s)| s.map(|s| (c, s))).collect();
+        if let (Some(orbitar), Some(rivals)) = (orbitar, all) {
+            return Ok(Some(Stops { orbitar, rivals }));
+        }
+        let held = std::iter::once(("orbitar", orbitar.is_some()))
+            .chain((rivals.iter()).map(|(c, s)| (c.adapter().name(), s.is_some())));
+        let (frozen, missing): (Vec<_>, Vec<_>) = held.partition(|(_, held)| *held);
         if frozen.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        if frozen.len() < held.len() {
-            let missing: Vec<&str> = held
-                .iter()
-                .filter(|(_, s)| s.is_none())
-                .map(|(n, _)| *n)
-                .collect();
-            return Err(format!(
-                "{TUNED} freezes a timed stop for {} but not for {}: orbitaR and every timed rival hold one from \
-                 one rule, or none does",
-                frozen.join(", "),
-                missing.join(", ")
-            ));
-        }
+        let names =
+            |v: Vec<(&str, bool)>| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>().join(", ");
         Err(format!(
-            "{TUNED} freezes timed stops, but no per-cell exit check proves them on the claim cells yet; a claim \
-             runs every code at its input's scf.energy_tolerance_ha until it does"
+            "{TUNED} freezes a timed stop for {} but not for {}: orbitaR and every timed rival hold one from \
+             one rule, or none does",
+            names(frozen),
+            names(missing)
         ))
+    }
+}
+
+pub(crate) struct Stops {
+    pub(crate) orbitar: f64,
+    rivals: BTreeMap<Rival, f64>,
+}
+
+impl Stops {
+    pub(crate) fn of(&self, code: Rival) -> f64 {
+        self.rivals[&code]
     }
 }
 

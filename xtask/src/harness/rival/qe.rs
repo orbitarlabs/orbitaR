@@ -3,7 +3,7 @@ use crate::harness::{datasets, engine};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt::Write as _, path::Path, process::Command};
 
-const RY_PER_HA: f64 = 2.0;
+pub(super) const RY_PER_HA: f64 = 2.0;
 const DIAGONALIZATION_GROUPS: [usize; 4] = [1, 4, 9, 16];
 
 pub(super) struct Qe;

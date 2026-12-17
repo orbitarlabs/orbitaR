@@ -308,6 +308,13 @@ impl Sample {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PressureReference {
+    pub(crate) pressure_gpa: f64,
+    pub(crate) resolution_gpa: f64,
+    pub(crate) scatter_gpa: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Pair {
     policy: u32,
@@ -319,6 +326,14 @@ pub(crate) struct Pair {
 }
 
 impl Pair {
+    pub(crate) fn pressure_reference(&self) -> PressureReference {
+        PressureReference {
+            pressure_gpa: self.tight.pressure(),
+            resolution_gpa: trace(&self.tight.resolution_gpa),
+            scatter_gpa: self.pressure_change_gpa,
+        }
+    }
+
     fn new(coarse: Sample, tight: Sample, budget_gpa: f64) -> Self {
         let pressure_change_gpa = (tight.pressure() - coarse.pressure()).abs();
         let max_component_change_gpa = tight

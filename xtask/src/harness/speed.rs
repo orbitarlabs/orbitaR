@@ -1,4 +1,4 @@
-use super::rival::Rival;
+use super::rival::{Criterion, Rival};
 use super::{
     Block, Metrics,
     engine::{self, Failure, Run, Step},
@@ -18,6 +18,110 @@ pub(crate) const DELTA_HA_PER_ATOM: f64 = 1e-4 / 27.211_386_245_988;
 pub(crate) const TIGHTER: f64 = 10.0;
 pub(crate) const SHARE: f64 = 1e-2;
 pub(crate) const INPUT_STOP: &str = "the input's scf.energy_tolerance_ha";
+pub(crate) const TUNED_STOP: &str = "TUNED.toml timed_stop";
+const RECALIBRATE: &str = "recalibrate, then claim on new held-out variants";
+
+pub(crate) struct ExitReading {
+    pub(crate) energy_ha: f64,
+    pub(crate) energy_resolution_ha: f64,
+    pub(crate) pressure_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) reference: super::reference::PressureReference,
+    pub(crate) budget_gpa: f64,
+}
+
+pub(crate) type ExitCheck<'a> = &'a dyn Fn(&Block, &Run) -> Result<ExitReading, String>;
+
+pub(crate) struct Checks<'a> {
+    pub(crate) guard: Option<f64>,
+    pub(crate) exit: Option<ExitCheck<'a>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Judged {
+    pub(crate) energy_change_ha_per_atom: f64,
+    pub(crate) energy_resolution_ha_per_atom: f64,
+    pub(crate) energy_scatter_ha_per_atom: f64,
+    pub(crate) energy_bound_ha_per_atom: f64,
+    pub(crate) pressure_change_gpa: f64,
+    pub(crate) pressure_resolution_gpa: f64,
+    pub(crate) pressure_scatter_gpa: f64,
+    pub(crate) pressure_bound_gpa: f64,
+    pub(crate) passes: bool,
+}
+
+impl Judged {
+    fn within(&self) -> bool {
+        self.energy_change_ha_per_atom
+            + self.energy_resolution_ha_per_atom
+            + self.energy_scatter_ha_per_atom
+            <= self.energy_bound_ha_per_atom
+            && self.pressure_change_gpa + self.pressure_resolution_gpa + self.pressure_scatter_gpa
+                <= self.pressure_bound_gpa
+    }
+
+    fn proven(&self) -> bool {
+        let terms = [
+            self.energy_change_ha_per_atom,
+            self.energy_resolution_ha_per_atom,
+            self.energy_scatter_ha_per_atom,
+            self.energy_bound_ha_per_atom,
+            self.pressure_change_gpa,
+            self.pressure_resolution_gpa,
+            self.pressure_scatter_gpa,
+            self.pressure_bound_gpa,
+        ];
+        terms.iter().all(|t| *t >= 0.0) && self.passes && self.within()
+    }
+}
+
+pub(crate) struct Gap<'a> {
+    pub(crate) change: f64,
+    pub(crate) resolutions: &'a [f64],
+    pub(crate) scatter: f64,
+}
+
+pub(crate) fn judged(atoms: usize, energy_ha: Gap, pressure_gpa: Gap, budget_gpa: f64) -> Judged {
+    let n = atoms as f64;
+    let energy_change_ha_per_atom = energy_ha.change.abs() / n;
+    let energy_resolution_ha_per_atom = energy_ha.resolutions.iter().sum::<f64>() / n;
+    let energy_scatter_ha_per_atom = energy_ha.scatter.abs() / n;
+    let energy_bound_ha_per_atom = SHARE * DELTA_HA_PER_ATOM;
+    let pressure_change_gpa = pressure_gpa.change.abs();
+    let pressure_resolution_gpa = pressure_gpa.resolutions.iter().sum::<f64>();
+    let pressure_scatter_gpa = pressure_gpa.scatter.abs();
+    let mut row = Judged {
+        energy_change_ha_per_atom,
+        energy_resolution_ha_per_atom,
+        energy_scatter_ha_per_atom,
+        energy_bound_ha_per_atom,
+        pressure_change_gpa,
+        pressure_resolution_gpa,
+        pressure_scatter_gpa,
+        pressure_bound_gpa: budget_gpa,
+        passes: false,
+    };
+    row.passes = row.within();
+    row
+}
+
+fn exit_row(at: &ExitReading, (e_ref, shift): (f64, f64), atoms: usize) -> Judged {
+    let reference = at.reference;
+    judged(
+        atoms,
+        Gap {
+            change: at.energy_ha - e_ref,
+            resolutions: &[at.energy_resolution_ha],
+            scatter: shift,
+        },
+        Gap {
+            change: at.pressure_gpa - reference.pressure_gpa,
+            resolutions: &[at.pressure_resolution_gpa, reference.resolution_gpa],
+            scatter: reference.scatter_gpa,
+        },
+        at.budget_gpa,
+    )
+}
 
 pub(crate) type Runner<'a> = &'a dyn Fn(&Block, f64, Pass) -> Result<Run, Failure>;
 
@@ -69,10 +173,18 @@ pub(crate) struct BlockRecord {
     pub(crate) e_ref_steps: Option<[usize; 2]>,
     pub(crate) t_delta_s: Vec<f64>,
     pub(crate) wall_s: Vec<f64>,
+    #[serde(
+        default,
+        alias = "timed_stop_ha",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) timed_stop: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) timed_stop_ha: Option<f64>,
+    pub(crate) timed_criterion: Option<Criterion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timed_stop_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) exit_checks: Vec<Judged>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -130,8 +242,9 @@ pub(crate) fn time(
     repeats: usize,
     seed: u64,
     gate: Option<&Gate>,
-    guard: Option<f64>,
+    checks: Checks,
 ) -> Result<(Vec<Timed>, Option<Failure>), Failure> {
+    let Checks { guard, exit } = checks;
     for b in blocks {
         timed_stop(b)?;
         reference_stop(b)?;
@@ -233,6 +346,13 @@ pub(crate) fn time(
         }
         let checked = match checked.map_err(|f| lost(b, f)) {
             Ok(pair) => Ok(pair),
+            Err(Ok(loss)) if b.exit_checked() => {
+                fatal = Some(Failure::Harness(format!(
+                    "{}: no exit check at the frozen stop: E_ref lost: {loss}; {RECALIBRATE}",
+                    b.at()
+                )));
+                break;
+            }
             Err(Ok(loss)) => Err(loss),
             Err(Err(f)) => {
                 fatal = Some(f);
@@ -250,12 +370,15 @@ pub(crate) fn time(
         }
         references.insert(key, checked);
     }
-    let reached = |b: &Block, run: &Run| {
-        let e_ref = (references.get(&key(b)))
+    let e_ref = |b: &Block| -> Result<(f64, f64), Failure> {
+        let &(e_ref, shift, _) = (references.get(&key(b)))
             .ok_or_else(|| Failure::Engine(format!("{}: no E_ref", b.at())))?
             .as_ref()
             .map_err(|e| Failure::Engine(e.clone()))?;
-        let met = settled(&run.steps, e_ref.0, delta_ha(b.atoms));
+        Ok((e_ref, shift))
+    };
+    let reached = |b: &Block, run: &Run| {
+        let met = settled(&run.steps, e_ref(b)?.0, delta_ha(b.atoms));
         met.map(|(_, t)| t).ok_or_else(|| {
             Failure::Engine(format!(
                 "{}: the run never held |E − E_ref| < δ to its end",
@@ -263,8 +386,38 @@ pub(crate) fn time(
             ))
         })
     };
-    let judged = |b: &Block| -> Result<Result<(f64, Run), String>, Failure> {
-        let attempt = run(b, timed_stop(b)?, Pass::Timed).and_then(|r| match reached(b, &r) {
+    let exits: RefCell<Vec<Vec<Judged>>> =
+        RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
+    let exit_holds = |i: usize, exit: ExitCheck, run: &Run| -> Result<(), Failure> {
+        let b = &blocks[i];
+        let unmade = |e: String| {
+            Failure::Harness(format!(
+                "{}: no exit check at the frozen stop: {e}; {RECALIBRATE}",
+                b.at()
+            ))
+        };
+        let reference = e_ref(b)?;
+        let row = exit_row(&exit(b, run).map_err(unmade)?, reference, b.atoms);
+        let missed = format!(
+            "frozen stop for {} misses on {} at {} threads: {RECALIBRATE}; exit check {row:?}",
+            b.code(),
+            b.input,
+            b.threads.unwrap_or(NonZeroUsize::MIN)
+        );
+        let passes = row.passes;
+        exits.borrow_mut()[i].push(row);
+        match passes {
+            true => Ok(()),
+            false => Err(Failure::Harness(missed)),
+        }
+    };
+    let timed_run = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
+        let b = &blocks[i];
+        let ran = run(b, timed_stop(b)?, Pass::Timed);
+        if let (Some(exit), Ok(r)) = (exit, &ran) {
+            exit_holds(i, exit, r)?;
+        }
+        let attempt = ran.and_then(|r| match reached(b, &r) {
             Ok(t) => Ok((t, r)),
             Err(f) => {
                 let bytes = peak_bytes([r.peak_rss_bytes, r.peak_pss_bytes]);
@@ -272,11 +425,11 @@ pub(crate) fn time(
                 Err(f)
             }
         });
-        let judged = match attempt {
+        let timed = match attempt {
             Ok(pair) => Ok(pair),
             Err(f) => Err(lost(b, f)?),
         };
-        match &judged {
+        match &timed {
             Ok((t, r)) => println!(
                 "speed: {}: T(δ) {t} s, wall {} s, {} steps",
                 b.at(),
@@ -285,20 +438,20 @@ pub(crate) fn time(
             ),
             Err(loss) => println!("speed: {}: lost: {loss}", b.at()),
         }
-        Ok(judged)
+        Ok(timed)
     };
     let load: RefCell<Vec<Vec<Reading>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
     let during: RefCell<Vec<Vec<During>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
-    let judged = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
+    let gated = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
         let Some(gate) = gate else {
-            return judged(&blocks[i]);
+            return timed_run(i);
         };
         let at = blocks[i].at();
         let (reading, start) = gate.before(&at, speed)?;
         load.borrow_mut()[i].push(reading);
-        let out = judged(&blocks[i]);
+        let out = timed_run(i);
         during.borrow_mut()[i].push(gate.after(&at, speed, start)?);
         out
     };
@@ -312,7 +465,7 @@ pub(crate) fn time(
             warmups[i] = json!({ "refused": why });
             continue;
         }
-        warmups[i] = match judged(i) {
+        warmups[i] = match gated(i) {
             Err(f) => {
                 fatal = Some(f);
                 break;
@@ -354,7 +507,7 @@ pub(crate) fn time(
         }
         for k in shuffled(seed, round, due.len()) {
             let (b, i) = (&blocks[due[k]], due[k]);
-            match judged(i) {
+            match gated(i) {
                 Err(f) => {
                     fatal = Some(f);
                     break 'rounds;
@@ -383,9 +536,10 @@ pub(crate) fn time(
         .zip(warmups)
         .zip(losses)
         .zip(load.into_inner())
-        .zip(during.into_inner()))
+        .zip(during.into_inner())
+        .zip(exits.into_inner()))
     .map(
-        |(((((((_, b), runs), t), warmup), losses), load), during)| {
+        |((((((((_, b), runs), t), warmup), losses), load), during), exit_checks)| {
             let refusal =
                 (refused.get(&key(b)).cloned()).or_else(|| over.borrow().get(&owned(b)).cloned());
             let noisy = refusal.is_none() && noisy(&t, losses.len(), repeats);
@@ -407,8 +561,16 @@ pub(crate) fn time(
                 steps: runs.iter().map(|r| r.steps.len()).collect(),
                 e_ref_steps,
                 wall_s: runs.iter().map(|r| r.seconds).collect(),
-                timed_stop_ha: b.stop_ha,
-                timed_stop_source: b.stop_ha.map(|_| INPUT_STOP.to_owned()),
+                timed_stop: (b.stop()).map(|s| b.criterion().map_or(s, |c| c.as_written(s))),
+                timed_criterion: b.criterion(),
+                timed_stop_source: (b.stop()).map(|_| {
+                    match b.exit_checked() {
+                        true => TUNED_STOP,
+                        false => INPUT_STOP,
+                    }
+                    .to_owned()
+                }),
+                exit_checks,
                 timing: timing(&t, &rss, &pss),
                 peak_rss_bytes: rss,
                 peak_pss_bytes: pss,
@@ -477,11 +639,128 @@ pub(crate) fn abinit_block<'a>(
     (records.into_iter()).find(|r| r.code == Code::Rival(Rival::Abinit) && r.input == input)
 }
 
-pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
+pub(crate) fn one_stop_source(blocks: &[BlockRecord]) -> Result<(), String> {
+    let (frozen, other): (Vec<&BlockRecord>, Vec<&BlockRecord>) =
+        (blocks.iter()).partition(|b| b.timed_stop_source.as_deref() == Some(TUNED_STOP));
+    match (frozen.first(), other.first()) {
+        (Some(f), Some(o)) => Err(format!(
+            "holds a TUNED.toml timed stop for {} {} at {} threads but not for {} {} at {} threads; every block holds one, or none does",
+            f.code, f.input, f.threads, o.code, o.input, o.threads
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn exits_hold(
+    root: &std::path::Path,
+    block: &BlockRecord,
+    at: &str,
+    rows: ExitRows,
+) -> Result<(), String> {
+    let warm = usize::from(block.warmup["t_delta_s"].as_f64().is_some());
+    let runs = block.t_delta_s.len() + warm;
+    if rows == ExitRows::Proven && block.exit_checks.len() != runs {
+        return Err(format!(
+            "holds for {at} {} exit checks for {runs} runs to accuracy at a TUNED.toml stop; each such run gives one",
+            block.exit_checks.len()
+        ));
+    }
+    let budget =
+        super::reference::pressure_budget(super::rival::settings(root)?.target.pressure_gpa);
+    let energy_scatter = block
+        .e_ref_shift_ha
+        .map(|shift| shift.abs() / block.atoms as f64);
+    let pressure_scatter = match block.code {
+        Code::Orbitar => None,
+        Code::Rival(_) => Some(
+            (block.pressure_reference.as_ref()).map(|pair| pair.pressure_reference().scatter_gpa),
+        ),
+    };
+    for row in &block.exit_checks {
+        if rows == ExitRows::Proven && !row.proven() {
+            return Err(format!(
+                "holds for {at} an exit check that its own numbers do not pass: {row:?}; the frozen stop needs recalibration"
+            ));
+        }
+        if row.energy_bound_ha_per_atom != SHARE * DELTA_HA_PER_ATOM {
+            return Err(format!(
+                "holds for {at} an exit check on a {:e} Ha per atom energy bound, but SHARE · δ is {:e} Ha per atom",
+                row.energy_bound_ha_per_atom,
+                SHARE * DELTA_HA_PER_ATOM
+            ));
+        }
+        if row.pressure_bound_gpa != budget {
+            return Err(format!(
+                "holds for {at} an exit check on a {:e} GPa pressure bound, but {}'s pressure budget is {budget:e} GPa",
+                row.pressure_bound_gpa,
+                super::rival::SETTINGS
+            ));
+        }
+        if energy_scatter != Some(row.energy_scatter_ha_per_atom) {
+            return Err(format!(
+                "holds for {at} an exit check whose E_ref scatter {:e} Ha per atom is not its block's E_ref shift per atom",
+                row.energy_scatter_ha_per_atom
+            ));
+        }
+        if pressure_scatter.is_some_and(|pair| pair != Some(row.pressure_scatter_gpa)) {
+            return Err(format!(
+                "holds for {at} an exit check whose pressure scatter {:e} GPa is not its block's pressure pair change",
+                row.pressure_scatter_gpa
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitRows {
+    Proven,
+    Evidence,
+}
+
+pub(crate) fn samples_hold(
+    root: &std::path::Path,
+    block: &BlockRecord,
+    rows: ExitRows,
+) -> Result<(), String> {
     let at = format!(
         "{} {} at {} threads",
         block.code, block.input, block.threads
     );
+    let own = Criterion::timed(match block.code {
+        Code::Orbitar => None,
+        Code::Rival(code) => Some(code),
+    });
+    match (block.timed_stop_source.as_deref(), block.timed_criterion) {
+        (Some(TUNED_STOP), Some(criterion)) if criterion == own => {
+            if block.timed_stop.is_none() {
+                return Err(format!(
+                    "holds for {at} a TUNED.toml timed stop on {} without its value",
+                    own.name()
+                ));
+            }
+            exits_hold(root, block, &at, rows)?;
+        }
+        (Some(TUNED_STOP), criterion) => {
+            return Err(format!(
+                "holds for {at} a TUNED.toml timed stop on {}, but its code's timed criterion is {}",
+                criterion.map_or("no criterion", Criterion::name),
+                own.name()
+            ));
+        }
+        (_, Some(criterion)) => {
+            return Err(format!(
+                "holds for {at} a timed criterion {} without a TUNED.toml timed stop",
+                criterion.name()
+            ));
+        }
+        _ if !block.exit_checks.is_empty() => {
+            return Err(format!(
+                "holds for {at} exit checks without a TUNED.toml timed stop"
+            ));
+        }
+        _ => {}
+    }
     let runs = block.t_delta_s.len();
     let lengths = [
         block.wall_s.len(),
@@ -844,8 +1123,11 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             let (t, m) = (t_delta[0] / t_delta[1], peak_pss[0] / peak_pss[1]);
             let wall = [walls(r), walls(o)];
             for b in [timed[r], timed[o]] {
-                match (b.timed_stop_ha, &b.timed_stop_source) {
-                    (Some(ha), Some(source)) => _ = stops.insert((source.clone(), ha.to_bits())),
+                match (b.timed_stop, &b.timed_stop_source) {
+                    (Some(stop), Some(source)) => {
+                        let unit = b.timed_criterion.map_or("Ha", Criterion::unit);
+                        _ = stops.insert((source.clone(), unit, stop.to_bits()))
+                    }
                     _ => unproven = true,
                 }
             }
@@ -990,16 +1272,16 @@ pub(crate) fn delta_ha(atoms: usize) -> f64 {
     DELTA_HA_PER_ATOM * atoms as f64
 }
 
-fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
-    let ha = |bits: &u64| f64::from_bits(*bits);
-    let nominal = stops.iter().all(|(source, _)| source == INPUT_STOP);
+fn wall_stop(stops: &BTreeSet<(String, &str, u64)>, unproven: bool) -> String {
+    let value = |bits: &u64| f64::from_bits(*bits);
+    let nominal = stops.iter().all(|(source, _, _)| source == INPUT_STOP);
     match &stops.iter().collect::<Vec<_>>()[..] {
-        [(_, bits)] if nominal && !unproven => {
-            format!("nominal {:e} Ha stop for every code", ha(bits))
+        [(_, _, bits)] if nominal && !unproven => {
+            format!("nominal {:e} Ha stop for every code", value(bits))
         }
         all if nominal && (unproven || all.is_empty()) => "nominal stop for every code".to_owned(),
         all => (all.iter())
-            .map(|(source, bits)| format!("{:e} Ha from {source}", ha(bits)))
+            .map(|(source, unit, bits)| format!("{:e} {unit} from {source}", value(bits)))
             .chain(unproven.then(|| "a stop the record cannot prove".to_owned()))
             .collect::<Vec<_>>()
             .join("; "),
@@ -1007,7 +1289,7 @@ fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
 }
 
 fn timed_stop(b: &Block) -> Result<f64, Failure> {
-    b.stop_ha.ok_or_else(|| {
+    b.stop().ok_or_else(|| {
         Failure::Harness(
             "a timed input needs a number scf.energy_tolerance_ha: its timed runs stop there"
                 .into(),

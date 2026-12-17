@@ -1434,3 +1434,350 @@ fn a_record_whose_codes_ran_at_different_stops_names_each_stop_in_its_wall_label
     let one = "g_wall_stop = \"nominal 1e-9 Ha stop for every code\"";
     assert!(results.contains(each) && results.contains(one), "{results}");
 }
+
+fn frozen_stop_record(name: &str, criterion: fn(&str) -> &'static str) -> (Tree, Value) {
+    let ratios = steady([1.25; 5], 1.25);
+    let root = claim_cases(name, &ratios, Claims::SpeedM4);
+    let head = commit(&root, "head");
+    let mut measured = measured_record(&head, &ratios);
+    measured["schema"] = json!(6);
+    for b in measured["speed"].as_array_mut().unwrap() {
+        let code = b["code"].as_str().unwrap().to_owned();
+        b["timed_stop"] = json!(if code == "qe" { 2e-8 } else { 1e-8 });
+        b["timed_criterion"] = json!(criterion(&code));
+        b["timed_stop_source"] = json!("TUNED.toml timed_stop");
+        let warm = usize::from(b["warmup"]["t_delta_s"].is_f64());
+        let runs = b["t_delta_s"].as_array().unwrap().len() + warm;
+        let atoms = b["atoms"].as_f64().unwrap();
+        b["e_ref_shift_ha"] = json!(-E_REF_SHIFT_HA);
+        let mut row = passing_exit();
+        row["energy_scatter_ha_per_atom"] = json!(E_REF_SHIFT_HA / atoms);
+        if code != "orbitar" {
+            b["pressure_reference"] = pressure_pair(&code);
+        }
+        b["exit_checks"] = json!(vec![row; runs]);
+    }
+    let record = summed(&root, measured);
+    (root, record)
+}
+
+const E_REF_SHIFT_HA: f64 = 2e-8;
+const PAIR_CHANGE_GPA: f64 = 1e-3;
+
+fn pressure_pair(code: &str) -> Value {
+    let resolution = [[1e-15_f64; 3]; 3];
+    let sample = |stop: f64, p: f64| {
+        let mut sample = json!({
+            "steps": 4, "energy_ha": -2.0,
+            "stress_gpa": [[-p, 0.0, 0.0], [0.0, -p, 0.0], [0.0, 0.0, -p]],
+            "resolution_gpa": resolution, "moments": [],
+            "deck_sha256": "a".repeat(64), "output_sha256": "b".repeat(64),
+        });
+        match code {
+            "abinit" => {
+                sample["tolvrs"] = json!(stop);
+                sample["residual"] = json!(stop / 2.0);
+            }
+            _ => sample["stop_ha"] = json!(stop),
+        }
+        sample
+    };
+    json!({
+        "policy": 1, "budget_gpa": 0.0025,
+        "coarse": sample(1e-12, 0.101), "tight": sample(1e-13, 0.1),
+        "pressure_change_gpa": PAIR_CHANGE_GPA, "max_component_change_gpa": PAIR_CHANGE_GPA,
+    })
+}
+
+fn passing_exit() -> Value {
+    json!({
+        "energy_change_ha_per_atom": 1e-8,
+        "energy_resolution_ha_per_atom": 0.0,
+        "energy_scatter_ha_per_atom": 1e-8,
+        "energy_bound_ha_per_atom": 1e-2 * (1e-4 / 27.211_386_245_988),
+        "pressure_change_gpa": 1e-3,
+        "pressure_resolution_gpa": 1e-4,
+        "pressure_scatter_gpa": PAIR_CHANGE_GPA,
+        "pressure_bound_gpa": 0.002_500_000_000_000_000_5,
+        "passes": true,
+    })
+}
+
+fn frozen_stop_findings(name: &str, damage: impl Fn(&mut Value)) -> Vec<String> {
+    let (root, mut record) = frozen_stop_record(name, own_criterion);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        damage(b);
+    }
+    collected(&root, &record)
+}
+
+fn own_criterion(code: &str) -> &'static str {
+    match code {
+        "orbitar" => "energy_tolerance_ha",
+        "qe" => "conv_thr",
+        _ => "tolvrs",
+    }
+}
+
+#[test]
+fn a_record_of_frozen_stops_names_each_stops_criterion_in_its_wall_label() {
+    let (root, record) = frozen_stop_record("claim-wall-frozen", own_criterion);
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    assert!(
+        results.contains("g_wall_stop = \"1e-8 Ha energy_tolerance_ha from TUNED.toml timed_stop; 1e-8 tolvrs from TUNED.toml timed_stop\""),
+        "{results}"
+    );
+    let label = results.split_once("\ng_wall_stop = ").expect(&results).1;
+    let label = label.lines().next().unwrap();
+    assert_eq!(
+        label,
+        "\"1e-8 Ha energy_tolerance_ha from TUNED.toml timed_stop; 2e-8 Ry conv_thr from TUNED.toml timed_stop\"",
+        "{results}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_on_another_codes_criterion_is_refused() {
+    let (root, mut record) = frozen_stop_record("claim-wall-foreign", own_criterion);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        b["timed_criterion"] = json!("tolvrs");
+    }
+    let findings = collected(&root, &record);
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "a TUNED.toml timed stop on tolvrs, but its code's timed criterion is conv_thr"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_without_its_criterion_is_refused() {
+    let (root, mut record) = frozen_stop_record("claim-wall-bare", own_criterion);
+    for b in record["speed"].as_array_mut().unwrap() {
+        b.as_object_mut().unwrap().remove("timed_criterion");
+    }
+    let findings = collected(&root, &record);
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "a TUNED.toml timed stop on no criterion, but its code's timed criterion is"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_record_with_an_exit_check_short_of_its_runs_is_refused() {
+    for (name, dropped) in [("claim-exit-none", usize::MAX), ("claim-exit-short", 1)] {
+        let findings = frozen_stop_findings(name, |b| {
+            let rows = b["exit_checks"].as_array_mut().unwrap();
+            rows.truncate(rows.len().saturating_sub(dropped));
+        });
+        assert!(
+            findings.iter().any(|f| f.contains("exit checks for")
+                && f.contains("runs to accuracy at a TUNED.toml stop")),
+            "{name}: {findings:?}"
+        );
+    }
+}
+
+fn refused_for_its_numbers(name: &str, damage: impl Fn(&mut Value)) {
+    let findings = frozen_stop_findings(name, |b| damage(&mut b["exit_checks"][0]));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("an exit check that its own numbers do not pass")),
+        "{name}: {findings:?}"
+    );
+}
+
+#[test]
+fn a_failed_claim_record_keeps_its_missed_exit_row_and_collects_as_fail() {
+    let (root, mut record) = frozen_stop_record("claim-exit-failed", own_criterion);
+    record["outcome"] = json!("fail");
+    record["failures"] =
+        json!(["timing: harness: frozen stop for qe misses on input at 8 threads"]);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        let mut missed = b["exit_checks"][0].clone();
+        missed["energy_change_ha_per_atom"] = json!(1.0);
+        missed["passes"] = json!(false);
+        b["exit_checks"].as_array_mut().unwrap().push(missed);
+    }
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    assert!(results.contains("outcome = \"fail\""), "{results}");
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_misses_is_refused() {
+    refused_for_its_numbers("claim-exit-missed", |row| {
+        row["energy_change_ha_per_atom"] = json!(1.0);
+        row["passes"] = json!(false);
+    });
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_passes_against_its_numbers_is_refused() {
+    refused_for_its_numbers("claim-exit-contradicted", |row| {
+        row["pressure_change_gpa"] = json!(5.0)
+    });
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_fails_against_its_numbers_is_refused() {
+    refused_for_its_numbers("claim-exit-false", |row| row["passes"] = json!(false));
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_loosens_the_energy_bound_is_refused() {
+    for outcome in ["pass", "fail"] {
+        let (root, mut record) = frozen_stop_record("claim-exit-loose-bound", own_criterion);
+        if outcome == "fail" {
+            record["outcome"] = json!("fail");
+            record["failures"] = json!(["timing: harness: frozen stop for qe misses"]);
+        }
+        for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe")
+        {
+            b["exit_checks"][0]["energy_bound_ha_per_atom"] = json!(1.0);
+        }
+        let findings = collected(&root, &record);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f
+                    .contains("an exit check on a 1e0 Ha per atom energy bound, but SHARE · δ is")),
+            "{outcome}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_holds_a_negative_term_is_refused() {
+    refused_for_its_numbers("claim-exit-negative", |row| {
+        row["energy_change_ha_per_atom"] = json!(1.0);
+        row["energy_resolution_ha_per_atom"] = json!(-1.0);
+    });
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_drops_its_blocks_e_ref_shift_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-shift", |b| {
+        b["exit_checks"][0]["energy_scatter_ha_per_atom"] = json!(0.0)
+    });
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "an exit check whose E_ref scatter 0e0 Ha per atom is not its block's E_ref shift per atom"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_record_whose_rival_exit_check_drops_its_pair_change_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-pair", |b| {
+        b["exit_checks"][0]["pressure_scatter_gpa"] = json!(0.0)
+    });
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "an exit check whose pressure scatter 0e0 GPa is not its block's pressure pair change"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_measured_warm_up_at_a_frozen_stop_needs_its_own_exit_check() {
+    let warm = |b: &mut Value| {
+        let (t, wall) = (b["t_delta_s"][0].clone(), b["wall_s"][0].clone());
+        b["warmup"] = json!({ "t_delta_s": t, "wall_s": wall, "steps": 9 });
+    };
+    let with_row = frozen_stop_findings("claim-exit-warm", |b| {
+        warm(b);
+        let row = b["exit_checks"][0].clone();
+        b["exit_checks"].as_array_mut().unwrap().push(row);
+    });
+    assert_eq!(with_row, Vec::<String>::new());
+    let without = frozen_stop_findings("claim-exit-warm-missing", warm);
+    assert!(
+        without
+            .iter()
+            .any(|f| f.contains("5 exit checks for 6 runs to accuracy")),
+        "{without:?}"
+    );
+}
+
+#[test]
+fn a_tuned_stop_record_without_its_stop_value_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-no-value", |b| {
+        b.as_object_mut().unwrap().remove("timed_stop");
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("a TUNED.toml timed stop on conv_thr without its value")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_record_that_freezes_some_codes_stops_and_not_others_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-mixed", |b| {
+        b["timed_stop"] = json!(1e-3);
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+        let fields = b.as_object_mut().unwrap();
+        for key in ["timed_criterion", "exit_checks"] {
+            fields.remove(key);
+        }
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("but not for qe")
+                && f.contains("every block holds one, or none does")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_record_whose_exit_check_loosens_the_pressure_budget_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-pressure-bound", |b| {
+        for row in b["exit_checks"].as_array_mut().unwrap() {
+            row["pressure_bound_gpa"] = json!(0.25);
+        }
+    });
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "an exit check on a 2.5e-1 GPa pressure bound, but benchmarks/RIVALS.toml's pressure budget is"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn an_input_stop_record_that_holds_exit_checks_is_refused() {
+    let findings = frozen_stop_findings("claim-exit-input-stop", |b| {
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+        b.as_object_mut().unwrap().remove("timed_criterion");
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("exit checks without a TUNED.toml timed stop")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_timed_criterion_without_a_tuned_stop_is_refused() {
+    let findings = frozen_stop_findings("claim-criterion-input-stop", |b| {
+        b["timed_stop_source"] = json!("the input's scf.energy_tolerance_ha");
+        b.as_object_mut().unwrap().remove("exit_checks");
+    });
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("a timed criterion conv_thr without a TUNED.toml timed stop")),
+        "{findings:?}"
+    );
+}
