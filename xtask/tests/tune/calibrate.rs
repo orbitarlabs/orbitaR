@@ -1302,6 +1302,7 @@ fn capping_abinit_tree(name: &str, floor: &str) -> Tree {
 #[test]
 fn abinit_times_its_plain_deck_to_its_floor_against_a_reference_that_may_retry() {
     let root = capping_abinit_tree("tune-stop-abinit-floor", "1e-12");
+    let kept = keep_abinit_decks(&root);
     let (findings, tuned) = stop(&root, &["abinit"]);
     assert!(findings.is_empty(), "{findings:?}");
     let abinit = frozen(&tuned, "abinit").unwrap();
@@ -1331,12 +1332,47 @@ fn abinit_times_its_plain_deck_to_its_floor_against_a_reference_that_may_retry()
             .all(|r| r.as_bool() == Some(false)),
         "{abinit}"
     );
-    let decks = [&abinit["rows"], &abinit["references"]]
-        .map(|runs| field(runs, "deck_sha256"))
-        .concat();
-    let distinct: std::collections::BTreeSet<&str> =
-        decks.iter().map(|d| d.as_str().unwrap()).collect();
-    assert_eq!(distinct.len(), 9, "{abinit}");
+    let ran = ran_decks(&kept);
+    for (runs, retried) in [(&abinit["rows"], false), (&abinit["references"], true)] {
+        for run in runs.as_array().unwrap() {
+            let stop = run["stop"].as_float().unwrap();
+            let deck = ran
+                .iter()
+                .find(|(s, r, _)| (s / stop - 1.0).abs() < 1e-9 && *r == retried)
+                .map(|(_, _, hash)| hash.as_str());
+            assert_eq!(run["deck_sha256"].as_str(), deck, "{run}");
+        }
+    }
+}
+
+fn keep_abinit_decks(root: &Tree) -> std::path::PathBuf {
+    let kept = root.join("kept-decks");
+    std::fs::create_dir_all(&kept).unwrap();
+    let bin = root.join("rivals/abinit/bin/abinit");
+    let body = std::fs::read_to_string(&bin).unwrap();
+    crate::harness::rival::script(
+        &bin,
+        &format!(
+            "cp run.abi \"$(mktemp '{}/deck.XXXXXX')\"\n{}",
+            kept.display(),
+            body.trim_start_matches("#!/bin/sh\n")
+        ),
+    );
+    kept
+}
+
+fn ran_decks(kept: &std::path::Path) -> Vec<(f64, bool, String)> {
+    (std::fs::read_dir(kept).unwrap())
+        .map(|entry| {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            let tolvrs = (text.lines())
+                .find_map(|l| l.strip_prefix("tolvrs "))
+                .map_or(f64::NAN, |v| v.trim().parse().unwrap());
+            let retried = text.lines().any(|l| l.starts_with("tolrde "));
+            let hash = crate::harness::hex(&<sha2::Sha256 as sha2::Digest>::digest(&text));
+            (tolvrs, retried, hash)
+        })
+        .collect()
 }
 
 #[test]

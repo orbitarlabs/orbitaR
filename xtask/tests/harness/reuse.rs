@@ -961,3 +961,19 @@ fn a_pair_recorded_before_the_retry_flag_is_reused_by_either_deck() {
         why_of(&second, "abinit")
     );
 }
+
+#[test]
+fn a_plain_pair_flagged_retried_requires_a_fresh_run() {
+    let second = replay_pressure("reuse-retry-flag-on-plain", false, |block| {
+        block["pressure_reference"]["tight"]["retried"] = json!(true);
+    });
+    let block = replayed_pressure(&second);
+    assert!(block["reused"].is_null(), "{block}");
+    let reasons = why_of(&second, "abinit");
+    assert!(
+        reasons
+            .iter()
+            .any(|s| s.ends_with("it holds no reference pressure")),
+        "{reasons:?}"
+    );
+}
