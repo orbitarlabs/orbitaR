@@ -2669,7 +2669,13 @@ fn a_calibrated_claim_checks_each_timed_runs_exit_energy_and_pressure_against_it
     assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
     for code in ["orbitar", "qe", "abinit"] {
         for b in blocks(&record, code) {
-            assert_eq!(b["timed_stop_ha"], json!(FROZEN_STOP_HA), "{b}");
+            assert_eq!(b["timed_stop"], json!(FROZEN_STOP_HA), "{b}");
+            let criterion = match code {
+                "orbitar" => "energy_tolerance_ha",
+                "qe" => "conv_thr",
+                _ => "tolvrs",
+            };
+            assert_eq!(b["timed_criterion"], criterion, "{b}");
             assert_eq!(b["timed_stop_source"], "TUNED.toml timed_stop", "{b}");
             let rows = b["exit_checks"].as_array().unwrap();
             let runs = b["t_delta_s"].as_array().unwrap().len();
@@ -2736,4 +2742,66 @@ fn orbitars_pressure_scatter_between_its_reference_and_check_runs_counts_against
             "{r}"
         );
     }
+}
+
+fn keep_decks(root: &Tree, (program, deck): (&str, &str)) -> std::path::PathBuf {
+    let kept = root.join(format!("kept-{program}"));
+    std::fs::create_dir_all(&kept).unwrap();
+    let bin = root.join(format!(
+        "rivals/{}/bin/{program}",
+        match program {
+            "pw.x" => "qe",
+            _ => "abinit",
+        }
+    ));
+    let body = std::fs::read_to_string(&bin).unwrap();
+    script(
+        &bin,
+        &format!(
+            "cp {deck} \"$(mktemp '{}/deck.XXXXXX')\"\n{}",
+            kept.display(),
+            body.trim_start_matches("#!/bin/sh\n")
+        ),
+    );
+    kept
+}
+
+fn kept_decks(kept: &std::path::Path) -> Vec<String> {
+    (std::fs::read_dir(kept).unwrap())
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_calibrated_claim_times_each_rival_on_its_own_criterion_at_its_frozen_stop_with_stress_printed()
+{
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let root = rivals_tree("rival-exit-decks", INPUT, &tuned, &pw, &abinit);
+    let (abinit, qe) = (
+        keep_decks(&root, ("abinit", "run.abi")),
+        keep_decks(&root, ("pw.x", "pw.in")),
+    );
+    let (outcome, record) = claim_by(&root, true, "step -2");
+    assert!(passed_unmeasured(&outcome), "{outcome:?}: {record}");
+    let holds =
+        |deck: &str, lines: &[&str]| lines.iter().all(|l| deck.lines().any(|d| d.trim() == *l));
+    let abinit = kept_decks(&abinit);
+    assert!(
+        abinit
+            .iter()
+            .any(|d| holds(d, &["tolvrs 1e-5", "optstress 1"])),
+        "{abinit:?}"
+    );
+    assert!(
+        !abinit.iter().any(|d| holds(d, &["toldfe 1e-5"])),
+        "{abinit:?}"
+    );
+    let qe = kept_decks(&qe);
+    assert!(
+        qe.iter()
+            .any(|d| holds(d, &["conv_thr = 2e-5", "tstress = .true."])),
+        "{qe:?}"
+    );
 }

@@ -1,4 +1,4 @@
-use super::rival::Rival;
+use super::rival::{Criterion, Rival};
 use super::{
     Block, Metrics,
     engine::{self, Failure, Run, Step},
@@ -127,8 +127,14 @@ pub(crate) struct BlockRecord {
     pub(crate) e_ref_steps: Option<[usize; 2]>,
     pub(crate) t_delta_s: Vec<f64>,
     pub(crate) wall_s: Vec<f64>,
+    #[serde(
+        default,
+        alias = "timed_stop_ha",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) timed_stop: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) timed_stop_ha: Option<f64>,
+    pub(crate) timed_criterion: Option<Criterion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) timed_stop_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -496,9 +502,10 @@ pub(crate) fn time(
                 steps: runs.iter().map(|r| r.steps.len()).collect(),
                 e_ref_steps,
                 wall_s: runs.iter().map(|r| r.seconds).collect(),
-                timed_stop_ha: b.stop_ha,
-                timed_stop_source: (b.stop_ha).map(|_| {
-                    match b.exit_checked {
+                timed_stop: b.stop(),
+                timed_criterion: b.criterion(),
+                timed_stop_source: (b.stop()).map(|_| {
+                    match b.exit_checked() {
                         true => TUNED_STOP,
                         false => INPUT_STOP,
                     }
@@ -578,6 +585,27 @@ pub(crate) fn samples_hold(block: &BlockRecord) -> Result<(), String> {
         "{} {} at {} threads",
         block.code, block.input, block.threads
     );
+    let own = Criterion::timed(match block.code {
+        Code::Orbitar => None,
+        Code::Rival(code) => Some(code),
+    });
+    match (block.timed_stop_source.as_deref(), block.timed_criterion) {
+        (Some(TUNED_STOP), Some(criterion)) if criterion == own && block.timed_stop.is_some() => {}
+        (Some(TUNED_STOP), criterion) => {
+            return Err(format!(
+                "holds for {at} a TUNED.toml timed stop on {}, but its code's timed criterion is {}",
+                criterion.map_or("no criterion", Criterion::name),
+                own.name()
+            ));
+        }
+        (_, Some(criterion)) => {
+            return Err(format!(
+                "holds for {at} a timed criterion {} without a TUNED.toml timed stop",
+                criterion.name()
+            ));
+        }
+        _ => {}
+    }
     let runs = block.t_delta_s.len();
     let lengths = [
         block.wall_s.len(),
@@ -940,8 +968,11 @@ pub(crate) fn versus(records: &[&BlockRecord], milestone: Milestone, logs: Logs)
             let (t, m) = (t_delta[0] / t_delta[1], peak_pss[0] / peak_pss[1]);
             let wall = [walls(r), walls(o)];
             for b in [timed[r], timed[o]] {
-                match (b.timed_stop_ha, &b.timed_stop_source) {
-                    (Some(ha), Some(source)) => _ = stops.insert((source.clone(), ha.to_bits())),
+                match (b.timed_stop, &b.timed_stop_source) {
+                    (Some(stop), Some(source)) => {
+                        let unit = b.timed_criterion.map_or("Ha", Criterion::name);
+                        _ = stops.insert((source.clone(), unit, stop.to_bits()))
+                    }
                     _ => unproven = true,
                 }
             }
@@ -1086,16 +1117,16 @@ pub(crate) fn delta_ha(atoms: usize) -> f64 {
     DELTA_HA_PER_ATOM * atoms as f64
 }
 
-fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
-    let ha = |bits: &u64| f64::from_bits(*bits);
-    let nominal = stops.iter().all(|(source, _)| source == INPUT_STOP);
+fn wall_stop(stops: &BTreeSet<(String, &str, u64)>, unproven: bool) -> String {
+    let value = |bits: &u64| f64::from_bits(*bits);
+    let nominal = stops.iter().all(|(source, _, _)| source == INPUT_STOP);
     match &stops.iter().collect::<Vec<_>>()[..] {
-        [(_, bits)] if nominal && !unproven => {
-            format!("nominal {:e} Ha stop for every code", ha(bits))
+        [(_, _, bits)] if nominal && !unproven => {
+            format!("nominal {:e} Ha stop for every code", value(bits))
         }
         all if nominal && (unproven || all.is_empty()) => "nominal stop for every code".to_owned(),
         all => (all.iter())
-            .map(|(source, bits)| format!("{:e} Ha from {source}", ha(bits)))
+            .map(|(source, unit, bits)| format!("{:e} {unit} from {source}", value(bits)))
             .chain(unproven.then(|| "a stop the record cannot prove".to_owned()))
             .collect::<Vec<_>>()
             .join("; "),
@@ -1103,7 +1134,7 @@ fn wall_stop(stops: &BTreeSet<(String, u64)>, unproven: bool) -> String {
 }
 
 fn timed_stop(b: &Block) -> Result<f64, Failure> {
-    b.stop_ha.ok_or_else(|| {
+    b.stop().ok_or_else(|| {
         Failure::Harness(
             "a timed input needs a number scf.energy_tolerance_ha: its timed runs stop there"
                 .into(),

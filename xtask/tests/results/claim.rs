@@ -1434,3 +1434,71 @@ fn a_record_whose_codes_ran_at_different_stops_names_each_stop_in_its_wall_label
     let one = "g_wall_stop = \"nominal 1e-9 Ha stop for every code\"";
     assert!(results.contains(each) && results.contains(one), "{results}");
 }
+
+fn frozen_stop_record(name: &str, criterion: fn(&str) -> &'static str) -> (Tree, Value) {
+    let ratios = steady([1.25; 5], 1.25);
+    let root = claim_cases(name, &ratios, Claims::SpeedM4);
+    let head = commit(&root, "head");
+    let mut measured = measured_record(&head, &ratios);
+    measured["schema"] = json!(6);
+    for b in measured["speed"].as_array_mut().unwrap() {
+        let code = b["code"].as_str().unwrap().to_owned();
+        b["timed_stop"] = json!(1e-8);
+        b["timed_criterion"] = json!(criterion(&code));
+        b["timed_stop_source"] = json!("TUNED.toml timed_stop");
+    }
+    let record = summed(&root, measured);
+    (root, record)
+}
+
+fn own_criterion(code: &str) -> &'static str {
+    match code {
+        "orbitar" => "energy_tolerance_ha",
+        "qe" => "conv_thr",
+        _ => "tolvrs",
+    }
+}
+
+#[test]
+fn a_record_of_frozen_stops_names_each_stops_criterion_in_its_wall_label() {
+    let (root, record) = frozen_stop_record("claim-wall-frozen", own_criterion);
+    assert_eq!(collected(&root, &record), Vec::<String>::new());
+    let results = read(&root, "benchmarks/RESULTS.toml");
+    let label = results.split_once("\ng_wall_stop = ").expect(&results).1;
+    let label = label.lines().next().unwrap();
+    assert_eq!(
+        label,
+        "\"1e-8 conv_thr from TUNED.toml timed_stop; 1e-8 energy_tolerance_ha from TUNED.toml timed_stop\"",
+        "{results}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_on_another_codes_criterion_is_refused() {
+    let (root, mut record) = frozen_stop_record("claim-wall-foreign", own_criterion);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == "qe") {
+        b["timed_criterion"] = json!("tolvrs");
+    }
+    let findings = collected(&root, &record);
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "a TUNED.toml timed stop on tolvrs, but its code's timed criterion is conv_thr"
+        )),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_frozen_stop_without_its_criterion_is_refused() {
+    let (root, mut record) = frozen_stop_record("claim-wall-bare", own_criterion);
+    for b in record["speed"].as_array_mut().unwrap() {
+        b.as_object_mut().unwrap().remove("timed_criterion");
+    }
+    let findings = collected(&root, &record);
+    assert!(
+        findings.iter().any(|f| f.contains(
+            "a TUNED.toml timed stop on no criterion, but its code's timed criterion is"
+        )),
+        "{findings:?}"
+    );
+}

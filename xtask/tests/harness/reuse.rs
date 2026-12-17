@@ -345,11 +345,7 @@ fn a_changed_timed_stop_changes_only_the_timed_deck_and_runs_the_rival_again() {
             .filter(|k| was[k.as_str()] != now[k.as_str()])
             .collect();
         assert_eq!(changed, ["timed"], "{code}: {was} {now}");
-        assert_eq!(
-            of(&second, code)["timed_stop_ha"],
-            json!(0.0001),
-            "{second}"
-        );
+        assert_eq!(of(&second, code)["timed_stop"], json!(0.0001), "{second}");
     }
 }
 

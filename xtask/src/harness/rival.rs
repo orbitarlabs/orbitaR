@@ -399,8 +399,15 @@ impl Tuned {
     }
 
     pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
-        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
-        let held: Vec<(&str, Option<f64>)> =
+        let stop = |t: &Option<TimedStop>| {
+            t.as_ref().and_then(|t| {
+                t.stop.map(|stop| FrozenStop {
+                    stop,
+                    criterion: t.criterion,
+                })
+            })
+        };
+        let held: Vec<(&str, Option<FrozenStop>)> =
             std::iter::once(("orbitar", stop(&self.orbitar.timed_stop)))
                 .chain(
                     codes
@@ -430,18 +437,28 @@ impl Tuned {
             ));
         }
         let at = |name: &str| held.iter().find(|(n, _)| *n == name).and_then(|(_, s)| *s);
-        Ok(Some(Stops {
-            orbitar: at("orbitar").unwrap_or_default(),
-            rivals: (codes.iter())
-                .map(|&c| (c, at(c.adapter().name()).unwrap_or_default()))
-                .collect(),
-        }))
+        let orbitar =
+            at("orbitar").ok_or_else(|| format!("{TUNED} holds no orbitaR timed stop"))?;
+        let rivals = (codes.iter())
+            .map(|&c| {
+                at(c.adapter().name())
+                    .map(|s| (c, s))
+                    .ok_or_else(|| format!("{TUNED} holds no {} timed stop", c.adapter().name()))
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Some(Stops { orbitar, rivals }))
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FrozenStop {
+    pub(crate) stop: f64,
+    pub(crate) criterion: Criterion,
+}
+
 pub(crate) struct Stops {
-    pub(crate) orbitar: f64,
-    pub(crate) rivals: BTreeMap<Rival, f64>,
+    pub(crate) orbitar: FrozenStop,
+    pub(crate) rivals: BTreeMap<Rival, FrozenStop>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

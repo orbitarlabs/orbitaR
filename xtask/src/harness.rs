@@ -619,11 +619,16 @@ impl Output<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Timed {
+    Input(Option<f64>),
+    Frozen(rival::FrozenStop),
+}
+
 pub(crate) struct Block<'a> {
     input: &'a str,
     rival: Option<rival::Job>,
-    stop_ha: Option<f64>,
-    exit_checked: bool,
+    stop: Timed,
     index: usize,
     threads: Option<NonZeroUsize>,
     table: toml::Table,
@@ -660,15 +665,14 @@ impl<'a> Block<'a> {
             at_threads(&mut table, p, true)?;
         }
         let text = toml::to_string(&table).map_err(|e| e.to_string())?;
-        let stop_ha = (table
+        let input_stop = (table
             .get("scf")
             .and_then(|scf| scf.get("energy_tolerance_ha")))
         .and_then(toml::Value::as_float);
         Ok(Block {
             input,
             rival: None,
-            stop_ha,
-            exit_checked: false,
+            stop: Timed::Input(input_stop),
             index,
             threads,
             table,
@@ -718,6 +722,24 @@ impl<'a> Block<'a> {
             text: String::new(),
             ..*self
         })
+    }
+
+    fn stop(&self) -> Option<f64> {
+        match self.stop {
+            Timed::Input(stop) => stop,
+            Timed::Frozen(frozen) => Some(frozen.stop),
+        }
+    }
+
+    fn criterion(&self) -> Option<rival::Criterion> {
+        match self.stop {
+            Timed::Input(_) => None,
+            Timed::Frozen(frozen) => Some(frozen.criterion),
+        }
+    }
+
+    fn exit_checked(&self) -> bool {
+        self.criterion().is_some()
     }
 
     fn step_cap(&self) -> Option<usize> {
@@ -1549,8 +1571,7 @@ impl Session {
                         Err(e) => return vec![trace.failed(name, engine::Failure::Harness(e))],
                     };
                 if let Some(stops) = &stops {
-                    ours.stop_ha = Some(stops.orbitar);
-                    ours.exit_checked = true;
+                    ours.stop = Timed::Frozen(stops.orbitar);
                 }
                 for (&code, rivals) in case.rivals().iter().zip(std::iter::repeat(&rivals)) {
                     let Some(rivals) = rivals else { break };
@@ -1568,8 +1589,8 @@ impl Session {
                     }
                     match ours.rival(code, rivals) {
                         Ok(mut block) => {
-                            if let Some(stops) = &stops {
-                                block.stop_ha = stops.rivals.get(&code).copied();
+                            if let Some(stop) = stops.as_ref().and_then(|s| s.rivals.get(&code)) {
+                                block.stop = Timed::Frozen(*stop);
                             }
                             blocks.push(block)
                         }
@@ -1599,7 +1620,7 @@ impl Session {
                     RefCell::default();
                 let stressed = |b: &Block| match (&b.rival, &rivals) {
                     (_, None) => false,
-                    (_, Some(_)) if b.exit_checked => true,
+                    (_, Some(_)) if b.exit_checked() => true,
                     (None, Some(_)) => true,
                     (Some(job), Some(rivals)) => {
                         job.code == rival::Rival::Abinit && borrows(&paths, b, rivals)
@@ -1607,7 +1628,7 @@ impl Session {
                 };
                 let measure_run = |b: &Block, stop: f64, pass: speed::Pass| {
                     let stress = pass == speed::Pass::Reference && stressed(b);
-                    let printed = b.exit_checked && pass != speed::Pass::Reference;
+                    let printed = b.exit_checked() && pass != speed::Pass::Reference;
                     let at = (b.code(), b.index);
                     let ran = match (&b.rival, &rivals) {
                         (Some(job), Some(rivals)) => {
@@ -2869,7 +2890,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
             ))
         })
         .collect();
-    for b in blocks.iter_mut().filter(|b| b.timed_stop_ha.is_none()) {
+    for b in blocks.iter_mut().filter(|b| b.timed_stop.is_none()) {
         let stop = (declared.iter())
             .find(|(name, text)| {
                 *name == b.input && ran.contains(&(b.input.clone(), reuse::sha256(text.as_bytes())))
@@ -2877,7 +2898,7 @@ pub fn claim_summaries(root: &Path, record: &Value) -> Result<Summaries, String>
             .and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok())
             .and_then(|t| t.get("scf")?.get("energy_tolerance_ha")?.as_float());
         b.timed_stop_source = stop.map(|_| speed::INPUT_STOP.to_owned());
-        b.timed_stop_ha = stop;
+        b.timed_stop = stop;
     }
     let mut wanted = BTreeSet::new();
     let mut skipped = Vec::new();

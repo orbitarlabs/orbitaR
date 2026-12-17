@@ -123,7 +123,7 @@ pub(crate) fn key(
         Failure::Harness(e) | Failure::Engine(e) => e,
     };
     let timed = b
-        .stop_ha
+        .stop()
         .ok_or("a timed input needs scf.energy_tolerance_ha")?;
     let reference = speed::reference_stop(b).map_err(failed)?;
     let deck = |job: &rival::Job, stop: f64, mode: rival::Mode| {
@@ -131,7 +131,7 @@ pub(crate) fn key(
             .input_text(job, b.datasets, stop, mode)
             .map(|text| sha256(text.as_bytes()))
     };
-    let timed_mode = match b.exit_checked {
+    let timed_mode = match b.exit_checked() {
         true => rival::Mode::TimedStress,
         false => rival::Mode::Energy,
     };
@@ -493,7 +493,7 @@ impl Lookup {
             for _ in 0..DRIFT_RUNS {
                 let started = gate.map(|g| g.before(&at, speed)).transpose()?;
                 let (reading, start) = started.map_or((None, None), |(r, s)| (Some(r), Some(s)));
-                let ran = match b.stop_ha {
+                let ran = match b.stop() {
                     Some(stop) => run(b, stop, Pass::Timed),
                     None => Err(Failure::Harness("no timed stop".into())),
                 };
