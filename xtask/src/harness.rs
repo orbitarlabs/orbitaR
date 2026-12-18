@@ -622,7 +622,7 @@ impl Output<'_> {
 #[derive(Clone, Copy)]
 enum Timed {
     Input(Option<f64>),
-    Frozen(f64),
+    Frozen(rival::FrozenStop),
 }
 
 pub(crate) struct Block<'a> {
@@ -727,7 +727,7 @@ impl<'a> Block<'a> {
     fn stop(&self) -> Option<f64> {
         match self.stop {
             Timed::Input(stop) => stop,
-            Timed::Frozen(stop) => Some(stop),
+            Timed::Frozen(frozen) => Some(frozen.stop()),
         }
     }
 
@@ -740,6 +740,18 @@ impl<'a> Block<'a> {
 
     fn exit_checked(&self) -> bool {
         self.criterion().is_some()
+    }
+
+    fn pair_start(&self) -> Option<f64> {
+        match self.stop {
+            Timed::Input(_) => None,
+            Timed::Frozen(frozen) => Some(frozen.coarse()),
+        }
+    }
+
+    fn stress_start(&self, code: rival::Rival, energy_stop: f64) -> f64 {
+        (self.pair_start())
+            .unwrap_or_else(|| code.stop_kind(rival::Mode::Stress).start_or(energy_stop))
     }
 
     fn step_cap(&self) -> Option<usize> {
@@ -853,6 +865,27 @@ fn compressed(table: &toml::Table, volume_scale: f64) -> Result<toml::Table, Str
         }
     }
     Ok(table)
+}
+
+pub fn certified_calibration_rows(
+    root: &Path,
+) -> Result<BTreeMap<String, [Vec<String>; 2]>, String> {
+    let rivals = rival::Rivals::load(root, &root.join("rivals"))?;
+    let mut by_code = BTreeMap::new();
+    for &code in rival::Rival::all() {
+        let [mut kept, mut lost] = [Vec::new(), Vec::new()];
+        for (path, rows) in &rivals.tuned.of(code).calibration {
+            for row in rows.iter().filter(|r| r[2].is_finite() && r[4].is_finite()) {
+                let name = format!("{path} at {} Ha", row[0]);
+                match rivals.certified_row(code, path, *row)[4].is_finite() {
+                    true => kept.push(name),
+                    false => lost.push(name),
+                }
+            }
+        }
+        by_code.insert(code.adapter().name().to_owned(), [kept, lost]);
+    }
+    Ok(by_code)
 }
 
 pub fn rival_layout_policies(root: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -1648,7 +1681,7 @@ impl Session {
                                 let checked = rivals.measure_reference(
                                     job,
                                     b.datasets,
-                                    job.code.stop_kind(rival::Mode::Stress).start_or(stop),
+                                    b.stress_start(job.code, stop),
                                     rivals.pressure_observable(),
                                     (rival::Clocks::Loss, timeout),
                                 );
@@ -1846,6 +1879,10 @@ impl Session {
                 let checks = speed::Checks {
                     guard,
                     exit: stops.is_some().then_some(&exit as speed::ExitCheck),
+                    misses: match self.pilot {
+                        true => speed::Misses::Collected,
+                        false => speed::Misses::Fatal,
+                    },
                 };
                 let ran = guarded.and_then(|()| {
                     speed::time(

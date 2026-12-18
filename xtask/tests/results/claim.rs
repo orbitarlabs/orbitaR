@@ -1452,8 +1452,9 @@ fn frozen_stop_record(name: &str, criterion: fn(&str) -> &'static str) -> (Tree,
         b["e_ref_shift_ha"] = json!(-E_REF_SHIFT_HA);
         let mut row = passing_exit();
         row["energy_scatter_ha_per_atom"] = json!(E_REF_SHIFT_HA / atoms);
-        if code != "orbitar" {
-            b["pressure_reference"] = pressure_pair(&code);
+        match code.as_str() {
+            "orbitar" => b["reference_stop"] = json!(1e-10),
+            _ => b["pressure_reference"] = pressure_pair(&code),
         }
         b["exit_checks"] = json!(vec![row; runs]);
     }
@@ -1590,6 +1591,52 @@ fn refused_for_its_numbers(name: &str, damage: impl Fn(&mut Value)) {
             .any(|f| f.contains("an exit check that its own numbers do not pass")),
         "{name}: {findings:?}"
     );
+}
+
+fn pair_start_findings(name: &str, code: &str, start: impl Fn(&mut Value)) -> Vec<String> {
+    let (root, mut record) = frozen_stop_record(name, own_criterion);
+    for b in (record["speed"].as_array_mut().unwrap().iter_mut()).filter(|b| b["code"] == code) {
+        start(b);
+    }
+    collected(&root, &record)
+}
+
+#[test]
+fn a_frozen_stop_record_whose_qe_pair_starts_at_its_frozen_stop_collects() {
+    let findings = pair_start_findings("claim-pair-at-stop", "qe", |b| {
+        b["pressure_reference"]["coarse"]["stop_ha"] = json!(1e-8);
+        b["pressure_reference"]["tight"]["stop_ha"] = json!(1e-9);
+    });
+    assert_eq!(findings, Vec::<String>::new());
+}
+
+type PairStart = fn(&mut Value);
+
+#[test]
+fn a_frozen_stop_record_whose_pressure_pair_starts_looser_than_its_stop_is_refused() {
+    let looser: [(&str, PairStart); 4] = [
+        ("qe", |b| {
+            b["pressure_reference"]["coarse"]["stop_ha"] = json!(1.5e-8);
+            b["pressure_reference"]["tight"]["stop_ha"] = json!(1.5e-9);
+        }),
+        ("abinit", |b| {
+            b["pressure_reference"]["coarse"]["tolvrs"] = json!(1e-7);
+            b["pressure_reference"]["tight"]["tolvrs"] = json!(1e-8);
+        }),
+        ("orbitar", |b| b["reference_stop"] = json!(1e-7)),
+        ("orbitar", |b| {
+            b.as_object_mut().unwrap().remove("reference_stop");
+        }),
+    ];
+    for (i, (code, start)) in looser.into_iter().enumerate() {
+        let findings = pair_start_findings(&format!("claim-pair-looser-{i}"), code, start);
+        assert!(
+            findings.iter().any(|f| f
+                .contains("exit checks against a pressure pair that starts at")
+                && f.contains("not at or below its frozen stop")),
+            "{code}: {findings:?}"
+        );
+    }
 }
 
 #[test]

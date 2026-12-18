@@ -1035,3 +1035,35 @@ fn a_plain_pair_flagged_retried_requires_a_fresh_run() {
         "{reasons:?}"
     );
 }
+
+#[test]
+fn under_frozen_stops_a_rival_whose_pressure_pair_moved_is_never_reused() {
+    let tuned = frozen(&["orbitar", "qe", "abinit"]);
+    let pw = format!("e=-4.00000000\n{PW}\n{STRESSED_PW}");
+    let abinit = format!("e=-2.000000000000\n{ABINIT}\n{STRESSED_ABINIT}");
+    let (root, earlier) = reusable_from("reuse-frozen-pair", &tuned, (&pw, &abinit));
+    claim(&root, None);
+    kept(&root, &earlier, "1_a.json");
+    let (_, same) = claim(&root, Some(&earlier));
+    for code in ["qe", "abinit"] {
+        assert!(!of(&same, code)["reused"].is_null(), "{code}: {same}");
+    }
+    let (head, tail) = tuned.split_once("[qe.timed_stop]").unwrap();
+    let moved = tail.replacen("reference_stop = 1e-11", "reference_stop = 1e-12", 1);
+    let moved = format!("{head}[qe.timed_stop]{moved}");
+    assert_ne!(moved, tuned);
+    write(
+        &root,
+        "benchmarks/TUNED.toml",
+        &super::rival::with_layout_policies(&root, &moved),
+    );
+    git(&root, &["commit", "-qam", "qe's pair one decade tighter"]);
+    let (_, second) = claim(&root, Some(&earlier));
+    assert!(of(&second, "qe")["reused"].is_null(), "{second}");
+    assert_eq!(
+        of(&second, "qe")["pressure_reference"]["coarse"]["stop_ha"],
+        json!(1e-11),
+        "{second}"
+    );
+    assert!(!of(&second, "abinit")["reused"].is_null(), "{second}");
+}

@@ -35,6 +35,13 @@ pub(crate) type ExitCheck<'a> = &'a dyn Fn(&Block, &Run) -> Result<ExitReading, 
 pub(crate) struct Checks<'a> {
     pub(crate) guard: Option<f64>,
     pub(crate) exit: Option<ExitCheck<'a>>,
+    pub(crate) misses: Misses,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Misses {
+    Fatal,
+    Collected,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -185,6 +192,8 @@ pub(crate) struct BlockRecord {
     pub(crate) timed_stop_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) exit_checks: Vec<Judged>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference_stop: Option<f64>,
     pub(crate) peak_rss_bytes: Vec<u64>,
     pub(crate) peak_pss_bytes: Vec<u64>,
     pub(crate) losses: Vec<String>,
@@ -244,7 +253,11 @@ pub(crate) fn time(
     gate: Option<&Gate>,
     checks: Checks,
 ) -> Result<(Vec<Timed>, Option<Failure>), Failure> {
-    let Checks { guard, exit } = checks;
+    let Checks {
+        guard,
+        exit,
+        misses,
+    } = checks;
     for b in blocks {
         timed_stop(b)?;
         reference_stop(b)?;
@@ -388,6 +401,7 @@ pub(crate) fn time(
     };
     let exits: RefCell<Vec<Vec<Judged>>> =
         RefCell::new(blocks.iter().map(|_| Vec::new()).collect());
+    let missed: RefCell<Vec<String>> = RefCell::default();
     let exit_holds = |i: usize, exit: ExitCheck, run: &Run| -> Result<(), Failure> {
         let b = &blocks[i];
         let unmade = |e: String| {
@@ -398,7 +412,7 @@ pub(crate) fn time(
         };
         let reference = e_ref(b)?;
         let row = exit_row(&exit(b, run).map_err(unmade)?, reference, b.atoms);
-        let missed = format!(
+        let miss = format!(
             "frozen stop for {} misses on {} at {} threads: {RECALIBRATE}; exit check {row:?}",
             b.code(),
             b.input,
@@ -406,9 +420,13 @@ pub(crate) fn time(
         );
         let passes = row.passes;
         exits.borrow_mut()[i].push(row);
-        match passes {
-            true => Ok(()),
-            false => Err(Failure::Harness(missed)),
+        match (passes, misses) {
+            (true, _) => Ok(()),
+            (false, Misses::Collected) => {
+                missed.borrow_mut().push(miss);
+                Ok(())
+            }
+            (false, Misses::Fatal) => Err(Failure::Harness(miss)),
         }
     };
     let timed_run = |i: usize| -> Result<Result<(f64, Run), String>, Failure> {
@@ -570,6 +588,9 @@ pub(crate) fn time(
                     }
                     .to_owned()
                 }),
+                reference_stop: (b.rival.is_none() && b.exit_checked())
+                    .then(|| reference_stop(b).ok())
+                    .flatten(),
                 exit_checks,
                 timing: timing(&t, &rss, &pss),
                 peak_rss_bytes: rss,
@@ -612,6 +633,8 @@ pub(crate) fn time(
         },
     )
     .collect();
+    let missed = missed.into_inner();
+    let fatal = fatal.or_else(|| (!missed.is_empty()).then(|| Failure::Harness(missed.join("; "))));
     Ok((timed, fatal))
 }
 
@@ -670,6 +693,19 @@ fn exits_hold(
     let energy_scatter = block
         .e_ref_shift_ha
         .map(|shift| shift.abs() / block.atoms as f64);
+    let pair_start = match block.code {
+        Code::Orbitar => block.reference_stop,
+        Code::Rival(_) => (block.pressure_reference.as_ref()).map(|pair| pair.coarse_stop()),
+    };
+    if let Some(stop) = block.timed_stop.filter(|_| !block.exit_checks.is_empty()) {
+        let written = (pair_start.zip(block.timed_criterion)).map(|(p, c)| c.as_written(p));
+        if !written.is_some_and(|p| super::rival::pair_fits(p, stop)) {
+            return Err(format!(
+                "holds for {at} exit checks against a pressure pair that starts at {written:?}, not at or below its \
+                 frozen stop {stop:e}"
+            ));
+        }
+    }
     let pressure_scatter = match block.code {
         Code::Orbitar => None,
         Code::Rival(_) => Some(
@@ -1298,11 +1334,29 @@ fn timed_stop(b: &Block) -> Result<f64, Failure> {
 }
 
 pub(crate) fn tighter_stop(stop: f64) -> f64 {
-    stop / TIGHTER
+    decades(stop, -1)
+}
+
+pub(crate) fn decades(stop: f64, shift: i32) -> f64 {
+    let written = format!("{stop:e}");
+    let shifted = (written.split_once('e'))
+        .and_then(|(mantissa, exp)| Some((mantissa, exp.parse::<i32>().ok()? + shift)))
+        .and_then(|(mantissa, exp)| format!("{mantissa}e{exp}").parse().ok());
+    shifted.unwrap_or(stop)
+}
+
+pub(crate) const DECADE_ROUNDING: f64 = 1e-12;
+
+pub(crate) fn same_stop(a: f64, b: f64) -> bool {
+    (a / b - 1.0).abs() <= DECADE_ROUNDING
 }
 
 pub(crate) fn reference_stop(b: &Block) -> Result<f64, Failure> {
-    start_stop(&b.at(), b.atoms, b.floor_ha())
+    let energy = start_stop(&b.at(), b.atoms, b.floor_ha())?;
+    Ok(match (&b.rival, b.pair_start()) {
+        (None, Some(pair)) => energy.min(pair),
+        _ => energy,
+    })
 }
 
 pub(crate) fn start_stop(at: &str, atoms: usize, floor: f64) -> Result<f64, Failure> {

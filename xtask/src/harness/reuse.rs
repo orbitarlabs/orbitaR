@@ -149,7 +149,8 @@ pub(crate) fn key(
     if stressed {
         let floor = claim.floor_ha.unwrap_or(0.0);
         let kind = job.code.stop_kind(rival::Mode::Stress);
-        for stop in super::reference::stops(kind.start_or(reference), kind.floor(floor)) {
+        for stop in super::reference::stops(b.stress_start(job.code, reference), kind.floor(floor))
+        {
             let mode = rival::Mode::Stress;
             let text = rivals.input_text(job, b.datasets, stop, mode)?;
             let [key, retry_key] = super::reference::stress_decks(stop);

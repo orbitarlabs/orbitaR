@@ -67,10 +67,11 @@ fn a_reference_still_drifting_through_the_six_tolvrs_decades_is_unmeasured() {
     );
     let runs = std::fs::read_to_string(log).unwrap();
     let stops: Vec<f64> = runs.lines().map(|line| line.parse().unwrap()).collect();
-    assert_eq!(stops.len(), 7, "{stops:?}");
-    for pair in stops.windows(2) {
-        assert_eq!(pair[1], pair[0] / 10.0);
-    }
+    assert_eq!(
+        stops,
+        [1e-12, 1e-13, 1e-14, 1e-15, 1e-16, 1e-17, 1e-18],
+        "{stops:?}"
+    );
     assert_eq!(
         stops[0], 1e-12,
         "ABINIT accuracy level 6 sets tolvrs to 1.0d-12: https://docs.abinit.org/variables/basic/#accuracy"
@@ -337,4 +338,36 @@ fn a_qe_reference_at_zero_energy_stop_has_no_tighter_check() {
         crate::has(&findings, "no passing decade before the stop floor"),
         "{findings:?}"
     );
+}
+
+#[test]
+fn every_certified_calibration_row_of_the_committed_tuned_toml_stays_certified() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let rows = xtask::harness::certified_calibration_rows(repo).unwrap();
+    for code in ["qe", "abinit"] {
+        let [kept, lost] = &rows[code];
+        assert!(!kept.is_empty(), "{code}: no certified row read");
+        assert_eq!(lost, &Vec::<String>::new(), "{code}");
+    }
+}
+
+#[test]
+fn a_calibration_row_counts_as_certified_or_lost_only_when_both_its_pressure_terms_are_finite() {
+    let tuned = super::rival::TUNED.replace(
+        "[[10.0, 1e-6, 0.0, 2e-6, 0.0], [13.0, 1e-6, 0.0, 2e-6, 0.0]]",
+        "[[10.0, 1e-6, 0.0, 2e-6, 0.0], [11.0, 1e-6, nan, 2e-6, 0.0], [12.0, 1e-6, 0.0, 2e-6, nan]]",
+    );
+    assert_ne!(tuned, super::rival::TUNED);
+    let root = rivals_tree("certified-rows-finite", INPUT, &tuned, PW, ABINIT);
+    let rows = xtask::harness::certified_calibration_rows(&root).unwrap();
+    assert_eq!(
+        rows["abinit"],
+        [
+            vec!["benchmarks/1_a/input.toml at 10 Ha".to_owned()],
+            Vec::new()
+        ]
+    );
+    assert_eq!(rows["qe"], [Vec::<String>::new(), Vec::new()]);
 }

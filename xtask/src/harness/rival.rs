@@ -414,12 +414,19 @@ impl Tuned {
     }
 
     pub(crate) fn timed_stops(&self, codes: &[Rival]) -> Result<Option<Stops>, String> {
-        let stop = |t: &Option<TimedStop>| t.as_ref().and_then(|t| t.stop);
-        let orbitar = stop(&self.orbitar.timed_stop);
-        let rivals: Vec<(Rival, Option<f64>)> = (codes.iter())
-            .map(|&c| (c, stop(&self.of(c).timed_stop)))
-            .collect();
-        let all: Option<BTreeMap<Rival, f64>> =
+        let frozen = |name: &str, t: &Option<TimedStop>| -> Result<Option<FrozenStop>, String> {
+            let Some((t, stop)) = t.as_ref().and_then(|t| t.stop.map(|s| (t, s))) else {
+                return Ok(None);
+            };
+            FrozenStop::new(stop, t.reference_stop)
+                .map(Some)
+                .map_err(|e| format!("{TUNED}: {name}'s {e}"))
+        };
+        let orbitar = frozen("orbitaR", &self.orbitar.timed_stop)?;
+        let rivals: Vec<(Rival, Option<FrozenStop>)> = (codes.iter())
+            .map(|&c| Ok((c, frozen(c.adapter().name(), &self.of(c).timed_stop)?)))
+            .collect::<Result<_, String>>()?;
+        let all: Option<BTreeMap<Rival, FrozenStop>> =
             (rivals.iter()).map(|&(c, s)| s.map(|s| (c, s))).collect();
         if let (Some(orbitar), Some(rivals)) = (orbitar, all) {
             return Ok(Some(Stops { orbitar, rivals }));
@@ -441,13 +448,45 @@ impl Tuned {
     }
 }
 
+pub(crate) fn pair_fits(coarse: f64, stop: f64) -> bool {
+    coarse <= stop
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FrozenStop {
+    stop: f64,
+    reference: f64,
+}
+
+impl FrozenStop {
+    pub(crate) fn new(stop: f64, reference: f64) -> Result<FrozenStop, String> {
+        let frozen = FrozenStop { stop, reference };
+        match reference > 0.0 && pair_fits(frozen.coarse(), stop) {
+            true => Ok(frozen),
+            false => Err(format!(
+                "pressure pair starts at {:e} from reference_stop {reference:e}, not a positive stop at or below its \
+                 frozen stop {stop:e}: an exit check never judges a stop against a looser reference",
+                frozen.coarse()
+            )),
+        }
+    }
+
+    pub(crate) fn stop(self) -> f64 {
+        self.stop
+    }
+
+    pub(crate) fn coarse(self) -> f64 {
+        super::speed::decades(self.reference, 1)
+    }
+}
+
 pub(crate) struct Stops {
-    pub(crate) orbitar: f64,
-    rivals: BTreeMap<Rival, f64>,
+    pub(crate) orbitar: FrozenStop,
+    rivals: BTreeMap<Rival, FrozenStop>,
 }
 
 impl Stops {
-    pub(crate) fn of(&self, code: Rival) -> f64 {
+    pub(crate) fn of(&self, code: Rival) -> FrozenStop {
         self.rivals[&code]
     }
 }
