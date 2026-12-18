@@ -317,6 +317,21 @@ fn the_node_tier_runs_on_a_ci_runner_one_case_at_a_time() {
 }
 
 #[test]
+fn the_pr_tier_runs_one_case_at_a_time_so_its_budget_sums_each_cases_own_engine_time() {
+    let root = tree("bench-pr-tier", &[("benchmarks/1_a/case.toml", ACTIVE)]);
+    let env = fake_cargo(
+        &root,
+        "[ \"$1\" = test ] && echo \"$ORBITAR_TIER $*\" > test-args.txt\nexit 0",
+    );
+    let _ = xtask::run(&["bench", "pr"], &root, &env);
+    let args = std::fs::read_to_string(root.join("test-args.txt")).unwrap();
+    assert!(
+        args.starts_with("pr ") && args.trim_end().ends_with("-- --test-threads=1"),
+        "{args}"
+    );
+}
+
+#[test]
 fn records_lists_only_json_records() {
     let root = tree(
         "bench-records-json",
